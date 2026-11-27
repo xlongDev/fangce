@@ -4,13 +4,19 @@
 //! headers its own webview refuses to let script set, and the signature is a
 //! hash of the raw clock, so both live behind the IPC boundary.
 
-use tauri::{AppHandle, State};
+use std::path::{Path, PathBuf};
+use std::sync::atomic::Ordering;
+
+use tauri::{AppHandle, Emitter, State};
+use tauri_plugin_opener::OpenerExt;
 
 use crate::ai::AiConfig;
-use crate::error::AppResult;
+use crate::error::{AppError, AppResult};
+use crate::library::{chapters, repository};
 use crate::state::AppState;
 use crate::tts::{self, CUSTOM_VOICE_ID, EdgeClip, EdgeVoice};
 use crate::tts_cache;
+use crate::tts_export::{self, AudiobookExportSummary, EXPORT_EVENT};
 
 /// `tts.edgeVoices` — every voice the service offers, plus the reader's own
 /// service when one is configured. The custom voice is an `EdgeVoice` too: the
@@ -62,4 +68,161 @@ pub async fn tts_edge_speak(
     }
     let key = tts_cache::edge_key(&voice, &text);
     tts_cache::cached(cache.as_deref(), &key, || tts::speak(&text, &voice)).await
+}
+
+/// `tts.exportBook` — synthesise every chapter into one MP3 each, plus a
+/// `manifest.json` that lets a later run skip chapters already on disk.
+///
+/// Chapter text comes from the library's own table rather than from the
+/// renderer: the renderer only has the section currently mounted, and asking
+/// it to walk a whole EPUB would open a second copy of the book in the webview.
+/// The lock is released before any network call — reading all chapters is one
+/// short blocking job, synthesis is many slow async ones.
+#[tauri::command]
+#[specta::specta]
+pub async fn tts_export_book(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    book_id: String,
+    voice: String,
+    path: String,
+    request_id: String,
+) -> AppResult<AudiobookExportSummary> {
+    if voice.trim().is_empty() {
+        return Err(AppError::InvalidArgument("请先选择朗读音色".into()));
+    }
+    if path.trim().is_empty() {
+        return Err(AppError::InvalidArgument("请选择保存位置".into()));
+    }
+
+    let library = state.library.clone();
+    let id = book_id.clone();
+    let (title, contents) = tauri::async_runtime::spawn_blocking(move || -> AppResult<_> {
+        let metas = chapters::ensure_text(&library, &id)?;
+        library.with(|conn| {
+            let book =
+                repository::get(conn, &id)?.ok_or_else(|| AppError::NotFound("这本书".into()))?;
+            // EPUB outlines can name chapters the spine never splits out —
+            // calibre regularly packs eight labelled chapters in one XHTML.
+            // Export must follow the outline or its MP3 names disagree with
+            // the table of contents the reader shows. Every other format
+            // keeps using the extracted chapters.
+            let toc = if book.format == crate::document::BookFormat::Epub {
+                let (source, _) = repository::source(conn, &id)?;
+                crate::document::epub::read_toc_chapters(Path::new(&source)).unwrap_or(None)
+            } else {
+                None
+            };
+            if let Some(chapters) = toc {
+                return Ok((
+                    book.title,
+                    chapters
+                        .into_iter()
+                        .enumerate()
+                        .map(|(idx, chapter)| chapters::ChapterContent {
+                            idx,
+                            title: chapter.title.unwrap_or_default(),
+                            paragraphs: chapter.paragraphs,
+                        })
+                        .collect(),
+                ));
+            }
+            let mut contents = Vec::new();
+            for meta in metas {
+                if let Some(chapter) = chapters::content(conn, &id, meta.idx)? {
+                    contents.push(chapter);
+                }
+            }
+            Ok((book.title, contents))
+        })
+    })
+    .await
+    .map_err(|err| AppError::Message(format!("章节读取被中断：{err}")))??;
+
+    let config = crate::ai::config(&state.library)?;
+    // The custom voice's id is the literal "custom"; the endpoint, model and
+    // voice name are what actually change the sound. No API key goes into the
+    // manifest — it is a secret, not part of an audio fingerprint.
+    let voice_token = if voice == CUSTOM_VOICE_ID {
+        format!(
+            "custom|{}|{}|{}",
+            config.tts_base_url.trim(),
+            config.tts_model.trim(),
+            config.tts_voice.trim()
+        )
+    } else {
+        voice.clone()
+    };
+
+    let dir = PathBuf::from(&path).join(tts_export::safe_dir_name(&title));
+    let cache = tts_cache::dir(&app);
+    let flag = state.tts_runs.begin(&request_id);
+
+    let app_for_events = app.clone();
+    let progress = move |event: tts_export::AudiobookExportProgress| {
+        let _ = app_for_events.emit(EXPORT_EVENT, event);
+    };
+    let cancelled = move || flag.load(Ordering::Relaxed);
+
+    let synthesize_config = config.clone();
+    let synthesize_cache = cache.clone();
+    let synthesize_voice = voice.clone();
+    let synthesize = move |text: &str| {
+        let text = text.to_string();
+        let config = synthesize_config.clone();
+        let cache = synthesize_cache.clone();
+        let voice = synthesize_voice.clone();
+        async move {
+            if voice == CUSTOM_VOICE_ID {
+                let key = tts_cache::custom_key(&config, &text);
+                tts_cache::cached(cache.as_deref(), &key, || tts::speak_custom(&text, &config))
+                    .await
+            } else {
+                let key = tts_cache::edge_key(&voice, &text);
+                tts_cache::cached(cache.as_deref(), &key, || tts::speak(&text, &voice)).await
+            }
+        }
+    };
+
+    let job = tts_export::ExportJob {
+        book_id: book_id.clone(),
+        request_id: request_id.clone(),
+        title,
+        voice: voice.clone(),
+        voice_token,
+        chapters: contents,
+    };
+    let result = tts_export::export_book(&dir, job, synthesize, progress, cancelled).await;
+    state.tts_runs.end(&request_id);
+    // Keep the book id on an error too: the caller's book id is the one that
+    // failed, not a leftover from a previous export.
+    result.map(|summary| AudiobookExportSummary { book_id, ..summary })
+}
+
+/// `tts.exportReveal` — opens the folder an export wrote into.
+///
+/// The reader picked the parent directory and Rust appended the book's safe
+/// title, so recomputing here keeps the front end out of the file-name rules.
+/// There is nothing to reveal before the first successful run; a missing
+/// folder is reported rather than silently opening the parent.
+#[tauri::command]
+#[specta::specta]
+pub fn tts_export_reveal(app: AppHandle, path: String, title: String) -> AppResult<()> {
+    let dir = PathBuf::from(&path).join(tts_export::safe_dir_name(&title));
+    if !dir.is_dir() {
+        return Err(AppError::NotFound("导出目录".into()));
+    }
+    app.opener()
+        .open_path(dir.to_string_lossy().into_owned(), None::<&str>)
+        .map_err(|err| AppError::Message(format!("打不开导出目录：{err}")))
+}
+
+/// `tts.exportCancel` — asks an export to stop before its next utterance.
+///
+/// An in-flight HTTP request cannot be aborted without changing the shared
+/// synthesis functions, so this is a sentence-boundary stop, not a hard kill.
+#[tauri::command]
+#[specta::specta]
+pub fn tts_export_cancel(state: State<'_, AppState>, request_id: String) {
+    state.tts_runs.cancel(&request_id);
 }

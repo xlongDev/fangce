@@ -1155,6 +1155,46 @@ export const commands = {
   ttsEdgeSpeak: (text: string, voice: string, options?: InvokeOptions) =>
     __TAURI_INVOKE<EdgeClip>("tts_edge_speak", { text, voice }, options),
   /**
+   *  `tts.exportBook` — synthesise every chapter into one MP3 each, plus a
+   *  `manifest.json` that lets a later run skip chapters already on disk.
+   *
+   *  Chapter text comes from the library's own table rather than from the
+   *  renderer: the renderer only has the section currently mounted, and asking
+   *  it to walk a whole EPUB would open a second copy of the book in the webview.
+   *  The lock is released before any network call — reading all chapters is one
+   *  short blocking job, synthesis is many slow async ones.
+   */
+  ttsExportBook: (
+    bookId: string,
+    voice: string,
+    path: string,
+    requestId: string,
+    options?: InvokeOptions,
+  ) =>
+    __TAURI_INVOKE<AudiobookExportSummary>(
+      "tts_export_book",
+      { bookId, voice, path, requestId },
+      options,
+    ),
+  /**
+   *  `tts.exportCancel` — asks an export to stop before its next utterance.
+   *
+   *  An in-flight HTTP request cannot be aborted without changing the shared
+   *  synthesis functions, so this is a sentence-boundary stop, not a hard kill.
+   */
+  ttsExportCancel: (requestId: string, options?: InvokeOptions) =>
+    __TAURI_INVOKE<void>("tts_export_cancel", { requestId }, options),
+  /**
+   *  `tts.exportReveal` — opens the folder an export wrote into.
+   *
+   *  The reader picked the parent directory and Rust appended the book's safe
+   *  title, so recomputing here keeps the front end out of the file-name rules.
+   *  There is nothing to reveal before the first successful run; a missing
+   *  folder is reported rather than silently opening the parent.
+   */
+  ttsExportReveal: (path: string, title: string, options?: InvokeOptions) =>
+    __TAURI_INVOKE<null>("tts_export_reveal", { path, title }, options),
+  /**
    *  `mini_bar.watch` — the frontend's answer to "is a voice on, and is the bar
    *  allowed to appear".
    *
@@ -1631,6 +1671,26 @@ export type Annotation_Serialize = {
    */
   note: string | null;
   createdAt: number;
+};
+
+export type AudiobookExportProgress = {
+  bookId: string;
+  requestId: string;
+  done: number;
+  total: number;
+  chapter: number;
+  chapterTitle: string;
+  label: string;
+  cancelled: boolean;
+};
+
+export type AudiobookExportSummary = {
+  bookId: string;
+  /**  The directory that now holds the chapter MP3s and the manifest. */
+  path: string;
+  chapters: number;
+  skipped: number;
+  cancelled: boolean;
 };
 
 /**  What one backup or restore moved. */

@@ -568,6 +568,267 @@ pub fn read_chapters(path: &Path) -> AppResult<Vec<RawChapter>> {
     Ok(chapters)
 }
 
+/// One entry in the book's table of contents, as the reader sees it.
+#[derive(Debug)]
+struct NavItem {
+    title: String,
+    href: String,
+}
+
+/// Spine document → its outline labels and, when the label points inside the
+/// document, the anchor id that starts that chapter.
+type TocSections = Vec<(String, Vec<(String, Option<String>)>)>;
+
+/// Chapters in **table-of-contents** order, the way the reader's outline shows
+/// them. `None` means the book has no usable EPUB navigation, so callers should
+/// fall back to spine chapters ([`read_chapters`]).
+///
+/// The two are not the same thing. A calibre-generated EPUB often puts eight
+/// labelled chapters inside a single spine document, separated by `id="filepos…"`
+/// anchors the NCX points at. Reading the spine gives four "第 N 节" entries;
+/// reading the navigation gives the eight chapters the reader can click on.
+/// Audio export has to follow the outline or its file names never match the
+/// book's own table of contents.
+pub fn read_toc_chapters(path: &Path) -> AppResult<Option<Vec<RawChapter>>> {
+    let (mut archive, document, base_dir) = open_opf(path)?;
+    let Some((toc_href, ncx)) = find_toc_entry(&document) else {
+        return Ok(None);
+    };
+    let toc_entry = resolve_href(&base_dir, &toc_href);
+    let toc_bytes = read_entry(&mut archive, &toc_entry, MAX_CHAPTER_BYTES)?;
+    let toc_xml = String::from_utf8_lossy(&toc_bytes);
+    let items = if ncx { parse_ncx(&toc_xml) } else { parse_nav(&toc_xml) };
+    if items.is_empty() {
+        return Ok(None);
+    }
+
+    // Group by spine document so each XHTML is read once. Fragment-only links
+    // are skipped: they describe a position in the TOC document, not a chapter.
+    let mut sections: TocSections = Vec::new();
+    for item in items {
+        let (href, anchor) = match item.href.split_once('#') {
+            Some((path, anchor)) => (path, Some(super::percent_decode(anchor))),
+            None => (item.href.as_str(), None),
+        };
+        if href.is_empty() {
+            continue;
+        }
+        let entry = resolve_href(&base_dir, href);
+        let label = item.title.trim().to_string();
+        if let Some(section) = sections.iter_mut().find(|section| section.0 == entry) {
+            section.1.push((label, anchor));
+        } else {
+            sections.push((entry, vec![(label, anchor)]));
+        }
+    }
+
+    let mut chapters = Vec::new();
+    for (entry, items) in sections {
+        let bytes = match read_entry(&mut archive, &entry, MAX_CHAPTER_BYTES) {
+            Ok(bytes) => bytes,
+            Err(err) => {
+                tracing::warn!(entry, error = %err, "目录指向的章节读取失败，已跳过");
+                continue;
+            }
+        };
+        let html = String::from_utf8_lossy(&bytes);
+        let chapter_dir = entry.rsplit_once('/').map_or("", |(dir, _)| dir);
+
+        // Locate every anchor the TOC points at. The first slice starts at the
+        // top of the document even when its anchor is further down: anything
+        // before it is still part of that chapter.
+        let mut starts: Vec<(usize, usize)> = Vec::new();
+        for (index, (_, anchor)) in items.iter().enumerate() {
+            let found = anchor.as_deref().and_then(|id| anchor_offset(&html, id));
+            starts.push((index, found.unwrap_or(usize::MAX)));
+        }
+        if let Some(first) = starts.first_mut()
+            && first.1 == usize::MAX
+        {
+            first.1 = 0;
+        }
+        starts.retain(|(_, at)| *at != usize::MAX);
+        if starts.is_empty() {
+            continue;
+        }
+
+        for (position, &(item_index, start)) in starts.iter().enumerate() {
+            let end = starts.get(position + 1).map_or(html.len(), |(_, at)| *at);
+            if end <= start {
+                continue;
+            }
+            let mut chapter = chapter_from_blocks(html::parse_html(&html[start..end], chapter_dir));
+            if chapter.paragraphs.is_empty() {
+                continue;
+            }
+            // The outline label wins over an in-document heading: the reader
+            // and the exported MP3 must agree on what the chapter is called.
+            let title = &items[item_index].0;
+            chapter.title = Some(if title.is_empty() {
+                super::untitled_section(chapters.len() + 1)
+            } else {
+                title.clone()
+            });
+            chapters.push(chapter);
+        }
+    }
+
+    if chapters.is_empty() { Ok(None) } else { Ok(Some(chapters)) }
+}
+
+/// The TOC document declared by the OPF: NCX for EPUB 2, `nav` for EPUB 3.
+fn find_toc_entry(document: &OpfDocument) -> Option<(String, bool)> {
+    if let Some(ncx) =
+        document.manifest.iter().find(|item| item.media_type == "application/x-dtbncx+xml")
+    {
+        return Some((ncx.href.clone(), true));
+    }
+    let nav = document
+        .manifest
+        .iter()
+        .find(|item| item.properties.split_whitespace().any(|value| value == "nav"))?;
+    Some((nav.href.clone(), false))
+}
+
+/// Top-level `navPoint`s only: nested points repeat their parent's text and
+/// would name the same audio twice.
+fn parse_ncx(xml: &str) -> Vec<NavItem> {
+    let mut reader = Reader::from_str(xml);
+    let mut buf = Vec::new();
+    let mut items = Vec::new();
+    let mut depth = 0usize;
+    let mut in_label = false;
+    let mut in_text = false;
+    let mut title = String::new();
+
+    loop {
+        match reader.read_event_into(&mut buf) {
+            Ok(Event::Start(ref element)) => match element.local_name().as_ref() {
+                "navPoint" => {
+                    depth += 1;
+                    if depth == 1 {
+                        title.clear();
+                    }
+                }
+                "navLabel" if depth == 1 => in_label = true,
+                "text" if in_label => in_text = true,
+                "content" if depth == 1 => {
+                    let href = attribute(element, "src");
+                    if !href.is_empty() {
+                        items.push(NavItem { title: title.trim().to_string(), href });
+                    }
+                }
+                _ => {}
+            },
+            Ok(Event::Empty(ref element))
+                if element.local_name().as_ref() == "content" && depth == 1 =>
+            {
+                let href = attribute(element, "src");
+                if !href.is_empty() {
+                    items.push(NavItem { title: title.trim().to_string(), href });
+                }
+            }
+            Ok(Event::End(ref element)) => match element.local_name().as_ref() {
+                "navPoint" => depth = depth.saturating_sub(1),
+                "navLabel" => in_label = false,
+                "text" => in_text = false,
+                _ => {}
+            },
+            Ok(Event::Text(ref text)) if in_text => {
+                title.push_str(&unescape(text).unwrap_or_default());
+            }
+            Ok(Event::Eof) => break,
+            Err(err) => {
+                tracing::warn!(error = %err, "NCX 目录解析失败");
+                break;
+            }
+            _ => {}
+        }
+        buf.clear();
+    }
+    items
+}
+
+/// EPUB 3 navigation document: `<nav epub:type="toc">` with links in `<ol>`.
+fn parse_nav(xml: &str) -> Vec<NavItem> {
+    let mut reader = Reader::from_str(xml);
+    let mut buf = Vec::new();
+    let mut items = Vec::new();
+    let mut in_toc = false;
+    let mut nav_depth = 0usize;
+    let mut in_link = false;
+    let mut href = String::new();
+    let mut title = String::new();
+
+    loop {
+        match reader.read_event_into(&mut buf) {
+            Ok(Event::Start(ref element)) => match element.local_name().as_ref() {
+                "nav" => {
+                    nav_depth += 1;
+                    if nav_depth == 1 {
+                        in_toc = attribute(element, "type")
+                            .split_whitespace()
+                            .any(|value| value == "toc");
+                    }
+                }
+                "a" if in_toc && !in_link => {
+                    in_link = true;
+                    href = attribute(element, "href");
+                    title.clear();
+                }
+                _ => {}
+            },
+            Ok(Event::End(ref element)) => match element.local_name().as_ref() {
+                "a" if in_link => {
+                    if !href.is_empty() {
+                        items.push(NavItem {
+                            title: title.trim().to_string(),
+                            href: std::mem::take(&mut href),
+                        });
+                    }
+                    in_link = false;
+                }
+                "nav" => {
+                    nav_depth = nav_depth.saturating_sub(1);
+                    if nav_depth == 0 {
+                        in_toc = false;
+                    }
+                }
+                _ => {}
+            },
+            Ok(Event::Text(ref text)) if in_link => {
+                title.push_str(&unescape(text).unwrap_or_default());
+            }
+            Ok(Event::Eof) => break,
+            Err(err) => {
+                tracing::warn!(error = %err, "EPUB 目录解析失败");
+                break;
+            }
+            _ => {}
+        }
+        buf.clear();
+    }
+    items
+}
+
+/// Byte offset of the opening tag of the element carrying `id` / `name`
+/// equal to `anchor`. Slicing at the attribute itself would leave a partial
+/// tag (`id="x">标题`) in the next chapter's text.
+fn anchor_offset(html: &str, anchor: &str) -> Option<usize> {
+    if anchor.is_empty() {
+        return None;
+    }
+    for attribute in ["id", "name"] {
+        for quote in ['"', '\''] {
+            let needle = format!("{attribute}={quote}{anchor}{quote}");
+            if let Some(at) = html.find(&needle) {
+                return html[..at].rfind('<').or(Some(at));
+            }
+        }
+    }
+    None
+}
+
 /// Returns the OPF path declared by `META-INF/container.xml`.
 fn find_opf_path<R: Read + Seek>(archive: &mut ZipArchive<R>) -> AppResult<String> {
     let bytes = read_entry(archive, CONTAINER_ENTRY, MAX_OPF_BYTES)?;
@@ -1200,6 +1461,134 @@ mod tests {
         let err = read_metadata(&path).expect_err("必须报错");
         assert!(err.to_string().starts_with("parse error:"), "{err}");
         std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn toc_splits_one_spine_document_into_named_chapters() {
+        let opf = r#"<?xml version="1.0" encoding="UTF-8"?>
+<package xmlns="http://www.idpf.org/2007/opf" version="2.0"
+         xmlns:dc="http://purl.org/dc/elements/1.1/">
+  <metadata><dc:title>书</dc:title></metadata>
+  <manifest>
+    <item id="ncx" href="toc.ncx" media-type="application/x-dtbncx+xml"/>
+    <item id="c1" href="text/c1.xhtml" media-type="application/xhtml+xml"/>
+  </manifest>
+  <spine toc="ncx"><itemref idref="c1"/></spine>
+</package>"#;
+        let ncx = r#"<?xml version="1.0" encoding="utf-8"?>
+<ncx xmlns="http://www.daisy.org/z3986/2005/ncx/" version="2005-1">
+  <docTitle><text>书</text></docTitle>
+  <navMap>
+    <navPoint playOrder="1"><navLabel><text>序 重塑爱欲</text></navLabel><content src="text/c1.xhtml"/></navPoint>
+    <navPoint playOrder="2"><navLabel><text>忧郁症</text></navLabel><content src="text/c1.xhtml#filepos12059"/></navPoint>
+    <navPoint playOrder="3"><navLabel><text>嵌套也不算新章</text></navLabel>
+      <navPoint playOrder="4"><navLabel><text>子章节</text></navLabel><content src="text/c1.xhtml#filepos99999"/></navPoint>
+    </navPoint>
+  </navMap>
+</ncx>"#;
+        let body = r#"<html><body>
+<p id="filepos777"><span class="bold">序 重塑爱欲</span></p><p>正文甲</p>
+<p id="filepos12059"><span class="bold">忧郁症</span></p><p>正文乙</p>
+</body></html>"#;
+        let dir = fixture::temp_dir("epub-toc-chapters");
+        let path = fixture::write_epub(
+            &dir,
+            "book.epub",
+            opf,
+            &[("OEBPS/toc.ncx", ncx.as_bytes()), ("OEBPS/text/c1.xhtml", body.as_bytes())],
+        );
+
+        let from_spine = read_chapters(&path).expect("read spine chapters");
+        assert_eq!(from_spine.len(), 1, "spine 只有一个 XHTML");
+        assert_eq!(from_spine[0].title.as_deref(), Some("第 1 节"));
+
+        let from_toc = read_toc_chapters(&path).expect("read toc").expect("has toc");
+        assert_eq!(from_toc.len(), 2, "顶层导航项才切章，嵌套项不重复");
+        assert_eq!(from_toc[0].title.as_deref(), Some("序 重塑爱欲"));
+        assert_eq!(from_toc[0].paragraphs, ["序 重塑爱欲", "正文甲"]);
+        assert_eq!(from_toc[1].title.as_deref(), Some("忧郁症"));
+        assert_eq!(from_toc[1].paragraphs, ["忧郁症", "正文乙"]);
+
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn epub3_nav_labels_are_used_when_ncx_is_absent() {
+        let opf = r#"<?xml version="1.0" encoding="UTF-8"?>
+<package xmlns="http://www.idpf.org/2007/opf" version="3.0"
+         xmlns:dc="http://purl.org/dc/elements/1.1/">
+  <metadata><dc:title>书</dc:title></metadata>
+  <manifest>
+    <item id="nav" href="nav.xhtml" media-type="application/xhtml+xml" properties="nav"/>
+    <item id="c1" href="text/c1.xhtml" media-type="application/xhtml+xml"/>
+  </manifest>
+  <spine><itemref idref="c1"/></spine>
+</package>"#;
+        let nav = r#"<?xml version="1.0" encoding="utf-8"?>
+<html xmlns="http://www.w3.org/1999/xhtml" xmlns:epub="http://www.idpf.org/2007/ops">
+<body><nav epub:type="toc"><ol>
+<li><a href="text/c1.xhtml#one">第一章</a></li>
+<li><a href="text/c1.xhtml#two">第二章</a></li>
+</ol></nav>
+<nav epub:type="landmarks"><ol><li><a href="text/c1.xhtml">封面</a></li></ol></nav>
+</body></html>"#;
+        let body = "<html><body><p id=\"one\">甲</p><p id=\"two\">乙</p></body></html>";
+        let dir = fixture::temp_dir("epub3-nav-chapters");
+        let path = fixture::write_epub(
+            &dir,
+            "book.epub",
+            opf,
+            &[("OEBPS/nav.xhtml", nav.as_bytes()), ("OEBPS/text/c1.xhtml", body.as_bytes())],
+        );
+
+        let chapters = read_toc_chapters(&path).expect("read toc").expect("has toc");
+        assert_eq!(chapters.len(), 2);
+        assert_eq!(chapters[0].title.as_deref(), Some("第一章"));
+        assert_eq!(chapters[0].paragraphs, ["甲"]);
+        assert_eq!(chapters[1].title.as_deref(), Some("第二章"));
+        assert_eq!(chapters[1].paragraphs, ["乙"]);
+
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn a_book_without_navigation_falls_back_to_the_spine() {
+        let opf = r#"<?xml version="1.0" encoding="UTF-8"?>
+<package xmlns="http://www.idpf.org/2007/opf" version="2.0"
+         xmlns:dc="http://purl.org/dc/elements/1.1/">
+  <metadata><dc:title>书</dc:title></metadata>
+  <manifest><item id="c1" href="text/c1.xhtml" media-type="application/xhtml+xml"/></manifest>
+  <spine><itemref idref="c1"/></spine>
+</package>"#;
+        let dir = fixture::temp_dir("epub-no-toc");
+        let path = fixture::write_epub(
+            &dir,
+            "book.epub",
+            opf,
+            &[("OEBPS/text/c1.xhtml", "<html><body><p>正文</p></body></html>".as_bytes())],
+        );
+        assert!(read_toc_chapters(&path).expect("read toc").is_none());
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    /// Probe against a real book: `FANGCE_TEST_EPUB=/path/to/book.epub cargo test
+    /// --lib document::epub::tests::a_real_book_from_the_env -- --ignored`.
+    #[test]
+    #[ignore = "needs a real EPUB path in FANGCE_TEST_EPUB"]
+    fn a_real_book_from_the_env() {
+        let path = std::env::var("FANGCE_TEST_EPUB").expect("set FANGCE_TEST_EPUB");
+        let spine = read_chapters(Path::new(&path)).expect("spine");
+        let toc = read_toc_chapters(Path::new(&path)).expect("toc").expect("book has a toc");
+        println!("spine chapters: {}", spine.len());
+        for (index, chapter) in toc.iter().enumerate() {
+            println!(
+                "{:03} {} ({} paragraphs)",
+                index + 1,
+                chapter.title.as_deref().unwrap_or("?"),
+                chapter.paragraphs.len()
+            );
+        }
+        assert!(!toc.is_empty());
     }
 
     #[test]

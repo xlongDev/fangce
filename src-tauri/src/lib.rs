@@ -14,6 +14,7 @@ mod secrets;
 mod state;
 mod tts;
 mod tts_cache;
+mod tts_export;
 
 use std::fs;
 use std::time::Instant;
@@ -290,6 +291,9 @@ pub fn run() -> tauri::Result<()> {
             commands::notes_draft::notes_draft_apply,
             commands::tts::tts_edge_voices,
             commands::tts::tts_edge_speak,
+            commands::tts::tts_export_book,
+            commands::tts::tts_export_cancel,
+            commands::tts::tts_export_reveal,
             commands::mini_bar::mini_bar_watch,
             commands::mini_bar::mini_bar_dismiss,
             commands::mini_bar::mini_bar_reveal,
@@ -344,6 +348,7 @@ pub fn run() -> tauri::Result<()> {
                     layout,
                     library,
                     ai_runs: Default::default(),
+                    tts_runs: Default::default(),
                 });
 
                 // Last, because it is the one piece of the shell that can be
@@ -473,6 +478,7 @@ fn install_tray(app: &tauri::App) -> tauri::Result<()> {
 #[cfg(test)]
 mod specta_bindings {
     use super::commands;
+    use super::tts_export;
 
     #[test]
     fn export_bindings() {
@@ -633,6 +639,9 @@ mod specta_bindings {
                 commands::notes_draft::notes_draft_apply,
                 commands::tts::tts_edge_voices,
                 commands::tts::tts_edge_speak,
+                commands::tts::tts_export_book,
+                commands::tts::tts_export_cancel,
+                commands::tts::tts_export_reveal,
                 commands::mini_bar::mini_bar_watch,
                 commands::mini_bar::mini_bar_dismiss,
                 commands::mini_bar::mini_bar_reveal,
@@ -649,6 +658,7 @@ mod specta_bindings {
             .typ::<commands::summary::SummaryProgress>()
             .typ::<commands::source::SourceProgress>()
             .typ::<commands::kindle::KindleSendProgress>()
+            .typ::<tts_export::AudiobookExportProgress>()
             .error_handling(tauri_specta::ErrorHandlingMode::Throw)
             .dangerously_cast_bigints_to_number();
 

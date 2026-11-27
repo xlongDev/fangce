@@ -9,6 +9,8 @@ import type { Voice } from "@/features/reader/voice";
 import type { BackupSummary, Outcome, SecretsStatus } from "@/lib/bindings";
 import type {
   AiDelta,
+  AudiobookExportProgress,
+  AudiobookExportSummary,
   BarFace,
   DeleteProgress,
   GraphProgress,
@@ -199,6 +201,34 @@ export const ipc = {
     return invoke<ArrayBuffer>("book_source_file", { id });
   },
 
+  /**
+   * Whole-book speech export. Desktop only: synthesis and filesystem writes
+   * live in Rust, and there is no browser shape of either. The UI hides the
+   * entry outside the shell; this guard keeps a stale test render from
+   * invoking Tauri internals that are not there.
+   */
+  ttsExportBook(
+    bookId: string,
+    voice: string,
+    path: string,
+    requestId: string,
+  ): Promise<AudiobookExportSummary> {
+    if (!isDesktopRuntime) throw new Error("浏览器构建不支持有声书导出");
+    return commands.ttsExportBook(bookId, voice, path, requestId);
+  },
+
+  ttsExportCancel(requestId: string): Promise<void> {
+    if (!isDesktopRuntime) return Promise.resolve();
+    return commands.ttsExportCancel(requestId);
+  },
+
+  /** Reveals the book's export folder in the file manager. Desktop only,
+   *  same reason as the export itself. */
+  ttsExportReveal(path: string, title: string): Promise<null> {
+    if (!isDesktopRuntime) return Promise.resolve(null);
+    return commands.ttsExportReveal(path, title);
+  },
+
   /** One book's highlights as a download. Browser-only, for the same reason as
    *  the selection below. */
   notesSave(bookId: string, name: string, format: string): Promise<null> {
@@ -339,6 +369,9 @@ const SUMMARY_BUILD_EVENT = "summary://build-progress";
 /** Event carrying one book download's chapter progress. */
 const SOURCE_DOWNLOAD_EVENT = "source://download-progress";
 
+/** Event carrying one book's whole-audiobook export progress. */
+const TTS_EXPORT_EVENT = "tts://export-progress";
+
 /**
  * Event the tray menu and the floating bar use for what they cannot carry out
  * themselves.
@@ -463,6 +496,14 @@ export async function onSourceProgress(
 ): Promise<UnlistenFn | undefined> {
   if (!isTauri()) return undefined;
   return listen<SourceProgress>(SOURCE_DOWNLOAD_EVENT, (event) => handler(event.payload));
+}
+
+/** Subscribes to audiobook export progress; no-op outside the Tauri shell. */
+export async function onAudiobookExportProgress(
+  handler: (progress: AudiobookExportProgress) => void,
+): Promise<UnlistenFn | undefined> {
+  if (!isTauri()) return undefined;
+  return listen<AudiobookExportProgress>(TTS_EXPORT_EVENT, (event) => handler(event.payload));
 }
 
 /**

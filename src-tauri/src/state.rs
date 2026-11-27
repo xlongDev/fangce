@@ -18,6 +18,10 @@ pub struct AppState {
     pub library: Library,
     /// The turns currently streaming, so the reader can stop one.
     pub ai_runs: AiRuns,
+    /// Whole-book speech exports, keyed by the request id the renderer sends.
+    /// Same flag-based stop as AI turns: in-flight synthesis finishes, the loop
+    /// simply does not start another utterance.
+    pub tts_runs: AiRuns,
 }
 
 /// One flag per in-flight AI turn, keyed by request id.
