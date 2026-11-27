@@ -15,31 +15,32 @@
 //! Protocol notes that cost real debugging time, all verified against the live
 //! service before this file was written:
 //!
-//! * `Sec-MS-GEC` is `SHA256(<Windows file-time ticks, rounded down to five
-//!   minutes><trusted client token>)` in uppercase hex. The ticks value is
-//!   ~1.3e17, so it is computed in integers here — a double cannot hold it.
+//! * `Sec-MS-GEC` is a v2 token: `<16 hex cs64>-<64 hex modified SHA-256>`.
+//!   The service refuses the old v1 (plain SHA-256) token with a bare `403`.
+//!   Ticks are Windows file-time rounded down to five minutes (~1.3e17, so
+//!   integers only — a double cannot hold it); the digest folds the first
+//!   seven bytes into its initial state and CS64 mixes them back in. Ported
+//!   from `rany2/edge-tts`'s `drm.py`, pinned by reference vectors in tests.
 //! * `Sec-MS-GEC-Version` must track a current Edge build. A stale version is
 //!   answered with a bare `403` on the handshake and nothing else.
-//! * The synthesis socket is on `api.msedgeservices.com` and the key travels
-//!   as `Ocp-Apim-Subscription-Key`. Microsoft is retiring the legacy
-//!   `speech.platform.bing.com` WebSocket — since 2026-10-10 it answers the
-//!   upgrade with a bare `403` in one country after another — while the voice
-//!   list on that same legacy host still answers, so `VOICES_URL` stays. The
-//!   new host takes the *legacy* signature computed here; claiming the v2
-//!   `Sec-MS-GEC-Version` without the v2 token is refused, so the version
-//!   constant stays on the build the v1 algorithm was pinned to.
+//! * The synthesis socket and the voice list are both on
+//!   `speech.platform.bing.com`, with the key as `TrustedClientToken`. The
+//!   alternative `api.msedgeservices.com` host answered with v1 tokens but
+//!   stalled mid-book on this network; DeepRead uses this endpoint and
+//!   completes the same books, so the two were aligned.
 //! * A `Cookie: muid=<32 random hex>;` is required. Without it the handshake
 //!   is also refused with `403`.
-//! * One socket serves the whole reading session: the service answers
-//!   back-to-back requests on it, and reconnecting per sentence would pay a
-//!   full TCP + TLS + handshake — most of a second — on every clip of a
-//!   chapter. See `SESSION`.
+//! * One socket per utterance. Keeping one warm is cheaper, but the service
+//!   and the proxies in between drop idle connections without saying so: a
+//!   turn then hangs until the timeout, and every retry on that same socket
+//!   hangs too. DeepRead opens a fresh connection per sentence and completes
+//!   whole books on the same network, so that reliability wins over the
+//!   handshake cost.
 //! * Text frames and binary frames share one envelope: header lines, a blank
 //!   line, then the body. The body of `audio.metadata` is the only place the
 //!   per-word timings appear.
 
 use std::net::{IpAddr, Ipv4Addr};
-use std::sync::OnceLock;
 use std::sync::atomic::{AtomicI64, Ordering};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
@@ -47,9 +48,7 @@ use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD;
 use futures_util::{SinkExt, StreamExt};
 use serde::{Deserialize, Serialize};
-use sha2::{Digest, Sha256};
 use tokio::net::{TcpStream, lookup_host};
-use tokio::sync::Mutex;
 use tokio_tungstenite::tungstenite::Error as WsError;
 use tokio_tungstenite::tungstenite::Message;
 use tokio_tungstenite::tungstenite::client::IntoClientRequest;
@@ -71,10 +70,10 @@ const CHROMIUM_VERSION: &str = "143.0.3650.75";
 
 const VOICES_URL: &str =
     "https://speech.platform.bing.com/consumer/speech/synthesize/readaloud/voices/list";
-const WSS_URL: &str = "wss://api.msedgeservices.com/tts/cognitiveservices/websocket/v1";
+const WSS_URL: &str = "wss://speech.platform.bing.com/consumer/speech/synthesize/readaloud/edge/v1";
 /// The same host, spelled out because opening a socket needs an address and
 /// `WSS_URL` is only a string.
-const WSS_HOST: &str = "api.msedgeservices.com";
+const WSS_HOST: &str = "speech.platform.bing.com";
 
 const USER_AGENT: &str = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) \
      AppleWebKit/537.36 (KHTML, like Gecko) Chrome/143.0.0.0 Safari/537.36 Edg/143.0.0.0";
@@ -103,9 +102,17 @@ const TICKS_PER_SECOND: f64 = 10_000_000.0;
 /// a couple of clips ahead of the voice.
 const MAX_TEXT_CHARS: usize = 1_000;
 
-/// How long one utterance may take. A socket that never answers has to surface
-/// as a message the reader can act on, not as a player that never starts.
-const SPEAK_TIMEOUT: Duration = Duration::from_secs(30);
+/// TCP + TLS handshake budget. A healthy handshake finishes well under a
+/// second, so ten seconds already leaves room for the dual-stack fallback in
+/// [`connect`] without holding a sentence hostage to a dead route.
+const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
+
+/// How long one utterance may take *after* the socket is up. The service's
+/// free endpoint occasionally answers a sentence in well over 30s; cutting it
+/// off there and retrying lands all three attempts in the same slow window,
+/// which is why a single hard 30s budget lost whole books. The export layer
+/// still retries three times and the reader can always stop a run.
+const SYNTH_TIMEOUT: Duration = Duration::from_secs(120);
 
 /// One voice synthesis, whether it answers over the Edge socket or an HTTP
 /// `/audio/speech`, may not take longer than this.
@@ -122,18 +129,6 @@ static CLOCK_SKEW: AtomicI64 = AtomicI64::new(0);
 
 type WsStream = WebSocketStream<MaybeTlsStream<TcpStream>>;
 
-/// The synthesis socket, kept warm between utterances.
-///
-/// The service answers back-to-back requests on one socket, and charges every
-/// *connection* a full TCP + TLS + handshake — most of a second — before the
-/// first audio frame. Until 2026-10-13 each sentence opened its own, so a
-/// chapter of a hundred sentences paid that a hundred times. The socket lives
-/// here instead and requests take turns over it. Only a turn that ended
-/// cleanly is put back; anything else — failure, timeout, cancellation —
-/// drops the socket, because a half-read turn left in it would have its
-/// frames misread as the next request's audio. See [`turn`].
-static SESSION: OnceLock<Mutex<Option<WsStream>>> = OnceLock::new();
-
 fn local_seconds() -> i64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -145,17 +140,293 @@ fn now_seconds() -> i64 {
     local_seconds() + CLOCK_SKEW.load(Ordering::Relaxed)
 }
 
-/// The `Sec-MS-GEC` token: Windows file-time ticks rounded down to the nearest
-/// five minutes, hashed with the client token.
+/// The `Sec-MS-GEC` v2 token: `<16 hex cs64>-<64 hex modified SHA-256>`.
 ///
-/// Rounded so that a request and its immediate retry sign identically, and
-/// integral because the value exceeds what a double represents exactly.
+/// The service refuses the old v1 (plain SHA-256) token with a bare 403. The
+/// material is Windows file-time ticks rounded down to five minutes, folded
+/// into a modified SHA-256 (first seven bytes seed the initial state) plus a
+/// CS64 mix keyed by that digest. Ported from `rany2/edge-tts`'s `drm.py`;
+/// [`tests::the_signature_matches_the_reference_implementation`] pins it so a
+/// drift shows up here rather than as a live 403.
 pub fn sec_ms_gec(unix_seconds: i64) -> String {
     const WIN_EPOCH: i64 = 11_644_473_600;
     let ticks = (unix_seconds + WIN_EPOCH) / 300 * 300 * 10_000_000;
-    let mut hasher = Sha256::new();
-    hasher.update(format!("{ticks}{TRUSTED_CLIENT_TOKEN}").as_bytes());
-    hasher.finalize().iter().map(|byte| format!("{byte:02X}")).collect()
+    let material = format!("{ticks}{TRUSTED_CLIENT_TOKEN}");
+    let data = material.as_bytes();
+    let digest = sha256_digest(data);
+    let (cs_first, cs_second) = cs64_digest(data, &digest);
+    let mut cs64 = [0u8; 8];
+    cs64[..4].copy_from_slice(&cs_first.to_le_bytes());
+    cs64[4..].copy_from_slice(&cs_second.to_le_bytes());
+    format!("{}-{}", hex_upper(&cs64), hex_upper(&digest))
+}
+
+/* -------------------------------------------------------------------------- */
+/* Sec-MS-GEC v2 digest, ported from rany2/edge-tts master's drm.py.           */
+/* -------------------------------------------------------------------------- */
+
+/// Standard SHA-256 round constants, except [14] is replaced for the init
+/// construction.
+const SHA256_ROUND_CONSTANTS: [u32; 64] = [
+    0x428A2F98, 0x71374491, 0xB5C0FBCF, 0xE9B5DBA5, 0x3956C25B, 0x59F111F1, 0x923F82A4, 0xAB1C5ED5,
+    0xD807AA98, 0x12835B01, 0x243185BE, 0x550C7DC3, 0x72BE5D74, 0x80DEB1FE, 0x9BDC06A7, 0xC19BF174,
+    0xE49B69C1, 0xEFBE4786, 0x0FC19DC6, 0x240CA1CC, 0x2DE92C6F, 0x4A7484AA, 0x5CB0A9DC, 0x76F988DA,
+    0x983E5152, 0xA831C66D, 0xB00327C8, 0xBF597FC7, 0xC6E00BF3, 0xD5A79147, 0x06CA6351, 0x14292967,
+    0x27B70A85, 0x2E1B2138, 0x4D2C6DFC, 0x53380D13, 0x650A7354, 0x766A0ABB, 0x81C2C92E, 0x92722C85,
+    0xA2BFE8A1, 0xA81A664B, 0xC24B8B70, 0xC76C51A3, 0xD192E819, 0xD6990624, 0xF40E3585, 0x106AA070,
+    0x19A4C116, 0x1E376C08, 0x2748774C, 0x34B0BCB5, 0x391C0CB3, 0x4ED8AA4A, 0x5B9CCA4F, 0x682E6FF3,
+    0x748F82EE, 0x78A5636F, 0x84C87814, 0x8CC70208, 0x90BEFFFA, 0xA4506CEB, 0xBEF9A3F7, 0xC67178F2,
+];
+const SHA256_ADJUSTMENT: u32 = 0xC9DC06A7;
+const SHA256_BLOCK_CONSTANTS: [u32; 64] = {
+    let mut constants = SHA256_ROUND_CONSTANTS;
+    constants[14] = SHA256_ADJUSTMENT;
+    constants
+};
+const SHA256_INITIAL: [u32; 8] = [
+    0x6A09E667, 0xBB67AE85, 0x3C6EF372, 0xA54FF53A, 0x510E527F, 0x9B05688C, 0x1F83D9AB, 0x5BE0CD19,
+];
+/// Compression seed, not the standard IV.
+const SHA256_STATE: [u32; 8] = [
+    0xFD9FBEA2, 0x91243CE7, 0xBE499094, 0xCD2E1E0A, 0x6C006F49, 0x04BD35AB, 0xFEB0A7E4, 0x03EFFBD2,
+];
+const SHA256_SCHEDULE: [u32; 14] = [
+    0xEB24BF9E, 0x1558691F, 0xA0C09EE2, 0x0CFA32BA, 0xA622EE8C, 0xD1DD9491, 0xC0DD25A0, 0xF9E70AB6,
+    0xF0C31573, 0x7058CE4E, 0x7188E606, 0x00E5AB33, 0xD258B060, 0x72766564,
+];
+const SHA256_SIGMA0_ADJUSTMENT: u32 = 0x059C0B80;
+const SHA256_SIGMA1_ADJUSTMENT: u32 = 0x000B92C0;
+const CS64_COEFFICIENTS: [(u32, u32); 14] = [
+    (0xE82E91B1, 0xB32700D0),
+    (0x44DE24C6, 0x88DFF51D),
+    (0x3BEB65BC, 0x29514038),
+    (0xC89C5933, 0xB328CBDF),
+    (0x8D1EC211, 0xD405B4D5),
+    (0x314EF5D5, 0x26E55F3C),
+    (0xE92491B1, 0x607801C6),
+    (0xF0A5B9D5, 0x82B2C1FB),
+    (0x06064CF3, 0xFA51A3DA),
+    (0xDA79FA60, 0x207CC464),
+    (0xBED20560, 0x3C3C74F3),
+    (0x89F9C9F8, 0xD2D14B61),
+    (0x35FA38C6, 0xBB04A2C1),
+    (0xCB49E3C6, 0xC5626167),
+];
+const CS64_FACTOR: u32 = 0x82893933;
+const CS64_ADJUSTMENT0: u32 = 0xF2F90B1A;
+const CS64_ADJUSTMENT1: u32 = 0x0B1A0000;
+
+fn rol16(value: u32) -> u32 {
+    value.rotate_left(16)
+}
+
+fn small_sigma0(value: u32) -> u32 {
+    (value >> 7) ^ (value << 25) ^ (value >> 18) ^ (value << 14) ^ (value >> 3)
+}
+
+fn small_sigma1(value: u32) -> u32 {
+    (value >> 17) ^ (value << 15) ^ (value >> 19) ^ (value << 13) ^ (value >> 10)
+}
+
+fn big_sigma0(value: u32) -> u32 {
+    value.rotate_right(2) ^ value.rotate_right(13) ^ value.rotate_right(22)
+}
+
+fn big_sigma1(value: u32) -> u32 {
+    value.rotate_right(6) ^ value.rotate_right(11) ^ value.rotate_right(25)
+}
+
+/// `W[i] = σ1(W[i-2]) + W[i-7] + σ0(W[i-15]) + W[i-16]`. Mod-2^32 addition,
+/// so each term may be truncated independently.
+fn expand_schedule(words: &mut Vec<u32>, first_word: usize) {
+    for index in first_word..64 {
+        let sigma1 = small_sigma1(words[index - 2]);
+        let sigma0 = small_sigma0(words[index - 15]);
+        words.push(
+            sigma1
+                .wrapping_add(words[index - 7])
+                .wrapping_add(sigma0)
+                .wrapping_add(words[index - 16]),
+        );
+    }
+}
+
+fn sha256_rounds(state: [u32; 8], words: &[u32], first_round: usize) -> [u32; 8] {
+    let [mut a, mut b, mut c, mut d, mut e, mut f, mut g, mut h] = state;
+    let constants: &[u32; 64] =
+        if first_round == 14 { &SHA256_BLOCK_CONSTANTS } else { &SHA256_ROUND_CONSTANTS };
+    for index in first_round..64 {
+        let t1 = h
+            .wrapping_add(big_sigma1(e))
+            .wrapping_add(g ^ (e & (f ^ g)))
+            .wrapping_add(constants[index])
+            .wrapping_add(words[index]);
+        let t2 = big_sigma0(a).wrapping_add((a & b) | (c & (a | b)));
+        h = g;
+        g = f;
+        f = e;
+        e = d.wrapping_add(t1);
+        d = c;
+        c = b;
+        b = a;
+        a = t1.wrapping_add(t2);
+    }
+    [a, b, c, d, e, f, g, h]
+}
+
+/// Fold the material's first seven bytes into the compression seed: 14 zero
+/// words + the first three bytes + the next four, then a fixed schedule for
+/// W[16..30] (XOR corrections at 16/29) and a custom W[30].
+fn sha256_init(data: &[u8]) -> [u32; 8] {
+    let mut words = vec![0u32; 14];
+    words.push(u32::from_be_bytes([0, data[0], data[1], data[2]]));
+    words.push(u32::from_be_bytes([data[3], data[4], data[5], data[6]]));
+    for index in 16..30 {
+        let mut value = SHA256_SCHEDULE[index - 16];
+        let sigma1 = small_sigma1(words[index - 2]);
+        value = value.wrapping_add(if index == 16 {
+            sigma1 ^ SHA256_SIGMA1_ADJUSTMENT
+        } else {
+            sigma1
+        });
+        if index >= 21 {
+            value = value.wrapping_add(words[index - 7]);
+        }
+        if index >= 29 {
+            let sigma0 = small_sigma0(words[index - 15]);
+            value = value.wrapping_add(if index == 29 {
+                sigma0 ^ SHA256_SIGMA0_ADJUSTMENT
+            } else {
+                sigma0
+            });
+        }
+        words.push(value);
+    }
+    words.push(
+        small_sigma1(words[28])
+            .wrapping_add(words[23])
+            .wrapping_add(small_sigma0(words[15]))
+            .wrapping_add(words[14])
+            .wrapping_add(SHA256_ADJUSTMENT)
+            .wrapping_sub(SHA256_ROUND_CONSTANTS[14]),
+    );
+    expand_schedule(&mut words, 31);
+    let working = sha256_rounds(SHA256_STATE, &words, 14);
+    let mut state = [0u32; 8];
+    for (slot, (initial, worked)) in state.iter_mut().zip(SHA256_INITIAL.iter().zip(working.iter()))
+    {
+        *slot = initial.wrapping_add(*worked);
+    }
+    state
+}
+
+/// Modified SHA-256: the first seven bytes seed the state, and the rest is
+/// padded with `length = 57 + len(data)` (Python's `(55 - length) % 64` on a
+/// negative length wraps positive, hence the explicit modulo).
+fn sha256_digest(data: &[u8]) -> [u8; 32] {
+    debug_assert!(data.len() >= 7, "the token material is far longer than 7 bytes");
+    let length = 57 + data.len();
+    let zeros = (55 + 64 - length % 64) % 64;
+    let mut padded = Vec::with_capacity(data.len() + zeros + 10);
+    padded.extend_from_slice(&data[7..]);
+    padded.push(0x80);
+    let target = padded.len() + zeros;
+    padded.resize(target, 0);
+    padded.extend_from_slice(&((length as u64) * 8).to_be_bytes());
+    let mut state = sha256_init(&data[..7]);
+    for block in padded.chunks(64) {
+        let mut words = Vec::with_capacity(64);
+        for word in block.chunks(4) {
+            words.push(u32::from_be_bytes([word[0], word[1], word[2], word[3]]));
+        }
+        expand_schedule(&mut words, 16);
+        let working = sha256_rounds(state, &words, 0);
+        for index in 0..8 {
+            state[index] = state[index].wrapping_add(working[index]);
+        }
+    }
+    let mut digest = [0u8; 32];
+    for (index, word) in state.iter().enumerate() {
+        digest[index * 4..index * 4 + 4].copy_from_slice(&word.to_be_bytes());
+    }
+    digest
+}
+
+/// CS64: keyed by the digest's first eight bytes, mixing the material into
+/// two u32s.
+fn cs64_digest(data: &[u8], digest: &[u8; 32]) -> (u32, u32) {
+    let key_a = u32::from_le_bytes([digest[0], digest[1], digest[2], digest[3]]) | 1;
+    let key_b = u32::from_le_bytes([digest[4], digest[5], digest[6], digest[7]]) | 1;
+    let factors = [key_a.wrapping_mul(CS64_FACTOR), key_b.wrapping_mul(CS64_FACTOR)];
+    let mut terms: Vec<u32> = CS64_COEFFICIENTS
+        .iter()
+        .enumerate()
+        .map(|(index, (coefficient, _))| coefficient.wrapping_mul(factors[index % 2]))
+        .collect();
+    let mut offsets: Vec<u32> = CS64_COEFFICIENTS.iter().map(|(_, offset)| *offset).collect();
+    // A `\x00` prefix plus the material, cut into little-endian words and
+    // padded to an even count.
+    let mut buffer = Vec::with_capacity(1 + data.len() + 3);
+    buffer.push(0);
+    buffer.extend_from_slice(data);
+    let padded_len = buffer.len().div_ceil(4) * 4;
+    buffer.resize(padded_len, 0);
+    let mut words: Vec<u32> = buffer
+        .chunks(4)
+        .map(|word| u32::from_le_bytes([word[0], word[1], word[2], word[3]]))
+        .collect();
+    if words.len() % 2 == 1 {
+        words.push(0);
+    }
+    for (index, word) in words.iter().enumerate() {
+        let word = *word;
+        let mut term = word.wrapping_mul(if index % 2 == 0 { key_a } else { key_b });
+        let mut offset =
+            rol16(word).wrapping_mul(if index % 2 == 0 { 0xEF05_69FB } else { 0xC317_13DB });
+        if index == 0 {
+            term = term.wrapping_add(CS64_ADJUSTMENT0.wrapping_mul(factors[0]));
+            offset = offset.wrapping_add(CS64_ADJUSTMENT1);
+        }
+        terms.push(term);
+        offsets.push(offset);
+    }
+    let mut swap_acc: u32 = 0;
+    let mut swap_last: u32 = 0;
+    let mut state: u32 = 0;
+    let mut acc: u32 = 0;
+    for index in (0..terms.len()).step_by(2) {
+        let x = terms[index];
+        let y = terms[index + 1];
+        let t = rol16(offsets[index].wrapping_add(x));
+        let q = t.wrapping_mul(0x76F5_0F34);
+        swap_acc = swap_acc.wrapping_add(rol16(q).wrapping_mul(0xC3EF_EA97).wrapping_add(q));
+        let t = rol16(offsets[index + 1].wrapping_add(y));
+        let q = t.wrapping_mul(0x1881_CE3C);
+        swap_last = rol16(q).wrapping_mul(0x35BD_1EC9).wrapping_add(q);
+        swap_acc = swap_acc.wrapping_add(swap_last);
+        state = state.wrapping_mul(key_a).wrapping_add(x);
+        state = rol16(state).wrapping_mul(0xCF98_B111);
+        state = rol16(state).wrapping_mul(0x8708_5B9F);
+        state = rol16(state).wrapping_mul(0x12CE_B96D);
+        state = rol16(state).wrapping_mul(0x257E_1D83);
+        acc = acc.wrapping_add(state);
+        let mut t = state.wrapping_mul(key_b).wrapping_add(y);
+        t = rol16(t).wrapping_mul(0xA274_16F5);
+        t = rol16(t).wrapping_mul(0xD383_96FF);
+        state = rol16(rol16(t).wrapping_mul(0x7C93_2B89)).wrapping_mul(0xBFA4_9F69);
+        acc = acc.wrapping_add(state);
+    }
+    (swap_last ^ state, swap_acc ^ acc)
+}
+
+fn hex_upper(bytes: &[u8]) -> String {
+    use std::fmt::Write;
+    let mut out = String::with_capacity(bytes.len() * 2);
+    for byte in bytes {
+        // Writing into a String cannot fail.
+        let _ = write!(out, "{byte:02X}");
+    }
+    out
 }
 
 /// A random `muid`, the cookie value the handshake requires. Reusing the UUID
@@ -327,28 +598,28 @@ pub async fn speak(text: &str, voice: &str) -> AppResult<EdgeClip> {
     }
     check_voice(voice)?;
 
-    let run = tokio::time::timeout(SPEAK_TIMEOUT, turn(text, voice));
-    match run.await {
-        Ok(Ok(clip)) => Ok(clip),
+    match turn(text, voice).await {
+        Ok(clip) => Ok(clip),
         // One correction, then give up: a second rejection is not a clock.
-        Ok(Err(Attempt::Clock(server))) => {
+        Err(Attempt::Clock(server)) => {
             CLOCK_SKEW.store(server - local_seconds(), Ordering::Relaxed);
             tracing::info!(skew = server - local_seconds(), "corrected clock for Edge TTS");
-            match tokio::time::timeout(SPEAK_TIMEOUT, turn(text, voice)).await {
-                Ok(result) => result.map_err(|failure| match failure {
-                    Attempt::Failed(err) => err,
-                    Attempt::Clock(_) => refused_error(),
-                }),
-                Err(_) => Err(timeout_error()),
+            match turn(text, voice).await {
+                Ok(clip) => Ok(clip),
+                Err(Attempt::Failed(err)) => Err(err),
+                Err(Attempt::Clock(_)) => Err(refused_error()),
             }
         }
-        Ok(Err(Attempt::Failed(err))) => Err(err),
-        Err(_) => Err(timeout_error()),
+        Err(Attempt::Failed(err)) => Err(err),
     }
 }
 
 fn timeout_error() -> AppError {
     AppError::Message("Edge 语音请求超时，请检查网络后重试".into())
+}
+
+fn connect_timeout_error() -> AppError {
+    AppError::Message("Edge 语音连接超时，请检查网络后重试".into())
 }
 
 fn refused_error() -> AppError {
@@ -667,7 +938,7 @@ async fn connect() -> Result<WebSocketStream<MaybeTlsStream<TcpStream>>, Attempt
 /// the cookie is meant to be fresh per request anyway.
 fn handshake_request() -> Result<WsRequest, Attempt> {
     let url = format!(
-        "{WSS_URL}?Ocp-Apim-Subscription-Key={TRUSTED_CLIENT_TOKEN}&Sec-MS-GEC={}&Sec-MS-GEC-Version=1-{CHROMIUM_VERSION}&ConnectionId={}",
+        "{WSS_URL}?TrustedClientToken={TRUSTED_CLIENT_TOKEN}&Sec-MS-GEC={}&Sec-MS-GEC-Version=2-{CHROMIUM_VERSION}&ConnectionId={}",
         sec_ms_gec(now_seconds()),
         uuid::Uuid::new_v4().simple()
     );
@@ -690,38 +961,27 @@ fn handshake_request() -> Result<WsRequest, Attempt> {
     Ok(request)
 }
 
-/// One utterance over the session socket.
+/// One utterance on its own connection.
 ///
-/// The socket is *taken out* of the session for the request and only put back
-/// once its turn ended cleanly. That is what makes the timeout in `speak`
-/// safe: a request cancelled mid-turn drops its socket rather than returning
-/// it with a half-read turn inside, which the next request would misread as
-/// its own audio. A reused socket that dies mid-turn — the service dropping an
-/// idle connection is the usual cause — gets one fresh connection and one
-/// retry, because that is the service's doing, not the reader's.
+/// A warm socket can be reclaimed by the service or an intermediate proxy
+/// without a close frame. The next turn then reads nothing until its timeout,
+/// and a retry on that same socket waits just as long. Every request therefore
+/// opens a fresh connection with a fresh `ConnectionId` and `muid` cookie (see
+/// [`handshake_request`]), timed in two phases: [`CONNECT_TIMEOUT`] for the
+/// handshake and [`SYNTH_TIMEOUT`] for the audio. No frames are shared between
+/// utterances, so a cancelled turn leaves nothing for the next one to misread
+/// as its own audio.
 async fn turn(text: &str, voice: &str) -> Result<EdgeClip, Attempt> {
-    let mut slot = SESSION.get_or_init(|| Mutex::new(None)).lock().await;
-    let warm = slot.is_some();
-    let mut socket = match slot.take() {
-        Some(socket) => socket,
-        None => connect().await?,
+    // The two phases have their own budgets: a dead route fails in ten seconds
+    // instead of masquerading as a slow synthesis, and a service that answers
+    // slowly still gets long enough to finish before the reader gives up.
+    let mut socket = match tokio::time::timeout(CONNECT_TIMEOUT, connect()).await {
+        Ok(result) => result?,
+        Err(_) => return Err(Attempt::Failed(connect_timeout_error())),
     };
-    match exchange(&mut socket, text, voice).await {
-        Ok(clip) => {
-            *slot = Some(socket);
-            Ok(clip)
-        }
-        Err(failure) => {
-            // The socket is dropped here, not returned: a failed turn leaves
-            // unread frames, and a socket carrying them is worse than none.
-            if !warm {
-                return Err(failure);
-            }
-            let mut fresh = connect().await?;
-            let clip = exchange(&mut fresh, text, voice).await?;
-            *slot = Some(fresh);
-            Ok(clip)
-        }
+    match tokio::time::timeout(SYNTH_TIMEOUT, exchange(&mut socket, text, voice)).await {
+        Ok(result) => result,
+        Err(_) => Err(Attempt::Failed(timeout_error())),
     }
 }
 
@@ -826,22 +1086,41 @@ fn socket_error(err: WsError) -> AppError {
 mod tests {
     use super::*;
 
-    /// Vectors generated from the reference implementation, so a change to the
-    /// rounding or the hashing shows up here rather than as a live `403`.
+    /// Vectors from `rany2/edge-tts` master's `drm.py` (same reference DeepRead
+    /// uses). A wrong digit here means the service silently answers 403, so
+    /// keep these exact rather than regenerating from our own code.
     #[test]
     fn the_signature_matches_the_reference_implementation() {
         assert_eq!(
-            sec_ms_gec(1_757_567_220),
-            "05F5ADA786BE35CE66D0F65305E53A03B00CEC2726CF586DF32D62853D01BEF7"
+            sec_ms_gec(1_781_443_200),
+            "DA88440AF4EA9A46-9B7042D17292F8C1A6671FED853FA84E858899273A1454285105BB695913EC63"
         );
         assert_eq!(
-            sec_ms_gec(1_757_567_400),
-            "AF6A6255468F0BB81E458EE56B4D211669667B4E2075BE754D87DDF742891A6A"
+            sec_ms_gec(1_781_443_456), // same five-minute bucket
+            "DA88440AF4EA9A46-9B7042D17292F8C1A6671FED853FA84E858899273A1454285105BB695913EC63"
+        );
+        assert_eq!(
+            sec_ms_gec(1_781_443_000), // previous bucket
+            "7F271A6F06A973FB-A4350DF85A5D71D8C015C82A10C3CD6397171FB4620763DD03D8E67CFE9CF5A2"
+        );
+        assert_eq!(
+            sec_ms_gec(1_000_000_000),
+            "5E9153719FADA922-14D2A75113EC5862E17303287DCDB197E3A671DF9FCC53C100D6B27928384B98"
         );
         assert_eq!(
             sec_ms_gec(0),
-            "7ECB79D14E3AA576D2D79E6D487A1388156D91E614B1BE11C64226A29BC8DD8C"
+            "52BC7A17B50DFEC9-28C4394775C8751CD2F6859C030C06DB1489ACAB3B3A7651831FC26895177ED6"
         );
+    }
+
+    #[test]
+    fn the_token_is_a_16_plus_64_hex_v2_pair() {
+        let token = sec_ms_gec(1_700_000_100);
+        assert_eq!(token.len(), 81);
+        let (cs64, sha) = token.split_once('-').expect("v2 token carries a dash");
+        assert_eq!(cs64.len(), 16);
+        assert_eq!(sha.len(), 64);
+        assert!(token.chars().all(|c| c.is_ascii_uppercase() || c.is_ascii_digit() || c == '-'));
     }
 
     #[test]
@@ -959,12 +1238,11 @@ mod tests {
     fn the_handshake_carries_everything_the_service_refuses_without() {
         let request = handshake_request().expect("request");
         let query = request.uri().query().unwrap_or_default();
-        // The key's query name moved with the host: the legacy
-        // `TrustedClientToken` is what the retired `speech.platform.bing.com`
-        // WebSocket wanted, and `api.msedgeservices.com` refuses the upgrade
-        // without its own spelling.
-        assert!(query.contains("Ocp-Apim-Subscription-Key="), "{query}");
-        assert!(query.contains("Sec-MS-GEC-Version=1-"), "{query}");
+        // The `speech.platform.bing.com` endpoint wants `TrustedClientToken`
+        // and the v2 `2-` GEC scheme; a v1 token gets a bare 403.
+        assert!(query.contains("TrustedClientToken="), "{query}");
+        assert!(query.contains("Sec-MS-GEC-Version=2-"), "{query}");
+        assert!(request.uri().to_string().starts_with(WSS_URL), "{query}");
         let value = |name: &str| {
             request
                 .headers()
@@ -993,8 +1271,8 @@ mod tests {
     ///
     /// `cargo test --release edge -- --ignored --nocapture`
     ///
-    /// Egress to the new host goes through a shared, quota'd proxy — the
-    /// address it hands back for `api.msedgeservices.com` is a placeholder,
+    /// Egress to the service goes through a shared, quota'd proxy — the
+    /// address it hands back for `speech.platform.bing.com` is a placeholder,
     /// not Akamai — and it answers a third connection inside a few seconds
     /// with the same `429` a real rate limit would. Waiting is also what the
     /// reader is told to do, so the checks do it too: bounded, so a real
@@ -1051,22 +1329,21 @@ mod tests {
         assert!(first.at < 0.5, "第一个词不该在 {}s 之后", first.at);
     }
 
-    /// The session socket, proven against the service rather than against a
-    /// fixture: the second clip rides the connection the first one opened, so
-    /// its audio is a *different* clip's — a socket returned with a half-read
-    /// turn inside would hand back the first sentence again.
+    /// Two consecutive utterances, proven against the service rather than
+    /// against a fixture: each opens its own handshake, and the second clip is
+    /// the second sentence's audio rather than frames left over from the first.
     #[test]
     #[ignore = "hits the live Edge service"]
-    fn one_socket_serves_more_than_one_utterance() {
+    fn consecutive_utterances_each_get_their_own_audio() {
         let first = waiting_out_the_egress_quota("first clip", || {
             tauri::async_runtime::block_on(speak(
-                "第一句话，用来打开这条连接。",
+                "第一句话，用来验证一条新连接。",
                 "zh-CN-YunjianNeural",
             ))
         });
         let second = waiting_out_the_egress_quota("second clip", || {
             tauri::async_runtime::block_on(speak(
-                "第二句话，复用同一条连接。",
+                "第二句话，用自己的连接合成。",
                 "zh-CN-YunjianNeural",
             ))
         });
