@@ -36,4 +36,15 @@ describe("Toaster", () => {
     renderToaster();
     expect(icon()?.getAttribute("class")).toContain("text-accent");
   });
+
+  it("sizes each toast to its own message instead of reserving a fixed width", () => {
+    useToasts.getState().push({ tone: "success", message: "已保存" });
+    renderToaster();
+    // A fixed `w-[…]` on the stack reserves the long-message width for every
+    // short toast; `items-end` keeps each row shrink-to-fit when several stack.
+    const stack = screen.getByRole("status").parentElement;
+    expect(stack?.className).toContain("max-w-[");
+    expect(stack?.className).toContain("items-end");
+    expect(stack?.className).not.toMatch(/(?:^|\s)w-\[/);
+  });
 });

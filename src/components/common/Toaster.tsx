@@ -26,7 +26,7 @@ export function Toaster() {
 
   return (
     <div
-      className="pointer-events-none fixed right-4 bottom-4 z-[60] flex w-[min(92vw,380px)] flex-col gap-2"
+      className="pointer-events-none fixed right-4 bottom-4 z-[60] flex max-w-[min(92vw,380px)] flex-col items-end gap-2"
       data-toaster
     >
       <AnimatePresence initial={false}>

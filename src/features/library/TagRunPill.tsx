@@ -8,6 +8,7 @@ import { OverlayPortal } from "@/components/glass/overlay";
 import { navigateTo } from "@/features/command/registerCoreCommands";
 import {
   runPillBottom,
+  RUN_PILL_MAX_WIDTH,
   useRunPillMotion,
   useRunPillPeek,
   useRunPillSlot,
@@ -130,7 +131,7 @@ export function TagRunPill() {
             data-tag-run-pill
             {...entrance}
             // 与其他后台通知条共用一列，贴在批量管理栏上方（见 runPillSlots）。
-            className="fixed right-6 z-40 flex max-w-[min(80vw,420px)] flex-col items-end"
+            className={cn("fixed right-6 z-40 flex flex-col items-end", RUN_PILL_MAX_WIDTH)}
             style={{ bottom: runPillBottom(slot) }}
           >
             {/* oxlint-disable-next-line jsx-a11y/no-static-element-interactions -- role/tabIndex/交互事件全部随 collapsed 一起出现 */}

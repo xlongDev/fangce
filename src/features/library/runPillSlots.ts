@@ -4,13 +4,13 @@ import type { MotionProps } from "motion/react";
 import { DURATION, EASE_OUT, useMotion } from "@/lib/motion";
 
 /**
- * The three batch-run pills share one stack just above the shelf's batch bar.
+ * The batch-run pills share one stack just above the shelf's batch bar.
  *
  * Fixed per-pill offsets left a lone pill floating far above the bar, while an
  * empty slot above it wasted the space. Slots are assigned to the pills that
  * are actually on screen, so one run sits lowest and two never overlap.
  */
-const ORDER = ["guide", "fill", "tag"] as const;
+const ORDER = ["guide", "fill", "tag", "audiobook"] as const;
 export type RunPillId = (typeof ORDER)[number];
 
 const mounted = new Set<RunPillId>();
@@ -40,6 +40,15 @@ function getSnapshot() {
 export function runPillBottom(slot: number): number {
   return 88 + slot * 68;
 }
+
+/**
+ * Every run pill uses the same ceiling. The root is a shrink-to-fit fixed
+ * column, so short notifications stay narrow and long ones grow with their
+ * text; only the cap stops a very long title from covering the page. Four
+ * different caps (380/420) used to make the same sentence look different
+ * lengths depending on which task produced it.
+ */
+export const RUN_PILL_MAX_WIDTH = "max-w-[min(86vw,600px)]";
 
 export function useRunPillSlot(id: RunPillId, visible: boolean): number {
   useSyncExternalStore(subscribe, getSnapshot);

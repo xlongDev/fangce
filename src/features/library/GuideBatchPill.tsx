@@ -6,6 +6,7 @@ import { OverlayPortal } from "@/components/glass/overlay";
 import { cn } from "@/lib/cn";
 import {
   runPillBottom,
+  RUN_PILL_MAX_WIDTH,
   useRunPillMotion,
   useRunPillPeek,
   useRunPillSlot,
@@ -57,7 +58,7 @@ export function GuideBatchPill() {
             // Named for `useShelfSelection`'s empty-space exit: pressing the
             // pill or badge is not pressing empty shelf.
             data-guide-batch-pill
-            className="fixed right-6 z-40 flex max-w-[min(72vw,420px)] flex-col items-end"
+            className={cn("fixed right-6 z-40 flex flex-col items-end", RUN_PILL_MAX_WIDTH)}
             style={{ bottom: runPillBottom(slot) }}
           >
             {/* The role is only absent when the pill is unfolded, and then
