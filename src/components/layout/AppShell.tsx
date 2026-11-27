@@ -1,4 +1,4 @@
-import { Suspense, useEffect, useMemo, type CSSProperties } from "react";
+import { Suspense, lazy, useEffect, useMemo, type CSSProperties } from "react";
 import { useLocation, useOutlet } from "react-router-dom";
 import { AnimatePresence, motion, useReducedMotion, type Variants } from "motion/react";
 
@@ -28,6 +28,13 @@ import { useHotkeys } from "@/hooks/useHotkeys";
 import { GuideBatchPill } from "@/features/library/GuideBatchPill";
 import { FillRunPill } from "@/features/library/FillRunPill";
 import { TagRunPill } from "@/features/library/TagRunPill";
+// The export pill only exists once someone starts an export. Loading it lazily
+// keeps its glass/fold code out of the reader's first paint.
+const AudiobookRunPill = lazy(() =>
+  import("@/features/library/AudiobookRunPill").then((module) => ({
+    default: module.AudiobookRunPill,
+  })),
+);
 import { registerCoreCommands, useNavigationBridge } from "@/features/command/registerCoreCommands";
 import { DURATION, EASE_OUT } from "@/lib/motion";
 
@@ -451,6 +458,10 @@ export function AppShell() {
         <FillRunPill />
         {/* 批量打标签照旧：关闭对话框不打断任务，进度和停止留在这里。 */}
         <TagRunPill />
+        {/* 全书有声书导出同理：对话框可以关，合成继续，进度留在 shell。 */}
+        <Suspense fallback={null}>
+          <AudiobookRunPill />
+        </Suspense>
       </div>
     </TtsHost>
   );

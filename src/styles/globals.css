@@ -394,6 +394,32 @@ button {
   }
 }
 
+/* 保留原生 `<progress>` 的语义（a11y lint 也要求这个标签），但把 UA 的方角
+   进度条换成主题色圆角轨道。Webkit 与 Gecko 的伪元素各画一半。 */
+.progress-round {
+  appearance: none;
+  display: block;
+  width: 100%;
+  height: 6px;
+  border: 0;
+  border-radius: 9999px;
+  overflow: hidden;
+  background: var(--surface-2);
+}
+.progress-round::-webkit-progress-bar {
+  background: transparent;
+  border-radius: 9999px;
+}
+.progress-round::-webkit-progress-value {
+  background: var(--accent);
+  border-radius: 9999px;
+  transition: width 200ms ease;
+}
+.progress-round::-moz-progress-bar {
+  background: var(--accent);
+  border-radius: 9999px;
+}
+
 /* -- surfaces the browser draws and we did not ----------------------
    Caret, scrollbars, placeholder, underline offset and the native control
    accent all ship with UA defaults that belong to no design system. These

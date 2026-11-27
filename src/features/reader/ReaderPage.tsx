@@ -74,6 +74,8 @@ import {
   type TextRange,
 } from "@/features/reader/selection";
 import { washCss, washRule } from "@/features/reader/ttsWash";
+import { useSpeechVoices } from "@/features/reader/tts";
+import { defaultVoice, edgeVoiceId, engineOf } from "@/features/reader/voice";
 import { RsvpPlayer } from "@/features/reader/RsvpPlayer";
 import {
   SelectionOverlay,
@@ -114,6 +116,7 @@ import {
   useBookSettings,
   useReaderSettings,
 } from "@/stores/reader";
+import { useAudiobookRun } from "@/stores/audiobookRun";
 import { useSettings } from "@/stores/settings";
 import { sessionNow, useSpeechSession } from "@/stores/speech";
 import { boxOf, useBookHandoff } from "@/stores/book-handoff";
@@ -121,6 +124,7 @@ import { partnerOf, usePairView } from "@/stores/pairView";
 import { useChrome } from "@/stores/chrome";
 import { cn } from "@/lib/cn";
 import { isEditableTarget } from "@/lib/commands";
+import { isDesktopRuntime } from "@/lib/ipc";
 import type { Annotation, BookFormat, Bookmark, ChapterMeta, LocalFont } from "@/types/ipc";
 
 /** Notes export reaches for the native save dialog; kept out of the reader's
@@ -136,6 +140,14 @@ const ExportNotesDialog = lazy(() =>
 const QuoteCardDialog = lazy(() =>
   import("@/features/reader/QuoteCardDialog").then((module) => ({
     default: module.QuoteCardDialog,
+  })),
+);
+
+/** Audio export writes files and calls the speech service from Rust; like the
+ *  other export dialogs it stays out of the reader's first paint. */
+const ExportAudiobookDialog = lazy(() =>
+  import("@/features/reader/ExportAudiobookDialog").then((module) => ({
+    default: module.ExportAudiobookDialog,
   })),
 );
 
@@ -402,6 +414,11 @@ export function ReaderView({
   const [aiContext, setAiContext] = useState<string | null>(null);
   // Notes export: the format picker is open and waiting for a destination.
   const [exportingNotes, setExportingNotes] = useState(false);
+  // Audio export uses the voice already driving playback; system voices have
+  // no Rust synthesis path and are shown as unavailable in the dialog. The
+  // dialog's open flag lives in the run store: the shell pill's 「返回界面」
+  // navigates here and opens it without a prop drilled through every page.
+  const exportingAudio = useAudiobookRun((state) => state.foregroundOpen);
   // The highlight the share card is drawing; `null` = closed. One canvas is
   // shared by whichever row was pressed last, so this carries the whole
   // annotation — the dialog re-renders on every change, not on mount.
@@ -2182,6 +2199,15 @@ export function ReaderView({
   // store, so a change already applies to both panes at once. Panels (目录,
   // 搜索, 标注, 图谱, AI 导读, 设置) and the bookmark are per book by nature and
   // act on the active one.
+  const storedVoice = useReaderSettings((state) => state.speechVoiceURI);
+  const { voices } = useSpeechVoices();
+  const audioVoice = useMemo(() => {
+    const uri = storedVoice ?? defaultVoice(voices, null)?.uri ?? null;
+    if (uri === null || engineOf(uri) !== "edge") return null;
+    const id = edgeVoiceId(uri);
+    return { id, label: voices.find((voice) => voice.uri === uri)?.name ?? id };
+  }, [storedVoice, voices]);
+
   const toolProps = {
     isPdf,
     onTogglePanel: togglePanel,
@@ -2218,6 +2244,9 @@ export function ReaderView({
       total={headerTotal}
       chapterLabel={headerChapter}
       {...toolProps}
+      onExportAudiobook={
+        isDesktopRuntime ? () => useAudiobookRun.getState().openForeground(bookId) : undefined
+      }
     />
   );
 
@@ -2914,6 +2943,18 @@ export function ReaderView({
                 { onSuccess: () => setExportingNotes(false) },
               )
             }
+          />
+        </Suspense>
+      )}
+
+      {exportingAudio && bookId && (
+        <Suspense fallback={null}>
+          <ExportAudiobookDialog
+            bookId={bookId}
+            title={title}
+            voiceId={audioVoice?.id ?? null}
+            voiceLabel={audioVoice?.label ?? null}
+            onCancel={() => useAudiobookRun.getState().closeForeground()}
           />
         </Suspense>
       )}

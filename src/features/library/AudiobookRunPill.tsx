@@ -1,0 +1,287 @@
+import { AnimatePresence, motion } from "motion/react";
+import { CaretRight, SpeakerHigh } from "@phosphor-icons/react";
+
+import { GlassButton } from "@/components/glass/button";
+import { OverlayPortal } from "@/components/glass/overlay";
+import { navigateTo } from "@/features/command/registerCoreCommands";
+import { cn } from "@/lib/cn";
+import { isDesktopRuntime } from "@/lib/ipc";
+import {
+  runPillBottom,
+  RUN_PILL_MAX_WIDTH,
+  useRunPillMotion,
+  useRunPillPeek,
+  useRunPillSlot,
+} from "@/features/library/runPillSlots";
+import { useAudiobookRun } from "@/stores/audiobookRun";
+
+/**
+ * Whole-book export progress, floating over every page.
+ *
+ * The run lives in `stores/audiobookRun` and the event subscription lives at
+ * module scope for the same reason as the AI-guide pill: the dialog that
+ * started it is allowed to close, and the route that hosted it is allowed to
+ * change, while Rust keeps synthesising. Mounting here in the shell keeps
+ * progress and 停止 reachable from anywhere.
+ *
+ * Folding is presentation only — same hooks, same stack, same `1fr → 0fr`
+ * columns as the other run pills. No motion `layout`: resampling the glass
+ * blur reads as judder.
+ */
+export function AudiobookRunPill() {
+  const { fold, surface, entrance } = useRunPillMotion();
+  const run = useAudiobookRun((s) => s.run);
+  const cancel = useAudiobookRun((s) => s.cancel);
+  const background = useAudiobookRun((s) => s.background);
+  const collapsed = useAudiobookRun((s) => s.collapsed);
+  const setCollapsed = useAudiobookRun((s) => s.setCollapsed);
+  const dismiss = useAudiobookRun((s) => s.dismiss);
+  const { countHidden, peekHandlers, keepPeek } = useRunPillPeek(collapsed);
+
+  // 失败也是终态，但它是需要用户看见的终态：保留胶囊给「重试 / 关闭」，
+  // 只有真正完成（或用户关掉）才让右下角空出来。
+  const failed = run !== null && run.status === "failed";
+  // 没点「后台运行」时进度在对话框里，右下角不额外冒出一条（同 tagRun）。
+  const visible = isDesktopRuntime && background && run !== null && run.status !== "done";
+  const slot = useRunPillSlot("audiobook", visible);
+  const hasNews = run !== null && (run.failed !== null || run.status === "stopping");
+  const percent = run && run.total > 0 ? (run.done / run.total) * 100 : 0;
+
+  // 同 AI 标签的「返回界面」：对话框挂在阅读页，先导航过去再开它。
+  // openForeground 顺手撤掉胶囊标志，回前台就不会两份进度同时挂着。
+  const openForeground = () => {
+    if (!run) return;
+    navigateTo(`/reader?book=${encodeURIComponent(run.bookId)}`);
+    useAudiobookRun.getState().openForeground();
+  };
+
+  // 失败点在 manifest 之外，但已写完的章节和已缓存的句子都会被跳过，所以
+  // 重试是续跑而不是从头再来。沿用原目录与音色，不必再选一次保存位置。
+  const retry = () => {
+    if (!run || run.status !== "failed") return;
+    useAudiobookRun.getState().start({
+      bookId: run.bookId,
+      title: run.title,
+      voice: run.voice,
+      path: run.path,
+    });
+    // start 故意清掉 background（新任务不该继承旧胶囊）；续跑仍留在后台。
+    useAudiobookRun.getState().setBackground(true);
+  };
+
+  return (
+    <OverlayPortal>
+      <AnimatePresence>
+        {visible && run && (
+          <motion.div
+            {...entrance}
+            data-audiobook-run-pill
+            className={cn("fixed right-6 z-40 flex flex-col items-end", RUN_PILL_MAX_WIDTH)}
+            style={{ bottom: runPillBottom(slot) }}
+          >
+            {/* oxlint-disable-next-line jsx-a11y/no-static-element-interactions */}
+            <div
+              data-audiobook-run-surface
+              role={collapsed ? "button" : undefined}
+              tabIndex={collapsed ? 0 : undefined}
+              aria-label={collapsed ? "展开导出进度" : undefined}
+              onClick={collapsed ? () => setCollapsed(false) : undefined}
+              {...peekHandlers}
+              onKeyDown={
+                collapsed
+                  ? (event) => {
+                      if (event.key === "Enter" || event.key === " ") {
+                        event.preventDefault();
+                        setCollapsed(false);
+                      }
+                    }
+                  : undefined
+              }
+              title={collapsed ? "展开导出进度" : undefined}
+              className={cn(
+                "glass-2 shadow-panel text-text-1 overflow-hidden",
+                collapsed ? "rounded-full" : "rounded-2xl",
+                collapsed && "focus-visible:focus-ring cursor-default",
+              )}
+            >
+              <div
+                className="flex items-center"
+                style={{
+                  padding: collapsed ? "4px 8px" : "8px 12px 8px 14px",
+                  gap: collapsed ? "5px" : "10px",
+                  transition: surface,
+                }}
+              >
+                <SpeakerHigh
+                  size={collapsed ? 11 : 14}
+                  weight="duotone"
+                  className="text-accent shrink-0"
+                  aria-hidden
+                />
+
+                <div
+                  className="grid min-w-0"
+                  style={{
+                    gridTemplateColumns: collapsed ? "0fr" : "1fr",
+                    gridTemplateRows: collapsed ? "0fr" : "1fr",
+                    marginLeft: collapsed ? "-5px" : "0px",
+                    transition: fold,
+                  }}
+                >
+                  <div
+                    className={cn(
+                      "min-h-0 min-w-0 overflow-hidden whitespace-nowrap",
+                      collapsed && "pointer-events-none opacity-0",
+                    )}
+                    style={{ transition: fold }}
+                  >
+                    <p className="flex items-baseline gap-1.5 text-[12.5px] leading-snug">
+                      <span className="text-text-3 shrink-0">
+                        {failed ? "导出失败" : "正在导出"}
+                      </span>
+                      <span className="truncate">《{run.title}》</span>
+                    </p>
+                    <div
+                      className="grid overflow-hidden"
+                      style={{
+                        gridTemplateRows: !collapsed && hasNews ? "1fr" : "0fr",
+                        transition: fold,
+                      }}
+                    >
+                      <p
+                        className={cn(
+                          "min-h-0 overflow-hidden text-[11px] leading-snug",
+                          failed ? "text-danger" : "text-text-3",
+                        )}
+                        title={failed ? (run.failed ?? undefined) : undefined}
+                      >
+                        {failed
+                          ? run.failed
+                          : `${run.label}${run.chapterTitle ? ` · ${run.chapterTitle}` : ""}`}
+                      </p>
+                    </div>
+                    <div
+                      className="grid overflow-hidden"
+                      style={{ gridTemplateRows: !collapsed ? "1fr" : "0fr", transition: fold }}
+                    >
+                      <div data-audiobook-run-progress className="min-h-0 overflow-hidden">
+                        <div className="bg-surface-2 mt-1.5 h-1 w-full overflow-hidden rounded-full">
+                          <div
+                            className="bg-accent h-full rounded-full transition-[width] duration-200"
+                            style={{ width: `${percent}%` }}
+                          />
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+
+                <div
+                  data-audiobook-run-count
+                  className="grid shrink-0"
+                  style={{
+                    gridTemplateColumns: countHidden ? "0fr" : "1fr",
+                    marginLeft: countHidden ? "-5px" : "0px",
+                    transition: fold,
+                  }}
+                >
+                  <div
+                    className={cn(
+                      "min-h-0 min-w-0 overflow-hidden",
+                      countHidden && "pointer-events-none opacity-0",
+                    )}
+                    style={{ transition: fold }}
+                  >
+                    <span
+                      className={cn(
+                        "text-text-2 block whitespace-nowrap tabular-nums",
+                        collapsed ? "text-[10px] leading-[14px]" : "text-[12px]",
+                      )}
+                    >
+                      {run.total > 0 ? `${run.done} / ${run.total}` : "准备中"}
+                    </span>
+                  </div>
+                </div>
+
+                <div
+                  className="grid shrink-0"
+                  style={{
+                    gridTemplateColumns: collapsed ? "0fr" : "1fr",
+                    gridTemplateRows: collapsed ? "0fr" : "1fr",
+                    marginLeft: collapsed ? "-5px" : "0px",
+                    transition: fold,
+                  }}
+                >
+                  <div
+                    className={cn(
+                      "flex min-h-0 min-w-0 items-center gap-0.5 overflow-hidden",
+                      collapsed && "pointer-events-none opacity-0",
+                    )}
+                    style={{ transition: fold }}
+                  >
+                    {failed ? (
+                      <>
+                        <GlassButton
+                          size="sm"
+                          variant="subtle"
+                          className="shrink-0"
+                          style={{ boxShadow: "none" }}
+                          onClick={retry}
+                        >
+                          重试
+                        </GlassButton>
+                        <GlassButton
+                          size="sm"
+                          variant="subtle"
+                          className="shrink-0"
+                          style={{ boxShadow: "none" }}
+                          onClick={dismiss}
+                        >
+                          关闭
+                        </GlassButton>
+                      </>
+                    ) : (
+                      <>
+                        <GlassButton
+                          size="sm"
+                          variant="subtle"
+                          className="shrink-0"
+                          style={{ boxShadow: "none" }}
+                          onClick={openForeground}
+                        >
+                          返回界面
+                        </GlassButton>
+                        <GlassButton
+                          size="sm"
+                          variant="subtle"
+                          className="shrink-0"
+                          style={{ boxShadow: "none" }}
+                          disabled={run.status === "stopping"}
+                          onClick={cancel}
+                        >
+                          停止
+                        </GlassButton>
+                        <button
+                          type="button"
+                          aria-label="折叠导出进度"
+                          title="折叠通知条"
+                          onClick={() => {
+                            keepPeek();
+                            setCollapsed(true);
+                          }}
+                          className="focus-visible:focus-ring text-text-3 hover:text-text-1 hover:bg-surface-2 flex h-7 w-7 shrink-0 items-center justify-center rounded-full transition-colors"
+                        >
+                          <CaretRight size={13} />
+                        </button>
+                      </>
+                    )}
+                  </div>
+                </div>
+              </div>
+            </div>
+          </motion.div>
+        )}
+      </AnimatePresence>
+    </OverlayPortal>
+  );
+}

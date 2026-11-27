@@ -12,6 +12,7 @@ import {
   CaretRight,
   Check,
   ChatCircleText,
+  DownloadSimple,
   EyeSlash,
   Faders,
   Graph,
@@ -100,6 +101,9 @@ export interface ReaderToolButtonsProps {
 }
 
 export interface ReaderHeaderBarProps extends ReaderToolButtonsProps {
+  /** Whole-book audio export needs the filesystem, so only desktop passes it.
+   *  Absent means the button is not drawn at all. */
+  onExportAudiobook?: () => void;
   fullscreen: boolean;
   onBack: () => void;
   /** Where 返回 leads, named for the page it goes back to. */
@@ -393,6 +397,7 @@ export function ReaderHeaderBar({
   total,
   isPdf,
   chapterLabel,
+  onExportAudiobook,
   ...tools
 }: ReaderHeaderBarProps) {
   return (
@@ -424,6 +429,16 @@ export function ReaderHeaderBar({
         </p>
       </div>
       <ReaderToolButtons {...tools} isPdf={isPdf} fullscreen={fullscreen} />
+      {onExportAudiobook && (
+        <GlassIconButton
+          label="导出有声书"
+          size="sm"
+          className={CHROME_BTN}
+          onClick={onExportAudiobook}
+        >
+          <DownloadSimple size={16} />
+        </GlassIconButton>
+      )}
     </header>
   );
 }
