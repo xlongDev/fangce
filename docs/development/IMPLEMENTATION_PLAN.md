@@ -745,6 +745,62 @@ chip 里**没有 `backdrop-filter`**（材质阶梯里只有 `.glass-2` / `.glas
 文本是派生的，重新整理 + 保存即覆盖）；切页回来读回已保存版本。
 `annotations.note` 始终只放读者自己的话。
 
+### 附加交付 — 全书有声书导出 ✅（2026-11-26）
+
+| 层   | 位置                                                                                  | 内容                                                                                                                                                        |
+| ---- | ------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 合成 | `src-tauri/src/tts_export.rs`                                                         | 从 `chapters` 表逐章读文本 → 分句（≤900 字）→ 复用 `tts_cache` 合成 → 剥 ID3 后按章写 MP3                                                                   |
+| 命令 | `commands/tts.rs`：`tts_export_book` / `tts_export_cancel`                            | 音频不过 IPC；句级缓存 + 章级 manifest 指纹两层续跑；按 requestId 句间取消                                                                                  |
+| 事件 | `tts://export-progress`（`AudiobookExportProgress`）                                  | 每句上报 `done/total/章节/标签`，Specta 注册进事件 payload                                                                                                  |
+| 前端 | `ExportAudiobookDialog` + `stores/audiobookRun` + `AudiobookRunPill` + 阅读页头部入口 | 选目录后启动，**关闭对话框/换页继续跑**：进度订阅与 requestId 在 store（模块级），shell 常驻胶囊复用 AI 导读/补全/标签的通知条槽位；只接受 Edge/custom 音色 |
+| 产物 | `<所选目录>/<书名>/001 - 章名.mp3 …` + `manifest.json`                                | 无 API Key、无正文、无倍速；不做 m4b / ID3 标签                                                                                                             |
+
+**边界**：Kindle 导出的是导入器章节文本；简繁 / 替换引号设置不进音频。
+CBZ、纯图 PDF 无文本时直接报「这本书没有可朗读的文字」。
+
+**EPUB 按目录切章（11-27）**：EPUB 不再按 spine 文件切章——`document::epub::read_toc_chapters`
+解析 NCX / EPUB3 nav，按 `#filepos…` 锚点把同一个 XHTML 内的多个目录项切成独立章节，
+标题取目录标签（《爱欲之死》spine 4 章 → 目录 8 章，实测文件名与目录一致）。
+无目录或锚点全失效时回退 spine 章节；其它格式路径不变。章节划分变了 → 旧 manifest 指纹失效，
+重新导出会生成一批新文件（旧 MP3 不会自动删）。
+
+**后续加固（同日）**：句级重试 3 次 + 1s/3s 退避（对齐 DeepRead）；纯标点块不送 Edge
+（《看见》有裸 `……`，Edge 回零音频，重试无解）；导出改成后台任务，胶囊跟随 shell。
+
+**后台交接（同日 23:10）**：与 AI 导读/补全/标签严格同形——只有点对话框的「后台运行」才
+`stores/audiobookRun::setBackground(true)` 挂右下角胶囊；前台导出时进度只在对话框里。
+胶囊的「返回界面」`navigateTo('/reader?book=<id>')` + `openForeground()` 回到原对话框，
+并把 `background` 撤掉。对话框的开合改由 store 的 `foregroundOpen` 持有（`ReaderPage` 不再
+用本地 state），因此从任何页面都能返回；`openForeground(bookId)` 不会抢走另一本书的后台胶囊。
+进度条保留原生 `<progress>` 语义，靠全局 `.progress-round` 把轨道/填充画成主题色圆角。
+
+**失败终态（同日 23:58）**：Edge 连续 3 次超时会让 `tts_export_book` 返回 Err；旧前端把
+`.catch()` 当成「完成」写 `status:"done"`，胶囊按 `status !== "done"` 隐藏，toast 几秒后消失，
+看起来就是「后台跑一会自己关了」。现在 `status` 多一个 `"failed"`：胶囊留在右下角显示
+「第 N 章第 M 句…」和「重试 / 关闭」，前台对话框给「重试导出」，两处都沿用原目录/音色；
+已写完的章节（manifest）和已缓存的句子会被跳过，所以重试是续跑。对齐 DeepRead 的
+`TtsExportPhase::Error` 终态——失败是用户要看见的终态，不是完成。
+
+**证据**：Rust 8 条（分句、纯标点过滤、安全文件名/路径穿越、ID3 剥离、整章跳过 + 改动重做、
+句间取消、瞬断重试、重试耗尽定位）；前端 22 条（目录/音色入参、按 requestId 过滤进度、
+系统音色禁用、取消 id、后台运行后继续、store 无 UI 仍收进度/失败兜底/单任务约束、
+胶囊只在后台运行后出现 / 圆角进度 / 返回界面 / 停止 / 串书守卫）。
+`pnpm verify`（155 文件 / 1494 测试，主 chunk 496.49 kB）与 `pnpm verify:rust`（938 passed / 17 ignored）全绿。
+胶囊在 `AppShell` 里 lazy 加载，否则主 chunk 会到 500.69 kB 越过 500 kB 红线；实测首屏脚本反降到 484.86 kB。
+🟡 真机待验：晓龙用《看见》确认后台运行（关对话框/换页不停）与重跑跳过。
+
+**完成态 + 自适应宽度（11-27 下午）**：完成后对话框不再退回「选择保存位置」的初始态，
+而是停在「导出完成 · N 章 + 保存路径」，给「打开文件夹 / 完成」；`tts.exportReveal`
+在 Rust 侧用 `opener().open_path()` 打开 `<目录>/<安全书名>`（Rust 内部调用不受 capability
+限制，与 `graph.openPortraits` 同款）。`stores/audiobookRun.lastExport` 记住**本会话**最后一次
+成功导出（bookId/title/voice/path/chapters），再打开对话框时显示「上次导出」+ 打开文件夹；
+不落库、不做历史页——磁盘上的 `manifest.json` 才是持久记录。取消不写 lastExport。
+四个后台胶囊的宽度上限统一为 `runPillSlots::RUN_PILL_MAX_WIDTH = max-w-[min(86vw,600px)]`：
+原先 380/420 两套上限会把长章节名截断且四条不等宽；实测短 268 / 中 408 / 长 600px，
+真正随文本增长，超长才由上限收住。普通 toast（`components/common/Toaster`）同样按内容收缩：
+容器改 `max-w-[min(92vw,380px)]` + `items-end`（原先 `w-[...]` 让短消息右边空一大截，
+多条并存时 `items-end` 防止彼此拉伸到最长那条）；实测短 121 / 中 264 / 长 380px。
+
 ## 1. 路线图
 
 顺序与迭代要求 §14 一致（书库 → 元数据 → MCP → 插件 → Calibre → AI 工作流），但**每阶段内部按「先数据安全、再能力」排**。
