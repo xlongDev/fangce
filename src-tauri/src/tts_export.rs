@@ -27,6 +27,7 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use uuid::Uuid;
 
+use crate::document::IMAGE_PARAGRAPH_PREFIX;
 use crate::error::{AppError, AppResult};
 use crate::library::chapters::ChapterContent;
 use crate::tts::EdgeClip;
@@ -47,6 +48,15 @@ const MAX_UTTERANCE: usize = 900;
 const SYNTH_ATTEMPTS: usize = 3;
 const RETRY_BACKOFF: [Duration; SYNTH_ATTEMPTS - 1] =
     [Duration::from_secs(1), Duration::from_secs(3)];
+/// A dropped socket or a 429 is the service asking for room, not a bad
+/// sentence. Retrying it after 1s/3s only adds two more refusals to a window
+/// that was already closed (a 2,600-sentence chapter hit exactly that).
+const TRANSIENT_BACKOFF: [Duration; SYNTH_ATTEMPTS - 1] =
+    [Duration::from_secs(10), Duration::from_secs(30)];
+
+fn retry_wait(attempt: usize, transient: bool) -> Option<Duration> {
+    if transient { TRANSIENT_BACKOFF.get(attempt) } else { RETRY_BACKOFF.get(attempt) }.copied()
+}
 
 #[derive(specta::Type, Serialize, Deserialize, Clone, Debug)]
 #[serde(rename_all = "camelCase")]
@@ -210,6 +220,12 @@ fn accept_utterance(out: &mut Vec<String>, raw: &str) {
 pub fn sentences(paragraphs: &[String]) -> Vec<String> {
     let mut out = Vec::new();
     for paragraph in paragraphs {
+        // Images are stored as `￼<archive path>` markers so the reader can
+        // fetch the bytes. There is nothing to say in a path; skipping it here
+        // keeps every format's export from reading filenames aloud.
+        if paragraph.starts_with(IMAGE_PARAGRAPH_PREFIX) {
+            continue;
+        }
         let mut current = String::new();
         let mut after_terminator = false;
         for ch in paragraph.chars() {
@@ -383,18 +399,18 @@ where
             }
             let mut clip = None;
             let mut last_error = None;
-            let mut backoffs = RETRY_BACKOFF.iter().copied();
-            for _ in 0..SYNTH_ATTEMPTS {
+            for attempt in 0..SYNTH_ATTEMPTS {
                 match synthesize(text).await {
                     Ok(got) => {
                         clip = Some(got);
                         break;
                     }
                     Err(err) => {
+                        let wait = retry_wait(attempt, err.is_transient());
                         last_error = Some(err);
-                        if let Some(wait) = backoffs.next() {
+                        if let Some(wait) = wait {
                             // Cancellation is honoured in the backoff too:
-                            // three 30s attempts must not add three dead waits
+                            // a cooling-down retry must not add a dead wait
                             // after the reader already pressed stop.
                             if cancelled() {
                                 stopped = true;
@@ -500,6 +516,17 @@ mod tests {
     }
 
     #[test]
+    fn a_dropped_socket_cools_down_longer_than_an_ordinary_failure() {
+        assert_eq!(retry_wait(0, false), Some(Duration::from_secs(1)));
+        assert_eq!(retry_wait(1, false), Some(Duration::from_secs(3)));
+        assert_eq!(retry_wait(2, false), None);
+        assert_eq!(retry_wait(0, true), Some(Duration::from_secs(10)));
+        assert_eq!(retry_wait(1, true), Some(Duration::from_secs(30)));
+        assert_eq!(retry_wait(2, true), None);
+        assert!(AppError::Transient("连接中断".into()).is_transient());
+    }
+
+    #[test]
     fn a_transient_timeout_retries_and_finishes_the_chapter() {
         let dir = std::env::temp_dir().join(format!("fangce-export-{}", Uuid::new_v4().simple()));
         let calls = Arc::new(AtomicUsize::new(0));
@@ -557,6 +584,7 @@ mod tests {
         let texts = sentences(&[
             "他说：“你好。”然后走了。真的吗！".to_string(),
             "无标点的一整段".to_string(),
+            format!("{IMAGE_PARAGRAPH_PREFIX}images/cover.jpg"),
             "长".repeat(MAX_UTTERANCE + 20),
         ]);
         assert!(texts.contains(&"他说：“你好。”".to_string()));
@@ -564,6 +592,7 @@ mod tests {
         assert!(texts.contains(&"真的吗！".to_string()));
         assert!(texts.contains(&"无标点的一整段".to_string()));
         assert!(texts.iter().all(|text| !text.is_empty()));
+        assert!(texts.iter().all(|text| !text.contains("images/cover.jpg")));
         assert!(texts.iter().all(|text| text.chars().count() <= MAX_UTTERANCE));
     }
 

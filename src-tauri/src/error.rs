@@ -55,9 +55,22 @@ pub enum AppError {
 
     #[error("{0}")]
     Message(String),
+
+    /// A provider answered with a failure that waiting can fix. The message is
+    /// still the one the reader sees; the variant only tells a long job (audio
+    /// export) to cool down instead of hammering a service that just refused it.
+    #[error("{0}")]
+    Transient(String),
 }
 
 impl AppError {
+    /// Whether a retry should wait longer than the ordinary backoff. A rate
+    /// limit or a dropped socket is a window the provider has to get over, not
+    /// a bad request that deserves another try immediately.
+    pub fn is_transient(&self) -> bool {
+        matches!(self, AppError::Transient(_) | AppError::Throttled { .. })
+    }
+
     /// Lock poisoning and other unrecoverable process-state failures.
     pub fn poisoned(what: &str) -> Self {
         AppError::Message(format!("内部状态损坏：{what} 的锁已被污染"))

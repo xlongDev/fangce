@@ -615,11 +615,11 @@ pub async fn speak(text: &str, voice: &str) -> AppResult<EdgeClip> {
 }
 
 fn timeout_error() -> AppError {
-    AppError::Message("Edge 语音请求超时，请检查网络后重试".into())
+    AppError::Transient("Edge 语音请求超时，请检查网络后重试".into())
 }
 
 fn connect_timeout_error() -> AppError {
-    AppError::Message("Edge 语音连接超时，请检查网络后重试".into())
+    AppError::Transient("Edge 语音连接超时，请检查网络后重试".into())
 }
 
 fn refused_error() -> AppError {
@@ -909,7 +909,9 @@ async fn connect() -> Result<WebSocketStream<MaybeTlsStream<TcpStream>>, Attempt
     // ponytail: revisit if tokio-tungstenite ever grows an explicit-provider API.
     let _ = rustls::crypto::ring::default_provider().install_default();
     let addresses = lookup_host((WSS_HOST, 443)).await.map_err(|err| {
-        Attempt::Failed(AppError::Message(format!("无法解析 Edge 语音地址：{err}")))
+        // The resolver hands out EAI_AGAIN on a congested network; waiting is
+        // the answer, while a 1s retry just asks the same failing resolver.
+        Attempt::Failed(AppError::Transient(format!("无法解析 Edge 语音地址：{err}")))
     })?;
     let mut last: Option<WsError> = None;
     for address in addresses {
@@ -930,7 +932,7 @@ async fn connect() -> Result<WebSocketStream<MaybeTlsStream<TcpStream>>, Attempt
     }
     Err(Attempt::Failed(match last {
         Some(err) => socket_error(err),
-        None => AppError::Message("Edge 语音地址没有解析到服务器".into()),
+        None => AppError::Transient("Edge 语音地址没有解析到服务器".into()),
     }))
 }
 
@@ -1029,7 +1031,7 @@ async fn exchange(socket: &mut WsStream, text: &str, voice: &str) -> Result<Edge
     }
 
     if !ended {
-        return Err(Attempt::Failed(AppError::Message(
+        return Err(Attempt::Failed(AppError::Transient(
             "Edge 语音连接在合成途中断开，请重试".into(),
         )));
     }
@@ -1054,7 +1056,7 @@ fn classify(err: WsError) -> Attempt {
     // the handshake. It carries a `Date` like any other refusal, so it has to
     // be told apart before the clock is read out of it.
     if response.status() == StatusCode::TOO_MANY_REQUESTS {
-        return Attempt::Failed(AppError::Message("Edge 语音请求过于频繁，请稍候再试".into()));
+        return Attempt::Failed(AppError::Transient("Edge 语音请求过于频繁，请稍候再试".into()));
     }
     match server_seconds(response) {
         Some(server) => Attempt::Clock(server),
@@ -1077,7 +1079,7 @@ fn socket_error(err: WsError) -> AppError {
         }
         other => {
             tracing::warn!(error = %other, "Edge TTS connection failed");
-            AppError::Message(format!("Edge 语音连接中断：{other}"))
+            AppError::Transient(format!("Edge 语音连接中断：{other}"))
         }
     }
 }
@@ -1149,7 +1151,7 @@ mod tests {
             .body(None)
             .expect("response");
         match classify(WsError::Http(Box::new(response))) {
-            Attempt::Failed(AppError::Message(text)) => {
+            Attempt::Failed(AppError::Transient(text)) => {
                 assert!(text.contains("频繁"), "{text}");
             }
             other => panic!("429 不能被当成别的：{other:?}"),
@@ -1285,7 +1287,7 @@ mod tests {
         for attempt in 1..=4 {
             match call() {
                 Ok(value) => return value,
-                Err(AppError::Message(ref message)) if message.contains("频繁") => {
+                Err(AppError::Transient(ref message)) if message.contains("频繁") => {
                     assert!(attempt < 4, "{what} 一直被限流：{message}");
                     std::thread::sleep(Duration::from_secs(2 * attempt as u64));
                 }

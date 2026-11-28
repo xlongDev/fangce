@@ -575,10 +575,6 @@ struct NavItem {
     href: String,
 }
 
-/// Spine document → its outline labels and, when the label points inside the
-/// document, the anchor id that starts that chapter.
-type TocSections = Vec<(String, Vec<(String, Option<String>)>)>;
-
 /// Chapters in **table-of-contents** order, the way the reader's outline shows
 /// them. `None` means the book has no usable EPUB navigation, so callers should
 /// fall back to spine chapters ([`read_chapters`]).
@@ -589,6 +585,15 @@ type TocSections = Vec<(String, Vec<(String, Option<String>)>)>;
 /// reading the navigation gives the eight chapters the reader can click on.
 /// Audio export has to follow the outline or its file names never match the
 /// book's own table of contents.
+///
+/// The outline also has to be read as **ranges**, not as single documents. Some
+/// publishers point a part title at an image-only divider page and leave the
+/// prose in the spine documents that follow it (《寻路中国》 ships 第一部/第二部/
+/// 第三部 that way). Taking only the linked document exports a 26 KB file with
+/// no speech. Each TOC item therefore runs from its own anchor to the next
+/// item's anchor, crossing spine documents when the outline does — the names
+/// stay the reader's, and the text is everything the reader turns through
+/// before the next name.
 pub fn read_toc_chapters(path: &Path) -> AppResult<Option<Vec<RawChapter>>> {
     let (mut archive, document, base_dir) = open_opf(path)?;
     let Some((toc_href, ncx)) = find_toc_entry(&document) else {
@@ -602,9 +607,38 @@ pub fn read_toc_chapters(path: &Path) -> AppResult<Option<Vec<RawChapter>>> {
         return Ok(None);
     }
 
-    // Group by spine document so each XHTML is read once. Fragment-only links
-    // are skipped: they describe a position in the TOC document, not a chapter.
-    let mut sections: TocSections = Vec::new();
+    // Spine order, so a TOC item can own the documents *after* the one it
+    // links to. The link is the chapter's label and starting line, not
+    // necessarily the whole of its text.
+    let spine: Vec<String> = document
+        .spine
+        .iter()
+        .filter_map(|idref| {
+            let item = document.manifest.iter().find(|item| &item.id == idref)?;
+            if !is_html_media_type(&item.media_type) {
+                return None;
+            }
+            Some(resolve_href(&base_dir, &item.href))
+        })
+        .collect();
+    let spine_at: std::collections::HashMap<String, usize> =
+        spine.iter().enumerate().map(|(index, entry)| (entry.clone(), index)).collect();
+
+    // One read per document. Read through every spine document as well: a
+    // chapter can begin in a divider page and continue in the next three.
+    let mut html_cache: std::collections::HashMap<String, String> =
+        std::collections::HashMap::new();
+
+    // Fragment-only links are skipped: they describe a position in the TOC
+    // document, not a chapter. An anchor we cannot find starts at the top of
+    // its document, which is where a reader lands on such a link.
+    struct Start {
+        title: String,
+        entry: String,
+        at: usize,
+        section: Option<usize>,
+    }
+    let mut starts = Vec::new();
     for item in items {
         let (href, anchor) = match item.href.split_once('#') {
             Some((path, anchor)) => (path, Some(super::percent_decode(anchor))),
@@ -614,66 +648,93 @@ pub fn read_toc_chapters(path: &Path) -> AppResult<Option<Vec<RawChapter>>> {
             continue;
         }
         let entry = resolve_href(&base_dir, href);
-        let label = item.title.trim().to_string();
-        if let Some(section) = sections.iter_mut().find(|section| section.0 == entry) {
-            section.1.push((label, anchor));
-        } else {
-            sections.push((entry, vec![(label, anchor)]));
-        }
+        load_html(&mut html_cache, &mut archive, &entry);
+        let at = html_cache
+            .get(&entry)
+            .and_then(|html| anchor.as_deref().and_then(|id| anchor_offset(html, id)))
+            .unwrap_or(0);
+        starts.push(Start {
+            title: item.title.trim().to_string(),
+            section: spine_at.get(&entry).copied(),
+            entry,
+            at,
+        });
+    }
+    for entry in &spine {
+        load_html(&mut html_cache, &mut archive, entry);
     }
 
     let mut chapters = Vec::new();
-    for (entry, items) in sections {
-        let bytes = match read_entry(&mut archive, &entry, MAX_CHAPTER_BYTES) {
-            Ok(bytes) => bytes,
-            Err(err) => {
-                tracing::warn!(entry, error = %err, "目录指向的章节读取失败，已跳过");
-                continue;
+    for (index, current) in starts.iter().enumerate() {
+        let next = starts.get(index + 1);
+        let mut paragraphs = Vec::new();
+        if let Some(html) = html_cache.get(&current.entry) {
+            let dir = current.entry.rsplit_once('/').map_or("", |(dir, _)| dir);
+            let end = if next.is_some_and(|item| item.entry == current.entry) {
+                next.map_or(html.len(), |item| item.at)
+            } else {
+                html.len()
+            };
+            if end > current.at {
+                paragraphs.extend(
+                    chapter_from_blocks(html::parse_html(&html[current.at..end], dir)).paragraphs,
+                );
             }
-        };
-        let html = String::from_utf8_lossy(&bytes);
-        let chapter_dir = entry.rsplit_once('/').map_or("", |(dir, _)| dir);
-
-        // Locate every anchor the TOC points at. The first slice starts at the
-        // top of the document even when its anchor is further down: anything
-        // before it is still part of that chapter.
-        let mut starts: Vec<(usize, usize)> = Vec::new();
-        for (index, (_, anchor)) in items.iter().enumerate() {
-            let found = anchor.as_deref().and_then(|id| anchor_offset(&html, id));
-            starts.push((index, found.unwrap_or(usize::MAX)));
         }
-        if let Some(first) = starts.first_mut()
-            && first.1 == usize::MAX
+        // The rest of the chapter is the spine documents between this label
+        // and the next one — the 第一章/第二章 files a part-title link leaves
+        // behind. A TOC entry outside the spine owns only its own document.
+        // The last outline item owns the rest of the book, not just the
+        // document it happens to link to.
+        let to = next.and_then(|item| item.section).unwrap_or(spine.len());
+        if let Some(from) = current.section
+            && to > from
         {
-            first.1 = 0;
+            for entry in &spine[from + 1..to] {
+                if let Some(html) = html_cache.get(entry) {
+                    let dir = entry.rsplit_once('/').map_or("", |(dir, _)| dir);
+                    paragraphs.extend(chapter_from_blocks(html::parse_html(html, dir)).paragraphs);
+                }
+            }
         }
-        starts.retain(|(_, at)| *at != usize::MAX);
-        if starts.is_empty() {
+        // Divider pages are images. Their marker paragraphs are useful to the
+        // reader (the bytes are fetched from the archive) but have no speech;
+        // sending them to Edge would have it read a file path aloud.
+        paragraphs.retain(|line| !line.starts_with(super::IMAGE_PARAGRAPH_PREFIX));
+        if paragraphs.is_empty() {
             continue;
         }
-
-        for (position, &(item_index, start)) in starts.iter().enumerate() {
-            let end = starts.get(position + 1).map_or(html.len(), |(_, at)| *at);
-            if end <= start {
-                continue;
-            }
-            let mut chapter = chapter_from_blocks(html::parse_html(&html[start..end], chapter_dir));
-            if chapter.paragraphs.is_empty() {
-                continue;
-            }
-            // The outline label wins over an in-document heading: the reader
-            // and the exported MP3 must agree on what the chapter is called.
-            let title = &items[item_index].0;
-            chapter.title = Some(if title.is_empty() {
+        // The outline label wins over an in-document heading: the reader and
+        // the exported MP3 must agree on what the chapter is called.
+        chapters.push(RawChapter {
+            title: Some(if current.title.is_empty() {
                 super::untitled_section(chapters.len() + 1)
             } else {
-                title.clone()
-            });
-            chapters.push(chapter);
-        }
+                current.title.clone()
+            }),
+            paragraphs,
+        });
     }
 
     if chapters.is_empty() { Ok(None) } else { Ok(Some(chapters)) }
+}
+
+/// Reads one XHTML entry once, shared by the TOC links and the spine documents
+/// between them. A missing file is a skipped chapter, not a failed export.
+fn load_html(
+    cache: &mut std::collections::HashMap<String, String>,
+    archive: &mut ZipArchive<std::fs::File>,
+    entry: &str,
+) {
+    if cache.contains_key(entry) {
+        return;
+    }
+    match read_entry(archive, entry, MAX_CHAPTER_BYTES) {
+        Ok(bytes) => {
+            cache.insert(entry.to_string(), String::from_utf8_lossy(&bytes).into_owned());
+        }
+        Err(err) => tracing::warn!(entry, error = %err, "目录指向的章节读取失败，已跳过"),
+    }
 }
 
 /// The TOC document declared by the OPF: NCX for EPUB 2, `nav` for EPUB 3.
@@ -1508,6 +1569,64 @@ mod tests {
         assert_eq!(from_toc[0].paragraphs, ["序 重塑爱欲", "正文甲"]);
         assert_eq!(from_toc[1].title.as_deref(), Some("忧郁症"));
         assert_eq!(from_toc[1].paragraphs, ["忧郁症", "正文乙"]);
+
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn toc_part_link_owns_the_spine_documents_that_follow_it() {
+        // A publisher can point a part title at an image-only divider page and
+        // put the prose in the following spine documents. Exporting only the
+        // linked document produced a 26 KB, textless MP3 for every part.
+        let opf = r#"<?xml version="1.0" encoding="UTF-8"?>
+<package xmlns="http://www.idpf.org/2007/opf" version="2.0"
+         xmlns:dc="http://purl.org/dc/elements/1.1/">
+  <metadata><dc:title>书</dc:title></metadata>
+  <manifest>
+    <item id="ncx" href="toc.ncx" media-type="application/x-dtbncx+xml"/>
+    <item id="p1" href="text/p1.xhtml" media-type="application/xhtml+xml"/>
+    <item id="c1" href="text/c1.xhtml" media-type="application/xhtml+xml"/>
+    <item id="c2" href="text/c2.xhtml" media-type="application/xhtml+xml"/>
+    <item id="p2" href="text/p2.xhtml" media-type="application/xhtml+xml"/>
+    <item id="c3" href="text/c3.xhtml" media-type="application/xhtml+xml"/>
+  </manifest>
+  <spine toc="ncx"><itemref idref="p1"/><itemref idref="c1"/><itemref idref="c2"/>
+    <itemref idref="p2"/><itemref idref="c3"/></spine>
+</package>"#;
+        let ncx = r#"<?xml version="1.0" encoding="utf-8"?>
+<ncx xmlns="http://www.daisy.org/z3986/2005/ncx/" version="2005-1">
+  <docTitle><text>书</text></docTitle>
+  <navMap>
+    <navPoint playOrder="1"><navLabel><text>第一部</text></navLabel>
+      <content src="text/p1.xhtml#part1"/></navPoint>
+    <navPoint playOrder="2"><navLabel><text>第二部</text></navLabel>
+      <content src="text/p2.xhtml#part2"/></navPoint>
+  </navMap>
+</ncx>"#;
+        let divider = |id: &str| {
+            format!("<html><body id=\"{id}\"><p><img src=\"../x.jpg\"/></p></body></html>")
+        };
+        let dir = fixture::temp_dir("epub-toc-part-ranges");
+        let path = fixture::write_epub(
+            &dir,
+            "book.epub",
+            opf,
+            &[
+                ("OEBPS/toc.ncx", ncx.as_bytes()),
+                ("OEBPS/text/p1.xhtml", divider("part1").as_bytes()),
+                ("OEBPS/text/c1.xhtml", "<html><body><p>第一章正文</p></body></html>".as_bytes()),
+                ("OEBPS/text/c2.xhtml", "<html><body><p>第二章正文</p></body></html>".as_bytes()),
+                ("OEBPS/text/p2.xhtml", divider("part2").as_bytes()),
+                ("OEBPS/text/c3.xhtml", "<html><body><p>第三章正文</p></body></html>".as_bytes()),
+            ],
+        );
+
+        let from_toc = read_toc_chapters(&path).expect("read toc").expect("has toc");
+        assert_eq!(from_toc.len(), 2);
+        assert_eq!(from_toc[0].title.as_deref(), Some("第一部"));
+        assert_eq!(from_toc[0].paragraphs, ["第一章正文", "第二章正文"]);
+        assert_eq!(from_toc[1].title.as_deref(), Some("第二部"));
+        assert_eq!(from_toc[1].paragraphs, ["第三章正文"]);
 
         std::fs::remove_dir_all(&dir).ok();
     }
