@@ -5,6 +5,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { ExportAudiobookDialog } from "./ExportAudiobookDialog";
 import type { AudiobookExportProgress } from "@/lib/bindings";
 import { useAudiobookRun } from "@/stores/audiobookRun";
+import type { Voice } from "./voice";
 
 const { openDialog, ttsExportBook, ttsExportCancel, ttsExportReveal, onProgress, progressHook } =
   vi.hoisted(() => ({
@@ -32,6 +33,33 @@ vi.mock("@/lib/ipc", async (importOriginal) => {
 });
 vi.mock("@/stores/toasts", () => ({ showToast: vi.fn() }));
 
+const VOICES: Voice[] = [
+  {
+    uri: "edge:zh-CN-YunjianNeural",
+    name: "Yunjian",
+    lang: "zh-CN",
+    engine: "edge",
+    categories: "Sports / Novel",
+    gender: "male",
+  },
+  {
+    uri: "edge:zh-CN-XiaoxiaoNeural",
+    name: "Xiaoxiao",
+    lang: "zh-CN",
+    engine: "edge",
+    categories: "Novel",
+    gender: "female",
+  },
+  {
+    uri: "com.apple.voice.compact.zh-CN.Tingting",
+    name: "Tingting",
+    lang: "zh-CN",
+    engine: "system",
+    categories: "",
+    gender: null,
+  },
+];
+
 function setup(voiceId: string | null = "zh-CN-YunjianNeural") {
   const onCancel = vi.fn();
   render(
@@ -40,6 +68,8 @@ function setup(voiceId: string | null = "zh-CN-YunjianNeural") {
       title="看见"
       voiceId={voiceId}
       voiceLabel={voiceId === null ? null : "云健"}
+      voices={VOICES}
+      bookLanguage="zh-CN"
       onCancel={onCancel}
     />,
   );
@@ -59,6 +89,8 @@ function StoreHost() {
       title="看见"
       voiceId="zh-CN-YunjianNeural"
       voiceLabel="云健"
+      voices={VOICES}
+      bookLanguage="zh-CN"
       onCancel={() => useAudiobookRun.getState().closeForeground()}
     />
   ) : null;
@@ -131,12 +163,34 @@ describe("ExportAudiobookDialog", () => {
     expect(bar.classList.contains("progress-round")).toBe(true);
   });
 
-  it("refuses to start on a system voice", () => {
+  it("继承系统音色时退回默认在线音色，而不是堵死导出", async () => {
+    const user = userEvent.setup();
     setup(null);
+
     expect(screen.getByRole("button", { name: "选择保存位置" }).hasAttribute("disabled")).toBe(
-      true,
+      false,
     );
-    expect(screen.getByText(/当前是系统音色/)).toBeTruthy();
+    expect(screen.getByRole("button", { name: /朗读音色/ })).toHaveTextContent("云健");
+    await user.click(screen.getByRole("button", { name: "选择保存位置" }));
+    await waitFor(() =>
+      expect(ttsExportBook).toHaveBeenCalledWith("b1", "zh-CN-YunjianNeural", "/tmp", "req-1"),
+    );
+  });
+
+  it("复用播放器的音色列表：可选在线音色，不列系统音色", async () => {
+    const user = userEvent.setup();
+    setup();
+
+    await user.click(screen.getByRole("button", { name: /朗读音色/ }));
+    expect(screen.getByRole("button", { name: /晓晓/ })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: /Tingting/ })).toBeNull();
+
+    await user.click(screen.getByRole("button", { name: /晓晓/ }));
+    expect(screen.getByRole("button", { name: /朗读音色/ })).toHaveTextContent("晓晓");
+    await user.click(screen.getByRole("button", { name: "选择保存位置" }));
+    await waitFor(() =>
+      expect(ttsExportBook).toHaveBeenCalledWith("b1", "zh-CN-XiaoxiaoNeural", "/tmp", "req-1"),
+    );
   });
 
   it("cancels with the request id it sent", async () => {

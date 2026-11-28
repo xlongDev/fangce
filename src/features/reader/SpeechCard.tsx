@@ -4,10 +4,7 @@ import {
   CaretDoubleLeft,
   CaretDoubleRight,
   CaretLeft,
-  Check,
   Gauge,
-  GenderFemale,
-  GenderMale,
   Pause,
   Play,
   SkipBack,
@@ -24,17 +21,8 @@ import { EASE_OUT, SPRING, useMotion } from "@/lib/motion";
 
 import { unitAtChar, type SpeechStatus, type SpeechUnit, type SpeechView } from "./speech";
 import { Countdown, Cover, LoadingBars, Transport, dragWindow } from "./ttsParts";
-import {
-  DEFAULT_VOICE_NAME,
-  bookLangVoices,
-  defaultVoice,
-  defaultVoiceMissing,
-  languageName,
-  voiceGroups,
-  voiceZhName,
-  type Voice,
-  type VoiceGender,
-} from "./voice";
+import { Chip, VoicePicker } from "./VoicePicker";
+import { defaultVoice, type Voice } from "./voice";
 
 /**
  * The read-aloud player, as a panel.
@@ -97,41 +85,6 @@ const VIEW_FADE = {
  *  screen and should not have to share the row with it. */
 const VIEW_OUT = { exit: { opacity: 0, transition: { duration: 0.08 } } };
 
-/**
- * One choice in a drill-down.
- *
- * A plain button, not a motion one. The row it sits in brings the movement and
- * the chips ride it, so there is nothing here to animate — and a motion element
- * with nothing to animate is not free: the moment one animates a transform it
- * leaves `transform: none` inline, and an inline style beats the `press`
- * utility's `:active` scale. Every chip in the card is a finger target first.
- */
-function Chip({
-  active,
-  onClick,
-  children,
-}: {
-  active: boolean;
-  onClick: () => void;
-  children: ReactNode;
-}) {
-  return (
-    <button
-      type="button"
-      // The picked one is a fill and the rest are not, which is a state only
-      // the eye reads. Everywhere else in the app a chosen chip says so.
-      aria-pressed={active}
-      onClick={onClick}
-      className={cn(
-        "press focus-visible:focus-ring shrink-0 rounded-full px-3 py-1.5 text-[12px] font-medium",
-        active ? "bg-accent text-on-accent" : "text-text-2 hover:text-text-1 bg-surface-2",
-      )}
-    >
-      {children}
-    </button>
-  );
-}
-
 /** One of the three tiles at the foot of the card. Each is its own card rather
  *  than a column under one rule: the row used to read as a single flat strip
  *  with three labels, and the tap targets were impossible to see. */
@@ -165,25 +118,6 @@ const sleepLabel = (sleep: SleepTimer): ReactNode => {
   if (sleep.kind === "chapter") return "本章结束";
   return <Countdown endsAt={sleep.endsAt} />;
 };
-
-/**
- * The little ♀ / ♂ beside a voice.
- *
- * A reader picking a voice for a novel is asking for a voice, and "Yunxi" says
- * nothing about which one it is. The mark is a hint and not a fact, so a voice
- * the service did not tag gets the empty slot — the names stay in one column,
- * and nothing is guessed.
- */
-function GenderMark({ gender }: { gender: VoiceGender | null }) {
-  if (gender === null) return <span aria-hidden className="size-3 shrink-0" />;
-  const Icon = gender === "female" ? GenderFemale : GenderMale;
-  return (
-    <span className={cn("shrink-0", gender === "female" ? "text-voice-female" : "text-voice-male")}>
-      <Icon size={13} weight="bold" aria-hidden />
-      <span className="sr-only">{gender === "female" ? "女声" : "男声"}</span>
-    </span>
-  );
-}
 
 export interface SpeechCardProps {
   title: string;
@@ -306,13 +240,6 @@ export function SpeechCard({
   }, [shown, onView]);
 
   const active = defaultVoice(voices, voice);
-  // A book in a known language leads the picker with that language's voices;
-  // `null` from `bookLangVoices` (no tag, or nothing in the catalogue) means
-  // the full list — an empty picker helps no one.
-  const bookVoices = bookLangVoices(voices, bookLanguage);
-  const [allLangs, setAllLangs] = useState(false);
-  const groups = voiceGroups(bookVoices !== null && !allLangs ? bookVoices : voices);
-  const missingDefault = defaultVoiceMissing(voices);
 
   // The scrollable sentence list: the active sentence glides to the middle of
   // the stack, and any sentence clicked becomes the one being read. Reduced
@@ -529,123 +456,15 @@ export function SpeechCard({
               exit={{ opacity: 0 }}
               transition={{ duration: 0.26, ease: EASE_OUT }}
             >
-              {edgeError !== null ? (
-                <p className="text-text-3 mb-2 text-[12px] leading-relaxed">
-                  {edgeError}
-                  {onReloadVoices !== undefined && (
-                    <button
-                      type="button"
-                      onClick={onReloadVoices}
-                      className="focus-visible:focus-ring text-accent ml-1 underline"
-                    >
-                      重试
-                    </button>
-                  )}
-                </p>
-              ) : (
-                missingDefault && (
-                  <p className="text-text-3 mb-2 text-[12px] leading-relaxed">
-                    没有找到 {DEFAULT_VOICE_NAME}，朗读会用下面选中的语音；连上网络即可使用 Edge
-                    在线语音里的 {DEFAULT_VOICE_NAME}。
-                  </p>
-                )
-              )}
-              {/* The book's language against the whole catalogue. Only
-                rendered when the book carries a language the catalogue
-                can speak — otherwise there is nothing to switch. */}
-              {bookVoices !== null && (
-                <div className="mb-2 flex gap-1.5">
-                  <Chip active={!allLangs} onClick={() => setAllLangs(false)}>
-                    {languageName(bookLanguage ?? "")}
-                  </Chip>
-                  <Chip active={allLangs} onClick={() => setAllLangs(true)}>
-                    全部语言
-                  </Chip>
-                </div>
-              )}
-              {/* One scroll, two headings deep — the engine, then the language —
-                and neither of them is a bar. The engine used to be a full-width
-                strip with a second strip pinned under it, which put two grey
-                bands on top of each other: the picker opened looking like a
-                table with a header row, and on the dark card the lower band was
-                almost the card's own colour, so it read as a stray stripe.
-
-                What is left is the app's own group label (see the search
-                results' book headings): the engine brighter and medium, the
-                language a step quieter under it, rows a step brighter again.
-                The language heading no longer sticks — a sticky row needs a
-                background to hide what scrolls under it, and that background
-                was the band. The tabs above say which catalogue is on screen,
-                and the sections here are short. */}
-              <div className="border-hairline min-h-0 flex-1 overflow-y-auto border-t py-1">
-                {groups.map((group, groupAt) => (
-                  <section
-                    key={group.engine}
-                    className={cn(groupAt > 0 && "border-hairline mt-2 border-t")}
-                  >
-                    <p className="text-text-3 px-2 pt-2 pb-1 text-[11px] font-medium">
-                      {group.label}
-                    </p>
-                    {group.sections.map((section) => (
-                      <div key={section.lang}>
-                        <p className="text-text-2 px-2 pt-2 pb-0.5 text-[11.5px] font-medium">
-                          {section.label}
-                        </p>
-                        {section.voices.map((row) => {
-                          const picked = row.uri === active?.uri;
-                          const zh = voiceZhName(row.name);
-                          return (
-                            <button
-                              key={row.uri}
-                              type="button"
-                              onClick={() => onVoice(row.uri)}
-                              aria-current={picked || undefined}
-                              className="press focus-visible:focus-ring hover:bg-surface-2 flex w-full items-center gap-2 rounded-xs px-2 py-2 text-left"
-                            >
-                              <span className="flex min-w-0 flex-1 items-center gap-1.5">
-                                <GenderMark gender={row.gender} />
-                                {/* The Chinese name leads and the Latin one
-                                    follows it: the service only ever ships
-                                    "Xiaoxiao", which tells a reader nothing
-                                    about who is speaking. */}
-                                <span
-                                  className={cn(
-                                    "truncate text-[12px]",
-                                    picked ? "text-accent font-medium" : "text-text-1",
-                                  )}
-                                >
-                                  {zh ?? row.name}
-                                </span>
-                                {zh !== null && (
-                                  <span className="text-text-3 shrink-0 truncate text-[11px]">
-                                    {row.name}
-                                  </span>
-                                )}
-                              </span>
-                              {/* The service tags nearly every voice "General";
-                                the label only earns its row when it actually
-                                tells voices apart. */}
-                              {row.categories !== "" && row.categories !== "General" && (
-                                <span className="text-text-3 shrink-0 text-[11px]">
-                                  {row.categories}
-                                </span>
-                              )}
-                              {/* The check keeps its slot on every row. Drawing
-                                it only on the picked one pushed that row's
-                                category 21px out of the column the rest were
-                                on, which read as a broken list rather than as a
-                                selection. */}
-                              <span className="text-accent grid size-3.5 shrink-0 place-items-center">
-                                {picked && <Check size={12} weight="bold" />}
-                              </span>
-                            </button>
-                          );
-                        })}
-                      </div>
-                    ))}
-                  </section>
-                ))}
-              </div>
+              <VoicePicker
+                voices={voices}
+                activeUri={active?.uri ?? null}
+                bookLanguage={bookLanguage}
+                edgeError={edgeError}
+                onVoice={onVoice}
+                onReloadVoices={onReloadVoices}
+                className="flex-1"
+              />
             </motion.div>
           )}
         </AnimatePresence>

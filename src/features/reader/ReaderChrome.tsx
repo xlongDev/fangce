@@ -101,9 +101,6 @@ export interface ReaderToolButtonsProps {
 }
 
 export interface ReaderHeaderBarProps extends ReaderToolButtonsProps {
-  /** Whole-book audio export needs the filesystem, so only desktop passes it.
-   *  Absent means the button is not drawn at all. */
-  onExportAudiobook?: () => void;
   fullscreen: boolean;
   onBack: () => void;
   /** Where 返回 leads, named for the page it goes back to. */
@@ -397,7 +394,6 @@ export function ReaderHeaderBar({
   total,
   isPdf,
   chapterLabel,
-  onExportAudiobook,
   ...tools
 }: ReaderHeaderBarProps) {
   return (
@@ -429,16 +425,6 @@ export function ReaderHeaderBar({
         </p>
       </div>
       <ReaderToolButtons {...tools} isPdf={isPdf} fullscreen={fullscreen} />
-      {onExportAudiobook && (
-        <GlassIconButton
-          label="导出有声书"
-          size="sm"
-          className={CHROME_BTN}
-          onClick={onExportAudiobook}
-        >
-          <DownloadSimple size={16} />
-        </GlassIconButton>
-      )}
     </header>
   );
 }
@@ -558,6 +544,7 @@ function ZhConvertButton({
 export function ReaderFooterControls({
   speechStatus,
   onToggleSpeech,
+  onExportAudiobook,
   onTogglePlayer,
   speechRate,
   paged,
@@ -578,6 +565,10 @@ export function ReaderFooterControls({
 }: {
   speechStatus: "idle" | "playing" | "paused";
   onToggleSpeech: () => void;
+  /** Whole-book audio export belongs beside the listen controls, not in the
+   *  header's view utilities: it is the same output as reading aloud, just
+   *  to a file instead of the speaker. Absent on the web build (no filesystem). */
+  onExportAudiobook?: () => void;
   onTogglePlayer: () => void;
   speechRate: number;
   paged: boolean;
@@ -640,6 +631,19 @@ export function ReaderFooterControls({
           {speechStatus === "playing" ? <Pause size={16} /> : <SpeakerHigh size={16} />}
         </IconSwap>
       </GlassIconButton>
+      {/* Next to the listen control, not in the header: exporting is the same
+          action as reading aloud — one goes to the speaker, the other to a
+          file with the voice chosen on the player card. Desktop only. */}
+      {onExportAudiobook && (
+        <GlassIconButton
+          label="导出有声书"
+          size="sm"
+          className={CHROME_BTN}
+          onClick={onExportAudiobook}
+        >
+          <DownloadSimple size={16} />
+        </GlassIconButton>
+      )}
       {/* The rate, and a shortcut past the card's tiles: the button says 1× and
           opens 语速, which is where a reader who pressed it is going. Opening the
           card on its transport view instead would be one tap more for the same

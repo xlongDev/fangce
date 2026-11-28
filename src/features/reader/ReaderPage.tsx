@@ -74,6 +74,7 @@ import {
   type TextRange,
 } from "@/features/reader/selection";
 import { washCss, washRule } from "@/features/reader/ttsWash";
+import { reloadEdgeVoices } from "@/features/reader/edge";
 import { useSpeechVoices } from "@/features/reader/tts";
 import { defaultVoice, edgeVoiceId, engineOf } from "@/features/reader/voice";
 import { RsvpPlayer } from "@/features/reader/RsvpPlayer";
@@ -2200,7 +2201,7 @@ export function ReaderView({
   // 搜索, 标注, 图谱, AI 导读, 设置) and the bookmark are per book by nature and
   // act on the active one.
   const storedVoice = useReaderSettings((state) => state.speechVoiceURI);
-  const { voices } = useSpeechVoices();
+  const { voices, edgeError } = useSpeechVoices();
   const audioVoice = useMemo(() => {
     const uri = storedVoice ?? defaultVoice(voices, null)?.uri ?? null;
     if (uri === null || engineOf(uri) !== "edge") return null;
@@ -2244,9 +2245,6 @@ export function ReaderView({
       total={headerTotal}
       chapterLabel={headerChapter}
       {...toolProps}
-      onExportAudiobook={
-        isDesktopRuntime ? () => useAudiobookRun.getState().openForeground(bookId) : undefined
-      }
     />
   );
 
@@ -2267,6 +2265,11 @@ export function ReaderView({
     <ReaderFooterControls
       speechStatus={readAloud.status}
       onToggleSpeech={readAloud.toggle}
+      // Export is the same output as reading aloud, so it sits beside that
+      // control rather than among the header's view utilities. Desktop only.
+      onExportAudiobook={
+        isDesktopRuntime ? () => useAudiobookRun.getState().openForeground(bookId) : undefined
+      }
       onTogglePlayer={() => setSpeechOpen(!speechOpen, "speed")}
       speechRate={speechRate}
       paged={paged}
@@ -2954,6 +2957,10 @@ export function ReaderView({
             title={title}
             voiceId={audioVoice?.id ?? null}
             voiceLabel={audioVoice?.label ?? null}
+            voices={voices}
+            bookLanguage={bookLanguage}
+            edgeError={edgeError}
+            onReloadVoices={reloadEdgeVoices}
             onCancel={() => useAudiobookRun.getState().closeForeground()}
           />
         </Suspense>

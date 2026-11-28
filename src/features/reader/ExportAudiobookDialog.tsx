@@ -1,5 +1,6 @@
+import { useState } from "react";
 import { open as openDialog } from "@tauri-apps/plugin-dialog";
-import { SpeakerHigh } from "@phosphor-icons/react";
+import { CaretDown, SpeakerHigh } from "@phosphor-icons/react";
 
 import { GlassButton } from "@/components/glass/button";
 import { GlassDialog } from "@/components/glass/overlay";
@@ -7,13 +8,24 @@ import { ipc } from "@/lib/ipc";
 import { useAudiobookRun } from "@/stores/audiobookRun";
 import { showToast } from "@/stores/toasts";
 
+import { VoicePicker } from "./VoicePicker";
+import { defaultVoice, edgeUri, edgeVoiceId, voiceZhName, type Voice } from "./voice";
+
 interface ExportAudiobookDialogProps {
   bookId: string;
   title: string;
-  /** Edge voice id, or `custom`. Null means the reader is on a system voice,
-   *  which has no Rust synthesis path and cannot become a file. */
+  /** The reader's current voice, as the id Rust synthesises: an Edge short
+   *  name, or `custom`. A system voice is `null` and degrades to the default
+   *  export voice rather than blocking the dialog. */
   voiceId: string | null;
+  /** Shown while the catalogue is still loading. */
   voiceLabel: string | null;
+  /** The player's whole catalogue; export keeps only the voices Rust can
+   *  synthesise (Edge and the reader's own service). */
+  voices: readonly Voice[];
+  bookLanguage: string | null;
+  edgeError?: string | null;
+  onReloadVoices?: () => void;
   onCancel: () => void;
 }
 
@@ -31,6 +43,10 @@ export function ExportAudiobookDialog({
   title,
   voiceId,
   voiceLabel,
+  voices,
+  bookLanguage,
+  edgeError = null,
+  onReloadVoices,
   onCancel,
 }: ExportAudiobookDialogProps) {
   const run = useAudiobookRun((s) => s.run);
@@ -47,15 +63,32 @@ export function ExportAudiobookDialog({
   // count the run itself does not keep.
   const completed = lastExport?.bookId === bookId ? lastExport : null;
 
+  // System voices have no Rust synthesis path, so they never appear here; the
+  // inherited Edge pick is only a starting point the reader can change.
+  const exportVoices = voices.filter((voice) => voice.engine === "edge");
+  const [pickedUri, setPickedUri] = useState<string | null>(() => {
+    // A failed run comes back with its own voice, and a finished one with the
+    // voice it actually used — both beat whatever the player is on now when
+    // the dialog is opened again.
+    const inherited = mine?.voice ?? completed?.voice ?? voiceId;
+    return inherited === null ? null : edgeUri(inherited);
+  });
+  const [pickerOpen, setPickerOpen] = useState(false);
+  const active = defaultVoice(exportVoices, pickedUri);
+  const busy = mine?.status === "running" || mine?.status === "stopping";
+  const label = active ? (voiceZhName(active.name) ?? active.name) : (voiceLabel ?? "选择在线音色");
+
   const choose = async () => {
-    if (!voiceId) return;
+    if (!active) return;
     const directory = await openDialog({
       directory: true,
       multiple: false,
       title: "选择有声书保存位置",
     });
     if (typeof directory !== "string") return;
-    useAudiobookRun.getState().start({ bookId, title, voice: voiceId, path: directory });
+    useAudiobookRun
+      .getState()
+      .start({ bookId, title, voice: edgeVoiceId(active.uri), path: directory });
   };
 
   const reveal = () => {
@@ -81,13 +114,41 @@ export function ExportAudiobookDialog({
       }
       description={`《${title}》按章节导出为 MP3，并附一份 manifest.json。已缓存的音频和已完成的章节会自动跳过；关闭窗口后仍会在后台继续。`}
       widthClass="w-[min(92vw,440px)]"
+      contentClassName="max-h-[min(86vh,640px)] overflow-y-auto"
     >
       <div className="space-y-3">
         <div className="border-hairline rounded-xl border px-3 py-2.5">
-          <p className="text-text-3 text-xs">朗读音色</p>
-          <p className="text-text-1 mt-0.5 text-sm">
-            {voiceLabel ?? "当前是系统音色，先在朗读播放器里选云健或自定义音色"}
-          </p>
+          <button
+            type="button"
+            disabled={busy}
+            aria-expanded={pickerOpen}
+            onClick={() => setPickerOpen((open) => !open)}
+            className="focus-visible:focus-ring flex w-full items-center justify-between gap-2 text-left disabled:opacity-60"
+          >
+            <span className="min-w-0">
+              <span className="text-text-3 block text-xs">朗读音色</span>
+              <span className="text-text-1 mt-0.5 block truncate text-sm">{label}</span>
+            </span>
+            <CaretDown
+              size={14}
+              aria-hidden
+              className={`text-text-3 shrink-0 transition-transform ${pickerOpen ? "rotate-180" : ""}`}
+            />
+          </button>
+          {pickerOpen && (
+            <VoicePicker
+              voices={exportVoices}
+              activeUri={active?.uri ?? null}
+              bookLanguage={bookLanguage}
+              edgeError={edgeError}
+              onReloadVoices={onReloadVoices}
+              onVoice={(uri) => {
+                setPickedUri(uri);
+                setPickerOpen(false);
+              }}
+              className="mt-2 max-h-56"
+            />
+          )}
         </div>
 
         {done ? (
@@ -144,7 +205,7 @@ export function ExportAudiobookDialog({
                   useAudiobookRun.getState().start({
                     bookId,
                     title,
-                    voice: mine.voice,
+                    voice: active ? edgeVoiceId(active.uri) : mine.voice,
                     path: mine.path,
                   })
                 }
@@ -199,7 +260,7 @@ export function ExportAudiobookDialog({
               variant="primary"
               onClick={() => void choose()}
               disabled={
-                !voiceId || (run !== null && run.status !== "done" && run.status !== "failed")
+                !active || (run !== null && run.status !== "done" && run.status !== "failed")
               }
             >
               选择保存位置
