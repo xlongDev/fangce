@@ -1,14 +1,17 @@
 import { useNavigate } from "react-router-dom";
 import { PageHeader } from "@/components/layout/PageHeader";
 import { SearchPanel } from "@/features/search/SearchPanel";
-import { readerPathForHit } from "@/features/search/snippet";
-import type { SearchHit } from "@/types/ipc";
+import { ragHitPath, readerPathForHit } from "@/features/search/snippet";
+import type { RagHit, SearchHit } from "@/types/ipc";
 
 /** Library-wide search: every hit opens the reader at the matching chapter. */
 export function SearchPage() {
   const navigate = useNavigate();
 
   const onPick = (hit: SearchHit, needle: string) => navigate(readerPathForHit(hit, needle));
+  // No current book on this page, so semantic search is deliberately not
+  // spoiler-safe. The panel says so next to the mode switch.
+  const onPickRag = (hit: RagHit) => navigate(ragHitPath(hit));
 
   return (
     <div className="flex h-full flex-col">
@@ -21,7 +24,7 @@ export function SearchPage() {
             stats page — blocks on the pane, nothing under them — is the shape
             every page is moving to. */}
         <div className="flex min-h-0 flex-1 flex-col">
-          <SearchPanel onPick={onPick} />
+          <SearchPanel onPick={onPick} onPickRag={onPickRag} />
         </div>
       </div>
     </div>

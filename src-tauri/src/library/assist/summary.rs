@@ -41,6 +41,17 @@ pub const RECAP_PROMPT: &str = "\
 只依据摘要，不推测后文。用简体中文，200 到 400 字，按时间顺序写，突出人物关系和当前处境。\
 不要逐章罗列，不要写「第一章……第二章……」，不要用列表，不要开场白。";
 
+/// What the automatic 续读简报 is asked to be.
+///
+/// Deliberately separate from `RECAP_PROMPT`: the 200–400 字 整本回顾 is a
+/// different artifact the reader asks for on the notes page. This one is three
+/// sentences shown on opening a book — enough to name where the reader left
+/// off, short enough not to delay the first page.
+pub const BRIEF_PROMPT: &str = "\
+下面是一位读者已经读过的各章摘要。用三句话帮他想起自己读到了哪里：\
+第一句说当前局势，第二句说主要人物在做什么，第三句说接下来要留意的悬念。\
+只依据摘要，不推测后文，不剧透没读到的内容。用简体中文，三句话，不要分点、编号或开场白。";
+
 /// How much of a chapter goes into the prompt.
 ///
 /// A normal chapter is 3–10k characters and travels whole. A file imported
@@ -121,7 +132,15 @@ pub struct SummaryBuildReport {
 /// `upto` is the reader's position and is inclusive: the chapter they are in
 /// has been read. A chapter whose length no longer matches its summary reads as
 /// unsummarised rather than as a summary of text that is gone.
-pub fn list(conn: &Connection, book_id: &str, upto: usize) -> AppResult<Vec<ChapterSummary>> {
+/// Every chapter in the book, with whatever summary each one has.
+///
+/// The reader can already see the whole outline, so hiding chapters past the
+/// current position never prevented a spoiler — it only made the panel look
+/// empty on a freshly imported book and forced a page turn to reveal rows.
+/// What stays quiet is the *content*: a chapter is only summarised when the
+/// reader presses 补齐, and 前情提要 / 续读简报 still read up to the reader's
+/// position through `recap_material` / `brief`.
+pub fn list(conn: &Connection, book_id: &str) -> AppResult<Vec<ChapterSummary>> {
     let mut stmt = conn.prepare(
         "SELECT c.idx, c.title, \
                 CASE WHEN s.chars = c.chars THEN s.summary END, \
@@ -129,11 +148,11 @@ pub fn list(conn: &Connection, book_id: &str, upto: usize) -> AppResult<Vec<Chap
                 c.chars \
            FROM chapters c \
            LEFT JOIN chapter_summaries s ON s.book_id = c.book_id AND s.idx = c.idx \
-          WHERE c.book_id = ?1 AND c.idx <= ?2 \
+          WHERE c.book_id = ?1 \
           ORDER BY c.idx",
     )?;
     let rows = stmt
-        .query_map(params![book_id, upto as i64], |row| {
+        .query_map(params![book_id], |row| {
             Ok(ChapterSummary {
                 idx: row.get::<_, i64>(0)? as usize,
                 title: row.get::<_, String>(1)?,
@@ -231,16 +250,16 @@ pub struct Plan {
 }
 
 /// Works out which chapters still need a summary.
-pub fn plan(conn: &Connection, book_id: &str, upto: usize) -> AppResult<Plan> {
+pub fn plan(conn: &Connection, book_id: &str) -> AppResult<Plan> {
     let mut stmt = conn.prepare(
         "SELECT c.idx, c.content, s.summary \
            FROM chapters c \
            LEFT JOIN chapter_summaries s \
              ON s.book_id = c.book_id AND s.idx = c.idx AND s.chars = c.chars \
-          WHERE c.book_id = ?1 AND c.idx <= ?2 AND trim(c.content) <> '' \
+          WHERE c.book_id = ?1 AND trim(c.content) <> '' \
           ORDER BY c.idx",
     )?;
-    let rows = stmt.query_map(params![book_id, upto as i64], |row| {
+    let rows = stmt.query_map(params![book_id], |row| {
         Ok((
             row.get::<_, i64>(0)? as usize,
             row.get::<_, String>(1)?,
@@ -339,7 +358,6 @@ pub async fn build(
     client: &reqwest::Client,
     config: &AiConfig,
     book_id: &str,
-    upto: usize,
     on_progress: &(dyn Fn(usize, usize) + Send + Sync),
 ) -> AppResult<SummaryBuildReport> {
     if !crate::ai::is_ready(config) {
@@ -351,7 +369,7 @@ pub async fn build(
     // been parsed yet would be a summary of nothing.
     crate::library::chapters::ensure_text(library, book_id)?;
 
-    let work = library.with(|conn| plan(conn, book_id, upto))?;
+    let work = library.with(|conn| plan(conn, book_id))?;
 
     // Chapters that are a cover page or a copyright notice are recorded as such
     // once, so the button can reach 已补齐 and the panel can say why the row is
@@ -559,7 +577,7 @@ mod tests {
         let chars = add_chapter(&conn, 0, "第一章", "林昭走进大殿。");
 
         store(&conn, "b", 0, "林昭进了大殿。", chars, "m").expect("store");
-        let list = list(&conn, "b", 0).expect("list");
+        let list = list(&conn, "b").expect("list");
 
         assert_eq!(list.len(), 1);
         assert_eq!(list[0].idx, 0);
@@ -576,7 +594,7 @@ mod tests {
         store(&conn, "b", 0, "旧", chars, "m").expect("first");
         store(&conn, "b", 0, "新", chars, "m").expect("second");
 
-        let list = list(&conn, "b", 0).expect("list");
+        let list = list(&conn, "b").expect("list");
         assert_eq!(list.len(), 1, "同一章只能有一行");
         assert_eq!(list[0].summary, "新");
     }
@@ -591,22 +609,25 @@ mod tests {
         store(&conn, "b", 0, "摘要", chars, "m").expect("store");
 
         conn.execute("UPDATE chapters SET chars = 99 WHERE idx = 0", []).expect("update");
-        let list = list(&conn, "b", 0).expect("list");
+        let list = list(&conn, "b").expect("list");
         assert_eq!(list[0].summary, "", "长度变了就当没写过");
 
-        let work = plan(&conn, "b", 0).expect("plan");
+        let work = plan(&conn, "b").expect("plan");
         assert_eq!(work.jobs.len(), 1, "并且要重新排队");
     }
 
     #[test]
-    fn the_list_stops_at_the_reader_position() {
+    fn the_list_covers_the_whole_outline() {
+        // The outline is already visible in the reader, so filtering by the
+        // reader's position only made a freshly imported book look empty. The
+        // chapters are all here; their summaries are still generated on demand.
         let conn = seeded();
         for idx in 0..5 {
             add_chapter(&conn, idx, &format!("第 {} 章", idx + 1), "正文正文");
         }
 
-        let list = list(&conn, "b", 2).expect("list");
-        assert_eq!(list.iter().map(|row| row.idx).collect::<Vec<_>>(), vec![0, 1, 2]);
+        let list = list(&conn, "b").expect("list");
+        assert_eq!(list.iter().map(|row| row.idx).collect::<Vec<_>>(), vec![0, 1, 2, 3, 4]);
     }
 
     #[test]
@@ -616,7 +637,7 @@ mod tests {
         add_chapter(&conn, 0, "第一章", &"正".repeat(200));
         add_chapter(&conn, 1, "第二章", "   ");
 
-        let work = plan(&conn, "b", 1).expect("plan");
+        let work = plan(&conn, "b").expect("plan");
         assert_eq!(work.jobs.len(), 1, "空白章节不该进队列：{:?}", work.jobs);
     }
 
@@ -631,7 +652,7 @@ mod tests {
         add_chapter(&conn, 2, "第 3 章", "人生设计课：如何设计充实且快乐的人生\n（美）比尔·博内特");
         add_chapter(&conn, 3, "再版序言", &"我们在写这本书的时候有一个简单的心愿。".repeat(30));
 
-        let work = plan(&conn, "b", 3).expect("plan");
+        let work = plan(&conn, "b").expect("plan");
         assert_eq!(work.jobs.len(), 1, "只有真正的正文该进队列：{:?}", work.jobs);
         assert_eq!(work.textless.iter().map(|(idx, _)| *idx).collect::<Vec<_>>(), vec![0, 1, 2]);
     }
@@ -655,11 +676,11 @@ mod tests {
         )
         .expect("store");
 
-        let list = list(&conn, "b", 0).expect("list");
+        let list = list(&conn, "b").expect("list");
         assert_eq!(list[0].summary, "", "读者不该看见模型的推辞");
         assert_eq!(list[0].created_at, 0, "也不该显示成已生成");
 
-        let work = plan(&conn, "b", 0).expect("plan");
+        let work = plan(&conn, "b").expect("plan");
         assert_eq!(work.jobs.len(), 1, "推辞要重新排队");
     }
 
@@ -669,12 +690,12 @@ mod tests {
         let chars = add_chapter(&conn, 0, "第 1 章", "\u{FFFC}cover.jpeg");
         mark_textless(&conn, "b", 0, chars).expect("mark");
 
-        let work = plan(&conn, "b", 0).expect("plan");
+        let work = plan(&conn, "b").expect("plan");
         assert!(work.jobs.is_empty(), "标记过的章不该再排队：{:?}", work.jobs);
         assert!(work.textless.is_empty(), "也不该重复标记");
 
         // The panel tells the two empty states apart by the timestamp.
-        let list = list(&conn, "b", 0).expect("list");
+        let list = list(&conn, "b").expect("list");
         assert_eq!(list[0].summary, "");
         assert!(list[0].created_at > 0, "有行=没有正文；没有行=还没生成");
         // And it says how short the chapter is, which is the difference between
@@ -773,7 +794,6 @@ mod tests {
             &client,
             &config,
             "b",
-            1,
             &|_, _| {},
         ))
         .expect("build");
@@ -782,7 +802,7 @@ mod tests {
         assert_eq!(report.written, 1);
         assert_eq!(mock.count(), 1);
 
-        let list = harness.library.with(|conn| list(conn, "b", 1)).expect("list");
+        let list = harness.library.with(|conn| list(conn, "b")).expect("list");
         assert_eq!(list[0].summary, "已有的摘要", "旧摘要不该被覆盖");
         assert_eq!(list[1].summary, "新的摘要");
     }
@@ -802,7 +822,6 @@ mod tests {
             &client,
             &config,
             "b",
-            0,
             &|_, _| {},
         ))
         .expect_err("应当失败");

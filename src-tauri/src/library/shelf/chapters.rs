@@ -214,6 +214,29 @@ pub fn ensure(library: &Library, book_id: &str) -> AppResult<Vec<ChapterMeta>> {
     library.with(|conn| list(conn, book_id))
 }
 
+/// Rebuilds the chapter index from the source file's outline.
+///
+/// Books imported before the EPUB parser followed the outline kept the spine's
+/// sections instead — a table of contents with 11 entries can sit above 17
+/// stored chapters whose first rows are a cover and a CIP page. Re-importing
+/// the same file already heals this; this is that repair without making the
+/// reader hunt the file down again. Only the derived chapter rows are
+/// replaced: reading position is a CFI on foliate books and a fraction on the
+/// rest, neither of which is an index into this table.
+pub fn reindex(library: &Library, book_id: &str) -> AppResult<Vec<ChapterMeta>> {
+    let (path, format) = library.with(|conn| repository::source(conn, book_id))?;
+    let raw = document::read_chapters(Path::new(&path), format)?;
+    library.with_tx(|tx| {
+        replace(tx, book_id, &raw)?;
+        // Summaries are keyed by chapter index. After a reindex the same idx
+        // names a different chapter, so keeping them would label one chapter's
+        // summary as another's.
+        tx.execute("DELETE FROM chapter_summaries WHERE book_id = ?1", params![book_id])?;
+        Ok(())
+    })?;
+    library.with(|conn| list(conn, book_id))
+}
+
 /// The same as [`ensure`], but pays off a deferred book's text first so the
 /// returned index carries the words search, TTS and the assistant read.
 ///
@@ -228,6 +251,7 @@ pub fn ensure_text(library: &Library, book_id: &str) -> AppResult<Vec<ChapterMet
 mod tests {
     use super::*;
     use crate::db::migrations;
+    use crate::document::fixture;
 
     fn seed() -> Connection {
         let mut conn = Connection::open_in_memory().expect("open");
@@ -267,6 +291,88 @@ mod tests {
         let body = content(&conn, "b", 0).expect("content").expect("some");
         assert_eq!(body.paragraphs, ["一", "二"]);
         assert_eq!(body.idx, 0);
+    }
+
+    #[test]
+    fn reindex_replaces_spine_sections_with_the_outline_and_drops_stale_summaries() {
+        // A book imported before the parser followed the outline has one row
+        // per spine document (here three "第 N 节"), while its reader-facing
+        // table of contents names two. Reindexing must side with the outline.
+        let dir = fixture::temp_dir("reindex-from-outline");
+        let opf = r#"<?xml version="1.0" encoding="UTF-8"?>
+<package xmlns="http://www.idpf.org/2007/opf" version="2.0"
+         xmlns:dc="http://purl.org/dc/elements/1.1/">
+  <metadata><dc:title>书</dc:title></metadata>
+  <manifest>
+    <item id="ncx" href="toc.ncx" media-type="application/x-dtbncx+xml"/>
+    <item id="c1" href="text/c1.xhtml" media-type="application/xhtml+xml"/>
+  </manifest>
+  <spine toc="ncx"><itemref idref="c1"/></spine>
+</package>"#;
+        let ncx = r#"<?xml version="1.0" encoding="utf-8"?>
+<ncx xmlns="http://www.daisy.org/z3986/2005/ncx/" version="2005-1">
+  <docTitle><text>书</text></docTitle>
+  <navMap>
+    <navPoint playOrder="1"><navLabel><text>序</text></navLabel><content src="text/c1.xhtml"/></navPoint>
+    <navPoint playOrder="2"><navLabel><text>忧郁症</text></navLabel><content src="text/c1.xhtml#p2"/></navPoint>
+  </navMap>
+</ncx>"#;
+        let body = r#"<html><body>
+<p id="p1"><span class="bold">序</span></p><p>正文甲</p>
+<p id="p2"><span class="bold">忧郁症</span></p><p>正文乙</p>
+</body></html>"#;
+        let source = fixture::write_epub(
+            &dir,
+            "book.epub",
+            opf,
+            &[("OEBPS/toc.ncx", ncx.as_bytes()), ("OEBPS/text/c1.xhtml", body.as_bytes())],
+        );
+
+        let layout = crate::db::Layout::create(dir.join("data")).expect("layout");
+        let library = Library::open(&layout.data_dir).expect("open");
+        library
+            .with(|conn| {
+                conn.execute(
+                    "INSERT INTO books (id, title, sort_title, format, content_hash, file_path, \
+                     file_size, added_at, updated_at) VALUES ('b', 'T', 't', 'epub', 'h', ?1, 1, 1, 1)",
+                    params![source.to_string_lossy().to_string()],
+                )?;
+                Ok(())
+            })
+            .expect("insert book");
+        let stale = vec![
+            RawChapter { title: Some("第 1 节".into()), paragraphs: vec!["封面".into()] },
+            RawChapter { title: Some("第 2 节".into()), paragraphs: vec!["CIP".into()] },
+            RawChapter { title: Some("第 3 节".into()), paragraphs: vec!["正文".into()] },
+        ];
+        library
+            .with_tx(|tx| {
+                insert(tx, "b", &stale)?;
+                tx.execute(
+                "INSERT INTO chapter_summaries (book_id, idx, summary, chars, model, created_at) \
+                 VALUES ('b', 2, '旧索引的摘要', 2, 'm', 1)",
+                [],
+            )?;
+                Ok(())
+            })
+            .expect("seed stale rows");
+
+        let meta = reindex(&library, "b").expect("reindex");
+        assert_eq!(meta.len(), 2, "目录两项就是两章");
+        assert_eq!(meta[0].title, "序");
+        assert_eq!(meta[1].title, "忧郁症");
+        let summaries: i64 = library
+            .with(|conn| {
+                Ok(conn.query_row(
+                    "SELECT COUNT(*) FROM chapter_summaries WHERE book_id='b'",
+                    [],
+                    |r| r.get(0),
+                )?)
+            })
+            .expect("count summaries");
+        assert_eq!(summaries, 0, "索引换了语义，旧摘要必须清掉");
+
+        std::fs::remove_dir_all(&dir).ok();
     }
 
     #[test]

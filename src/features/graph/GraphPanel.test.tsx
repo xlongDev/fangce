@@ -19,6 +19,13 @@ const { graph } = vi.hoisted(() => ({
     spoilerSafe: false as boolean,
     lastMaxChapter: null as number | null,
     build: { build: { isPending: false, mutate: vi.fn() }, progress: null as unknown },
+    bio: { data: null as string | null },
+    chat: {
+      text: "",
+      streaming: false,
+      sendCharacterBio: vi.fn(),
+      cancel: vi.fn(),
+    },
   },
 }));
 vi.mock("@/hooks/useGraph", () => ({
@@ -31,9 +38,16 @@ vi.mock("@/hooks/useGraph", () => ({
     return entity === null ? graph.view : graph.detail;
   },
   useGraphBuild: () => graph.build,
+  useCharacterBio: () => graph.bio,
 }));
 vi.mock("@/hooks/useAi", () => ({
   useAiConfig: () => ({ data: { spoilerSafe: graph.spoilerSafe } }),
+  useAiChat: () => graph.chat,
+}));
+vi.mock("@/components/common/AiSpeechButton", () => ({
+  AiSpeechButton: ({ label, id }: { label: string; id: string }) => (
+    <button type="button" aria-label={label} data-testid={id} />
+  ),
 }));
 // The portrait card owns its own queries; this file is about the list and the
 // card's header, and PortraitCard has a test of its own.
@@ -45,7 +59,7 @@ function Probe() {
 }
 
 function mount(props: { onAskAbout?: (name: string) => void } = {}) {
-  render(
+  return render(
     <MemoryRouter initialEntries={["/reader"]}>
       <GraphPanel bookId="b1" currentIdx={2} onOpenChapter={() => {}} {...props} />
       <Probe />
@@ -178,7 +192,7 @@ describe("GraphPanel", () => {
     mount();
 
     await user.click(screen.getByRole("button", { name: /林昭/ }));
-    expect(screen.getByText("相关 2 位")).toBeTruthy();
+    expect(screen.getByText("相关 2 个实体")).toBeTruthy();
     // Two 拜师 edges fold into one destination rather than two identical rows.
     const strip = screen.getByRole("region", { name: "关系邻居" });
     expect(within(strip).getByRole("button", { name: /玄清道人/ })).toBeTruthy();
@@ -186,9 +200,76 @@ describe("GraphPanel", () => {
     await user.click(within(strip).getByRole("button", { name: /玄清道人/ }));
     // The centre changed: from 玄清道人's side only 林昭 remains, and the
     // reader is still in the detail view rather than back at the entity list.
-    expect(screen.getByText("相关 1 位")).toBeTruthy();
+    expect(screen.getByText("相关 1 个实体")).toBeTruthy();
     const next = screen.getByRole("region", { name: "关系邻居" });
     expect(within(next).getByRole("button", { name: /林昭/ })).toBeTruthy();
+  });
+
+  it("generates a bio from the selected entity at the reader's position", async () => {
+    const user = userEvent.setup();
+    graph.spoilerSafe = true;
+    graph.chat.text = "";
+    graph.chat.streaming = false;
+    graph.bio.data = null;
+    graph.status.data = { entities: 1, relations: 1, model: "m" };
+    graph.view.data = {
+      entities: [{ name: "林昭", kind: "人物", mentions: 4 }],
+      relations: [],
+    };
+    graph.detail.data = {
+      entities: [],
+      relations: [
+        {
+          subject: "林昭",
+          relation: "拜师",
+          object: "玄清道人",
+          evidence: "林昭叩首。",
+          chapterIdx: 2,
+        },
+      ],
+    };
+    mount();
+
+    await user.click(screen.getByRole("button", { name: /林昭/ }));
+    await user.click(screen.getByRole("button", { name: "生成小传" }));
+
+    expect(graph.chat.sendCharacterBio).toHaveBeenCalledWith("b1", "林昭", 2);
+    graph.spoilerSafe = false;
+  });
+
+  it("lets the reader stop a bio stream and exposes the saved one for speech", async () => {
+    const user = userEvent.setup();
+    graph.spoilerSafe = true;
+    graph.status.data = { entities: 1, relations: 1, model: "m" };
+    graph.view.data = {
+      entities: [{ name: "林昭", kind: "人物", mentions: 4 }],
+      relations: [],
+    };
+    graph.detail.data = {
+      entities: [],
+      relations: [
+        { subject: "林昭", relation: "拜师", object: "玄清道人", evidence: "证据", chapterIdx: 2 },
+      ],
+    };
+    graph.chat.streaming = true;
+    graph.chat.text = "林昭拜师玄清。";
+    graph.bio.data = null;
+    const streaming = mount();
+    await user.click(screen.getByRole("button", { name: /林昭/ }));
+
+    expect(screen.getByText("林昭拜师玄清。")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "停止" })).toBeTruthy();
+    expect(screen.getByTestId("bio:b1:林昭:2")).toBeTruthy();
+    streaming.unmount();
+
+    graph.chat.streaming = false;
+    graph.chat.text = "";
+    graph.bio.data = "缓存里的小传。";
+    mount();
+    await user.click(screen.getByRole("button", { name: /林昭/ }));
+    expect(screen.getByText("缓存里的小传。")).toBeTruthy();
+    graph.bio.data = null;
+    graph.spoilerSafe = false;
   });
 
   it("keeps the graph inside the reader's position when 防剧透 is on", async () => {

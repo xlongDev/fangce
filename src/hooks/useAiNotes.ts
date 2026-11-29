@@ -36,6 +36,17 @@ export function useSavedRecap(bookId: string) {
   });
 }
 
+/** The last complete sectioned notes for one book. Separate from the saved
+ *  one-paragraph review: the backend writes this on completion, and the export
+ *  switch decides whether it leaves the app. */
+export function useSavedStructured(bookId: string) {
+  return useQuery<string | null>({
+    queryKey: ["ai", "structured", bookId],
+    queryFn: () => (isDesktopRuntime ? ipc.notesStructuredGet(bookId) : Promise.resolve(null)),
+    enabled: isDesktopRuntime && bookId !== "",
+  });
+}
+
 /** Saves the preview only when the reader presses 保存 — the model itself
  *  never writes. Invalidates the saved copy so the label switches to 已保存. */
 export function useSaveRecap() {

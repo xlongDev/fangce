@@ -88,6 +88,10 @@ struct Notes {
     /// 0..1, straight from the shelf.
     progress: f64,
     entries: Vec<Entry>,
+    /// Only read when the reader explicitly asked for the AI section. Kept on
+    /// the snapshot so both the single-book and multi-book renderers see the
+    /// same answer, and neither quietly adds it to a CSV.
+    ai: Option<String>,
 }
 
 /// The link a highlight carries back into the app.
@@ -160,8 +164,9 @@ pub fn export(
     book_id: &str,
     dest: &Path,
     flavor: Option<&str>,
+    include_ai: bool,
 ) -> AppResult<()> {
-    let notes = gather(library, book_id)?;
+    let notes = gather(library, book_id, include_ai)?;
     let rendered = if has_extension(dest, &MARKDOWN_EXTENSIONS) {
         markdown_page(&notes, Dialect::of(flavor))
     } else if has_extension(dest, &[CSV_EXT]) {
@@ -210,7 +215,7 @@ fn yaml(value: &str) -> String {
     format!("\"{}\"", value.replace('\\', "\\\\").replace('"', "\\\""))
 }
 
-fn gather(library: &Library, book_id: &str) -> AppResult<Notes> {
+fn gather(library: &Library, book_id: &str, include_ai: bool) -> AppResult<Notes> {
     let book = library
         .with(|conn| repository::get(conn, book_id))?
         .ok_or_else(|| AppError::NotFound(book_id.to_string()))?;
@@ -228,12 +233,27 @@ fn gather(library: &Library, book_id: &str) -> AppResult<Notes> {
             .collect::<Vec<_>>())
     })?;
 
+    // An AI section is opt-in, and an unconfigured model is a missing section
+    // rather than a failed export: the reader asked for their highlights, not
+    // for a settings problem.
+    let ai = if include_ai {
+        match crate::ai::config(library) {
+            Ok(config) => library.with(|conn| {
+                crate::library::note_structured::cached(conn, book_id, config.model.trim())
+            })?,
+            Err(_) => None,
+        }
+    } else {
+        None
+    };
+
     Ok(Notes {
         id: book_id.to_string(),
         title: book.title,
         authors: book.authors,
         progress: book.progress,
         entries,
+        ai,
     })
 }
 
@@ -254,6 +274,7 @@ pub fn export_selection(
     ids: &[String],
     dest: &Path,
     flavor: Option<&str>,
+    include_ai: bool,
 ) -> AppResult<()> {
     if ids.is_empty() {
         return Err(AppError::InvalidArgument("没有可导出的标注".into()));
@@ -261,7 +282,7 @@ pub fn export_selection(
 
     let mut books = Vec::new();
     for book_id in book_ids {
-        let mut notes = gather(library, book_id)?;
+        let mut notes = gather(library, book_id, include_ai)?;
         notes.entries.retain(|entry| ids.contains(&entry.id));
         if !notes.entries.is_empty() {
             books.push(notes);
@@ -294,9 +315,23 @@ fn markdown_page(notes: &Notes, dialect: Dialect) -> String {
     };
     let mut blocks = vec![title, summary(notes)];
     markdown_body(notes, "##", dialect, &mut blocks);
+    ai_blocks(notes, "##", &mut blocks);
     // Trailing newline: the file is meant to be opened by other tools, and a
     // text file that ends without one makes every one of them complain.
     format!("{}\n", blocks.join("\n\n"))
+}
+
+/// The opt-in AI section, after the reader's own material so a derived answer
+/// never reads as something they wrote. Renderers for several books call it
+/// one heading deeper to stay under that book's own section.
+fn ai_blocks(notes: &Notes, heading: &str, blocks: &mut Vec<String>) {
+    if let Some(ai) = notes.ai.as_deref() {
+        let text = ai.trim();
+        if !text.is_empty() {
+            blocks.push(format!("{heading} AI 结构化笔记"));
+            blocks.push(text.to_string());
+        }
+    }
 }
 
 /// Several books as one page of Markdown, a section each.
@@ -322,6 +357,7 @@ fn markdown_many(books: &[Notes], dialect: Dialect) -> String {
             blocks.push(notes.authors.join("、"));
         }
         markdown_body(notes, "###", dialect, &mut blocks);
+        ai_blocks(notes, "####", &mut blocks);
     }
     format!("{}\n", blocks.join("\n\n"))
 }
@@ -538,8 +574,37 @@ mod tests {
 
     fn write(harness: &Harness, id: &str, name: &str) -> String {
         let dest = harness.dir.join(name);
-        export(&harness.library, id, &dest, None).expect("export");
+        export(&harness.library, id, &dest, None, false).expect("export");
         std::fs::read_to_string(dest).expect("read back")
+    }
+
+    #[test]
+    fn the_ai_section_is_opt_in_and_reads_the_completed_answer() {
+        let harness = Harness::new("export-ai");
+        let id = seed_book(&harness);
+        let model = crate::ai::config(&harness.library).expect("config").model;
+        harness
+            .library
+            .with(|conn| {
+                crate::library::note_structured::store(
+                    conn,
+                    &id,
+                    model.trim(),
+                    "## 我的关注\n\n> 你好",
+                )
+            })
+            .expect("store");
+
+        let plain = write(&harness, &id, "plain.md");
+        assert!(!plain.contains("AI 结构化笔记"), "{plain}");
+
+        let dest = harness.dir.join("with-ai.md");
+        export(&harness.library, &id, &dest, None, true).expect("export");
+        let with_ai = std::fs::read_to_string(&dest).expect("read back");
+        assert!(with_ai.contains("## AI 结构化笔记"), "{with_ai}");
+        assert!(with_ai.contains("> 你好"), "{with_ai}");
+        // The derived section follows the reader's own highlights.
+        assert!(with_ai.find("## AI 结构化笔记").unwrap() > with_ai.find("> 再见").unwrap());
     }
 
     fn notes(entries: Vec<Entry>) -> Notes {
@@ -549,6 +614,7 @@ mod tests {
             authors: vec!["刘慈欣".into()],
             progress: 0.5,
             entries,
+            ai: None,
         }
     }
 
@@ -738,14 +804,14 @@ mod tests {
     fn an_unknown_extension_is_refused_rather_than_guessed() {
         let harness = Harness::new("export-unknown-ext");
         let id = seed_book(&harness);
-        let err = export(&harness.library, &id, &harness.dir.join("notes.pdf"), None);
+        let err = export(&harness.library, &id, &harness.dir.join("notes.pdf"), None, false);
         assert!(matches!(err, Err(AppError::InvalidArgument(_))), "不认识的扩展名要拒绝");
     }
 
     #[test]
     fn exporting_a_book_that_is_not_on_the_shelf_is_not_found() {
         let harness = Harness::new("export-missing-book");
-        let err = export(&harness.library, "nope", &harness.dir.join("notes.md"), None);
+        let err = export(&harness.library, "nope", &harness.dir.join("notes.md"), None, false);
         assert!(matches!(err, Err(AppError::NotFound(_))));
     }
 
@@ -842,6 +908,7 @@ mod tests {
             &[ids[1].clone()],
             &dest,
             None,
+            false,
         )
         .expect("export");
         let rendered = std::fs::read_to_string(&dest).expect("read back");
@@ -860,8 +927,15 @@ mod tests {
         let ids = annotation_ids(&harness, &id);
 
         let dest = harness.dir.join("ordered.csv");
-        export_selection(&harness.library, std::slice::from_ref(&id), &ids.clone(), &dest, None)
-            .expect("export");
+        export_selection(
+            &harness.library,
+            std::slice::from_ref(&id),
+            &ids.clone(),
+            &dest,
+            None,
+            false,
+        )
+        .expect("export");
         let rendered = std::fs::read_to_string(&dest).expect("read back");
         let rows: Vec<&str> = rendered.lines().skip(1).collect();
 
@@ -875,8 +949,15 @@ mod tests {
         let mut reversed = ids.clone();
         reversed.reverse();
         let dest = harness.dir.join("reversed.csv");
-        export_selection(&harness.library, std::slice::from_ref(&id), &reversed, &dest, None)
-            .expect("export");
+        export_selection(
+            &harness.library,
+            std::slice::from_ref(&id),
+            &reversed,
+            &dest,
+            None,
+            false,
+        )
+        .expect("export");
         assert_eq!(std::fs::read_to_string(&dest).expect("read back"), rendered);
     }
 
@@ -885,7 +966,7 @@ mod tests {
         let harness = Harness::new("export-selection-empty");
         let id = seed_book(&harness);
         let dest = harness.dir.join("nothing.md");
-        let err = export_selection(&harness.library, &[id], &[], &dest, None);
+        let err = export_selection(&harness.library, &[id], &[], &dest, None, false);
         assert!(matches!(err, Err(AppError::InvalidArgument(_))), "空选择要拒绝");
         assert!(!dest.exists(), "拒绝时不该留下一个空文件");
     }
@@ -895,8 +976,14 @@ mod tests {
         let harness = Harness::new("export-selection-ext");
         let id = seed_book(&harness);
         let ids = annotation_ids(&harness, &id);
-        let err =
-            export_selection(&harness.library, &[id], &ids, &harness.dir.join("notes.rtf"), None);
+        let err = export_selection(
+            &harness.library,
+            &[id],
+            &ids,
+            &harness.dir.join("notes.rtf"),
+            None,
+            false,
+        );
         assert!(matches!(err, Err(AppError::InvalidArgument(_))));
     }
 
@@ -980,7 +1067,7 @@ mod tests {
 
         for name in ["notes.md", "notes.csv"] {
             let dest = source.dir.join(name);
-            export(&source.library, &id, &dest, None).expect("export");
+            export(&source.library, &id, &dest, None, false).expect("export");
             let text = std::fs::read_to_string(&dest).expect("read back");
             let parsed = match clippings::detect(&text) {
                 clippings::Shape::Markdown => clippings::parse_markdown(&text),

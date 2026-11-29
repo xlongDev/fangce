@@ -56,7 +56,7 @@ export function ExportAudiobookDialog({
   const mine = run?.bookId === bookId ? run : null;
   const percent = mine && mine.total > 0 ? (mine.done / mine.total) * 100 : 0;
   const done = mine?.status === "done";
-  const stopped = done && mine.label === "已停止";
+  const stopped = done && mine.cancelled;
   // A completed run stays in the store, but after a restart only the manifest
   // on disk survives. The session memory gives this dialog somewhere to send
   // the reader who asks “where did it go?” again, and carries the chapter

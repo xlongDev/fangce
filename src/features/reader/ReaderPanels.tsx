@@ -103,6 +103,8 @@ export function ReaderPanels({
   summary: {
     /** The reader's position as a chapter index, inclusive. */
     currentIdx: number;
+    /** Fired after the chapter list was rebuilt from the book's outline. */
+    onReindexed?: (count: number) => void;
     onJump: (idx: number) => void;
   };
   graph: {
@@ -118,6 +120,10 @@ export function ReaderPanels({
     onFoliateSearch: (query: string) => Promise<FoliateSearchHit[]>;
     onFoliatePick: (cfi: string) => void;
     onPick: (hit: SearchHit, needle: string) => void;
+    /** A semantic hit jumps by character offset, not by snippet. */
+    onPickRag?: (hit: RagHit) => void;
+    /** The reader's chapter — semantic search stays spoiler-safe in a drawer. */
+    maxChapter?: number;
     /** Every keystroke, reported back: the PDF's hit markers paint live off
      *  the query, and the page is not where the panel keeps its state. */
     onNeedleChange: (needle: string) => void;
@@ -206,6 +212,8 @@ export function ReaderPanels({
                   bookId={bookId}
                   initialQuery={search.seed}
                   onPick={search.onPick}
+                  onPickRag={search.onPickRag}
+                  maxChapter={search.maxChapter}
                   onNeedleChange={search.onNeedleChange}
                 />
               ))}
@@ -238,6 +246,7 @@ export function ReaderPanels({
               <SummaryPanel
                 bookId={bookId}
                 currentIdx={summary.currentIdx}
+                onReindexed={summary.onReindexed}
                 onJump={summary.onJump}
               />
             )}

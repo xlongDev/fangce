@@ -352,4 +352,11 @@ describe("shipped defaults", () => {
     expect(DEFAULT_READER_SETTINGS.indent).toBe(true);
     expect(DEFAULT_READER_SETTINGS.speechGranularity).toBe("word");
   });
+
+  it("does not call a model on book open until the reader opts in", () => {
+    // The card used to ship on; opening any book spent a model call for a
+    // convenience nobody had asked for. Manual generation stays available
+    // in the summary drawer either way.
+    expect(DEFAULT_READER_SETTINGS.briefAutoEnabled).toBe(false);
+  });
 });

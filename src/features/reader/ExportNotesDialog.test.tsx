@@ -65,7 +65,7 @@ describe("ExportNotesDialog", () => {
       defaultPath: "三体.md",
       filters: [{ name: "Markdown", extensions: ["md"] }],
     });
-    expect(onConfirm).toHaveBeenCalledWith("/tmp/notes.md", "md");
+    expect(onConfirm).toHaveBeenCalledWith("/tmp/notes.md", "md", false);
   });
 
   it("switches the extension when the CSV table is picked", async () => {
@@ -127,7 +127,7 @@ describe("ExportNotesDialog", () => {
     await user.click(confirm());
 
     expect(screen.queryByText(/无法打开保存对话框/)).toBeNull();
-    expect(onConfirm).toHaveBeenCalledWith("/tmp/notes.md", "md");
+    expect(onConfirm).toHaveBeenCalledWith("/tmp/notes.md", "md", false);
   });
 
   it("counts what will be written, and refuses when there is nothing", async () => {
@@ -138,6 +138,28 @@ describe("ExportNotesDialog", () => {
     expect(confirm()).toBeDisabled();
     await user.click(pick(/CSV 表格/));
     expect(onConfirm).not.toHaveBeenCalled();
+  });
+
+  it("keeps the AI section off until the reader asks for it", async () => {
+    const user = userEvent.setup();
+    save.mockResolvedValue("/tmp/notes.md");
+    const { onConfirm } = setup();
+
+    const toggle = screen.getByRole("switch", { name: "附上 AI 结构化笔记" });
+    expect(toggle).toHaveAttribute("data-state", "unchecked");
+    await user.click(toggle);
+    await user.click(confirm());
+
+    expect(onConfirm).toHaveBeenCalledWith("/tmp/notes.md", "md", true);
+  });
+
+  it("hides the AI switch for a table, which has nowhere to put a section", async () => {
+    const user = userEvent.setup();
+    setup();
+
+    await user.click(pick(/CSV 表格/));
+
+    expect(screen.queryByRole("switch", { name: "附上 AI 结构化笔记" })).toBeNull();
   });
 
   it("reports an error from the write instead of closing", () => {

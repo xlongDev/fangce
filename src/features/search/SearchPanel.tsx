@@ -5,16 +5,24 @@ import { ClockCounterClockwise, MagnifyingGlass, X } from "@phosphor-icons/react
 import { GlassInput } from "@/components/glass/input";
 import { QueryError } from "@/components/common/QueryError";
 import { hitLocation, parseSnippet } from "@/features/search/snippet";
+import { useSemanticSearch } from "@/hooks/useRag";
 import { useSearch } from "@/hooks/useSearch";
 import { cn } from "@/lib/cn";
 import { useMotion } from "@/lib/motion";
-import type { SearchHit } from "@/types/ipc";
+import type { RagHit, SearchHit } from "@/types/ipc";
+
+type SearchMode = "fulltext" | "semantic";
 
 interface SearchPanelProps {
   /** `null` searches every book; an id scopes the search to one book. */
   bookId?: string | null;
   /** `needle` is handed back so the reader can highlight what was searched. */
   onPick: (hit: SearchHit, needle: string) => void;
+  /** Semantic hits have no snippet to highlight; the owner decides the jump. */
+  onPickRag?: (hit: RagHit) => void;
+  /** The reader's chapter when a semantic search must stay spoiler-safe.
+   *  Absent on library-wide surfaces — there is no position to be safe about. */
+  maxChapter?: number | null;
   /** Query the panel opens with (the toolbar's 搜索 action). */
   initialQuery?: string;
   /** The ⌘F dialog: put the caret in the field as the shell finishes opening. */
@@ -69,6 +77,8 @@ function clearHistory(): string[] {
 export function SearchPanel({
   bookId = null,
   onPick,
+  onPickRag,
+  maxChapter,
   initialQuery = "",
   focusOnMount = false,
   selectFirst = false,
@@ -78,10 +88,15 @@ export function SearchPanel({
   const [history, setHistory] = useState<string[]>(readHistory);
   /** Cursor over the flat hit list, shared by ↑/↓ and the mouse. */
   const [active, setActive] = useState(selectFirst ? 0 : -1);
+  /** Semantic mode submits on Enter — one embedding round-trip, not one per key. */
+  const [mode, setMode] = useState<SearchMode>("fulltext");
+  const [submitted, setSubmitted] = useState("");
   const m = useMotion();
   const listRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
-  const query = useSearch(needle, bookId);
+  const fulltext = mode === "fulltext";
+  const query = useSearch(needle, bookId, fulltext);
+  const semantic = useSemanticSearch(submitted, bookId, maxChapter ?? null);
   const trimmed = needle.trim();
 
   // The opening seed is a needle too: a drawer that opens with one must have
@@ -102,21 +117,38 @@ export function SearchPanel({
     return () => window.clearTimeout(id);
   }, [focusOnMount]);
 
-  // Keys are built here rather than in the JSX so no list uses a raw index.
-  const rows = useMemo(
-    () =>
-      (query.data ?? []).map((hit, index) => ({
+  // One row shape for both modes so the list below does not fork. Semantic
+  // hits carry no snippet, so their "parts" are one unmatched span — the
+  // <mark> branch simply never runs for them.
+  interface Row {
+    hit: SearchHit | RagHit;
+    at: number;
+    key: string;
+    location: string;
+    parts: { text: string; matched: boolean; key: string }[];
+  }
+  const rows: Row[] = useMemo(() => {
+    if (!fulltext) {
+      return (semantic.data ?? []).map((hit, index) => ({
         hit,
         at: index,
-        key: `${hit.bookId}:${hit.chapterIdx}:${hit.offset}:${index}`,
-        parts: parseSnippet(hit.snippet).map((part, partIndex) => ({
-          text: part.text,
-          matched: part.matched,
-          key: `${index}:${partIndex}`,
-        })),
+        key: `${hit.bookId}:${hit.chapterIdx}:${hit.startChar}:${index}`,
+        location: `${hit.bookTitle} · 第 ${hit.chapterIdx + 1} 章`,
+        parts: [{ text: hit.text, matched: false, key: `${index}:0` }],
+      }));
+    }
+    return (query.data ?? []).map((hit, index) => ({
+      hit,
+      at: index,
+      key: `${hit.bookId}:${hit.chapterIdx}:${hit.offset}:${index}`,
+      location: hitLocation(hit, bookId !== null),
+      parts: parseSnippet(hit.snippet).map((part, partIndex) => ({
+        text: part.text,
+        matched: part.matched,
+        key: `${index}:${partIndex}`,
       })),
-    [query.data],
-  );
+    }));
+  }, [fulltext, semantic.data, query.data, bookId]);
 
   /**
    * Hits grouped by book when the search spans the library.
@@ -146,6 +178,7 @@ export function SearchPanel({
   const retype = (next: string) => {
     setNeedle(next);
     setActive(selectFirst ? 0 : -1);
+    if (!fulltext) setSubmitted(""); // a stale semantic result is worse than none
     onNeedleChange?.(next);
   };
 
@@ -154,14 +187,22 @@ export function SearchPanel({
     listRef.current?.querySelector('[data-active="true"]')?.scrollIntoView({ block: "nearest" });
   }, [active]);
 
-  const pick = (hit: SearchHit) => {
+  const pick = (hit: SearchHit | RagHit) => {
     setHistory(rememberQuery(trimmed));
-    onPick(hit, trimmed);
+    if (fulltext) onPick(hit as SearchHit, trimmed);
+    else onPickRag?.(hit as RagHit);
   };
 
   const onKeyDown = (event: React.KeyboardEvent<HTMLInputElement>) => {
     if (event.key === "Escape") {
       retype("");
+      return;
+    }
+    if (!fulltext && event.key === "Enter" && trimmed.length > 0) {
+      // One embedding round-trip per deliberate query, not one per keystroke.
+      event.preventDefault();
+      setSubmitted(trimmed);
+      setActive(selectFirst ? 0 : -1);
       return;
     }
     if (rows.length === 0) return;
@@ -213,7 +254,38 @@ export function SearchPanel({
 
   return (
     <div className="flex min-h-0 flex-1 flex-col">
-      <div className="px-4 py-3">{field}</div>
+      <div className="px-4 pt-3">
+        {field}
+        <div className="mt-2 flex items-center gap-1.5">
+          <div className="border-hairline flex shrink-0 gap-0.5 rounded-full border p-0.5">
+            {(["fulltext", "semantic"] as const).map((value) => (
+              <button
+                key={value}
+                type="button"
+                aria-pressed={mode === value}
+                onClick={() => {
+                  setMode(value);
+                  setSubmitted("");
+                  setActive(-1);
+                }}
+                className={cn(
+                  "press focus-visible:focus-ring rounded-full px-2.5 py-1 text-[11.5px] transition-colors",
+                  mode === value ? "bg-accent text-text-1" : "text-text-3 hover:text-text-2",
+                )}
+              >
+                {value === "fulltext" ? "全文" : "语义"}
+              </button>
+            ))}
+          </div>
+          {!fulltext && (
+            <p className="text-text-3 truncate text-[11.5px]">
+              {maxChapter === null || maxChapter === undefined
+                ? "全部章节（不防剧透）"
+                : `仅到第 ${maxChapter + 1} 章`}
+            </p>
+          )}
+        </div>
+      </div>
 
       <div ref={listRef} className="min-h-0 flex-1 overflow-y-auto px-4 pb-4">
         {trimmed.length === 0 ? (
@@ -222,8 +294,9 @@ export function SearchPanel({
                 repeating it here said nothing — what the empty state has to
                 teach is the keyboard, which no other surface mentions. */}
             <p className="text-text-3 text-[13px] leading-relaxed">
-              {bookId === null ? "输入即搜" : "在这本书里输入即搜"}，用 ↑ ↓
-              选择，回车跳到书里命中的那一段。
+              {fulltext
+                ? `${bookId === null ? "输入即搜" : "在这本书里输入即搜"}，用 ↑ ↓ 选择，回车跳到书里命中的那一段。`
+                : "输入问题后按回车检索语义相近的段落。每次检索会请求一次向量模型。"}
             </p>
             {history.length > 0 && (
               <div>
@@ -255,7 +328,9 @@ export function SearchPanel({
               </div>
             )}
           </div>
-        ) : query.isPending ? (
+        ) : !fulltext && submitted.trim() === "" ? (
+          <p className="text-text-3 text-[13px] leading-relaxed">按回车开始语义检索。</p>
+        ) : (fulltext ? query : semantic).isPending ? (
           // Same shape as a hit, so the list does not jump when it lands.
           <div className="space-y-3">
             {Array.from({ length: 3 }, (_, index) => (
@@ -266,16 +341,24 @@ export function SearchPanel({
               </div>
             ))}
           </div>
-        ) : query.isError ? (
+        ) : (fulltext ? query : semantic).isError ? (
           <QueryError
-            error={query.error}
-            onRetry={() => void query.refetch()}
+            error={(fulltext ? query : semantic).error}
+            onRetry={() => void (fulltext ? query : semantic).refetch()}
             icon={<MagnifyingGlass size={26} weight="duotone" />}
             title="检索失败"
-            description="这次检索没有返回结果。可以重试一次，或换个关键词再试。"
+            description={
+              fulltext
+                ? "这次检索没有返回结果。可以重试一次，或换个关键词再试。"
+                : "语义检索失败。请检查向量模型配置，或改用全文检索。"
+            }
           />
         ) : rows.length === 0 ? (
-          <p className="text-text-3 text-[13px] leading-relaxed">没有找到「{trimmed}」。</p>
+          <p className="text-text-3 text-[13px] leading-relaxed">
+            {fulltext
+              ? `没有找到「${trimmed}」。`
+              : "没有语义相近的段落。这本书可能还没建检索索引。"}
+          </p>
         ) : (
           <div className="space-y-4">
             {groups.map((group) => (
@@ -287,7 +370,7 @@ export function SearchPanel({
                   </p>
                 )}
                 <ul>
-                  {group.rows.map(({ hit, at, key, parts }) => {
+                  {group.rows.map(({ hit, at, key, parts, location }) => {
                     const on = at === active;
                     // No entrance animation on these rows, on purpose. A row's
                     // key carries its index, so any reorder remounts it — a
@@ -319,7 +402,14 @@ export function SearchPanel({
                             !on && "hover:bg-surface-1",
                           )}
                         >
-                          <p className="text-text-3 text-xs">{hitLocation(hit, bookId !== null)}</p>
+                          <p className="text-text-3 flex items-baseline justify-between gap-2 text-xs">
+                            <span className="truncate">{location}</span>
+                            {!fulltext && "score" in hit && (
+                              <span className="shrink-0 tabular-nums opacity-70">
+                                {hit.score?.toFixed(2) ?? "—"}
+                              </span>
+                            )}
+                          </p>
                           <p className="text-text-1 mt-1 text-[13px] leading-relaxed">
                             {parts.map((part) =>
                               part.matched ? (

@@ -788,26 +788,39 @@ export function SettingsPanel({
         )}
       </Section>
 
+      <Section title="AI">
+        <Group label="续读简报">
+          <div className="w-full">
+            <SwitchRow
+              label="打开书时自动弹简报"
+              hint="默认关闭；开启后换章或补齐摘要时也会自动更新，按次调用模型。关掉后不再主动请求，摘要面板里的「生成前情提要」「生成续读简报」仍可手动使用。"
+              checked={settings.briefAutoEnabled}
+              onChange={(next) => update({ briefAutoEnabled: next })}
+            />
+          </div>
+        </Group>
+      </Section>
+
       <Section title="朗读">
         {/* The AI answers share the book's voice, so their controls live in
             the same group as its wash and player — not in a second settings
             page the reader would have to find. */}
         <Group label="AI 回答朗读">
           <div className="w-full space-y-2.5">
-            <AiSpeechSwitchRow
+            <SwitchRow
               label="显示朗读按钮"
               hint="在 AI 导读、助手回答、摘要与图谱证据上显示朗读入口。"
               checked={settings.aiSpeechEnabled}
               onChange={(next) => update({ aiSpeechEnabled: next })}
             />
-            <AiSpeechSwitchRow
+            <SwitchRow
               label="生成完自动朗读"
               hint="回答写完后自动开始，不用再点一次喇叭。"
               checked={settings.aiSpeechAutoPlay}
               disabled={!settings.aiSpeechEnabled}
               onChange={(next) => update({ aiSpeechAutoPlay: next })}
             />
-            <AiSpeechSwitchRow
+            <SwitchRow
               label="高亮正在读的内容"
               hint="复用上面的朗读高亮、高亮样式与高亮颜色。"
               checked={settings.aiSpeechHighlight}
@@ -1066,7 +1079,7 @@ function Group({ label, children }: { label: string; children: React.ReactNode }
 /** One AI read-aloud preference: a name, the reason it exists, and a switch.
  *  The hint is not decoration — 自动朗读 especially needs to say when a voice
  *  will start by itself before the reader turns it on. */
-function AiSpeechSwitchRow({
+function SwitchRow({
   label,
   hint,
   checked,

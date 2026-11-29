@@ -7,29 +7,29 @@ import { showToast } from "@/stores/toasts";
 import type { ChapterSummary, SummaryProgress } from "@/types/ipc";
 
 /**
- * The chapters up to the reader's position, with whatever summaries exist.
+ * Every chapter in the book, with whatever summaries exist.
  *
- * `upto` is part of the key: moving forward in the book reveals chapters that
- * were not in the answer before, and a cached list that stopped at chapter 12
- * would keep the panel a chapter behind for the rest of the session.
+ * No `upto` in the key: the outline does not change as the reader turns pages,
+ * so a page turn must not refetch the list. Recap and brief still take the
+ * reader's position separately — only the chapter list is a whole-book view.
  */
-export function useChapterSummaries(bookId: string, upto: number) {
+export function useChapterSummaries(bookId: string) {
   return useQuery({
-    queryKey: ["summary", "list", bookId, upto],
-    queryFn: desktopQuery<ChapterSummary[]>([], () => ipc.chapterSummaries(bookId, upto)),
+    queryKey: ["summary", "list", bookId],
+    queryFn: desktopQuery<ChapterSummary[]>([], () => ipc.chapterSummaries(bookId)),
     staleTime: 10_000,
   });
 }
 
-/** Summarises the chapters up to `upto` that have none, tracking progress. */
-export function useSummaryBuild(bookId: string, upto: number) {
+/** Summarises every chapter that has none, tracking progress. */
+export function useSummaryBuild(bookId: string) {
   const queryClient = useQueryClient();
   const [progress, setProgress] = useState<SummaryProgress | null>(null);
 
   useTauriEvent(onSummaryProgress, setProgress);
 
   const build = useMutation({
-    mutationFn: () => ipc.chapterSummaryBuild(bookId, upto),
+    mutationFn: () => ipc.chapterSummaryBuild(bookId),
     onSuccess: (report) => {
       // A chapter the model could not summarise is skipped rather than failing
       // the run, so the panel can be thinner than the book. Silence would leave

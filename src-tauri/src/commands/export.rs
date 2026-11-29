@@ -26,6 +26,7 @@ pub async fn notes_export(
     id: String,
     path: String,
     flavor: Option<String>,
+    include_ai: bool,
 ) -> AppResult<()> {
     let library = state.library.clone();
     tauri::async_runtime::spawn_blocking(move || {
@@ -34,6 +35,7 @@ pub async fn notes_export(
             &id,
             PathBuf::from(&path).as_path(),
             flavor.as_deref(),
+            include_ai,
         )
     })
     .await
@@ -55,6 +57,7 @@ pub async fn notes_export_selection(
     ids: Vec<String>,
     path: String,
     flavor: Option<String>,
+    include_ai: bool,
 ) -> AppResult<()> {
     let library = state.library.clone();
     tauri::async_runtime::spawn_blocking(move || {
@@ -64,6 +67,7 @@ pub async fn notes_export_selection(
             &ids,
             PathBuf::from(&path).as_path(),
             flavor.as_deref(),
+            include_ai,
         )
     })
     .await

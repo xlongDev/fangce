@@ -1,11 +1,11 @@
 import { AnimatePresence, motion } from "motion/react";
-import { CaretRight, SpeakerHigh } from "@phosphor-icons/react";
+import { CaretRight, CheckCircle, SpeakerHigh } from "@phosphor-icons/react";
 
 import { GlassButton } from "@/components/glass/button";
 import { OverlayPortal } from "@/components/glass/overlay";
 import { navigateTo } from "@/features/command/registerCoreCommands";
 import { cn } from "@/lib/cn";
-import { isDesktopRuntime } from "@/lib/ipc";
+import { ipc, isDesktopRuntime } from "@/lib/ipc";
 import {
   runPillBottom,
   RUN_PILL_MAX_WIDTH,
@@ -14,6 +14,7 @@ import {
   useRunPillSlot,
 } from "@/features/library/runPillSlots";
 import { useAudiobookRun } from "@/stores/audiobookRun";
+import { showToast } from "@/stores/toasts";
 
 /**
  * Whole-book export progress, floating over every page.
@@ -31,6 +32,7 @@ import { useAudiobookRun } from "@/stores/audiobookRun";
 export function AudiobookRunPill() {
   const { fold, surface, entrance } = useRunPillMotion();
   const run = useAudiobookRun((s) => s.run);
+  const lastExport = useAudiobookRun((s) => s.lastExport);
   const cancel = useAudiobookRun((s) => s.cancel);
   const background = useAudiobookRun((s) => s.background);
   const collapsed = useAudiobookRun((s) => s.collapsed);
@@ -38,14 +40,27 @@ export function AudiobookRunPill() {
   const dismiss = useAudiobookRun((s) => s.dismiss);
   const { countHidden, peekHandlers, keepPeek } = useRunPillPeek(collapsed);
 
-  // 失败也是终态，但它是需要用户看见的终态：保留胶囊给「重试 / 关闭」，
-  // 只有真正完成（或用户关掉）才让右下角空出来。
+  // 失败和成功都是需要用户看见的终态：失败保留「重试 / 关闭」，成功保留
+  // 「打开文件夹 / 关闭」。「已停止」没有成品目录，仍按旧行为收起。
   const failed = run !== null && run.status === "failed";
+  const completed = run !== null && run.status === "done" && !run.cancelled;
+  const chapterCount =
+    run !== null && completed && lastExport?.bookId === run.bookId && lastExport.path === run.path
+      ? lastExport.chapters
+      : null;
   // 没点「后台运行」时进度在对话框里，右下角不额外冒出一条（同 tagRun）。
-  const visible = isDesktopRuntime && background && run !== null && run.status !== "done";
+  const visible =
+    isDesktopRuntime && background && run !== null && (run.status !== "done" || completed);
   const slot = useRunPillSlot("audiobook", visible);
-  const hasNews = run !== null && (run.failed !== null || run.status === "stopping");
+  const hasNews = run !== null && (run.failed !== null || run.status === "stopping" || completed);
   const percent = run && run.total > 0 ? (run.done / run.total) * 100 : 0;
+  const detail = failed
+    ? (run?.failed ?? "")
+    : completed
+      ? chapterCount !== null
+        ? `已完成 ${chapterCount} 章，文件在所选目录`
+        : "文件已写入所选目录"
+      : `${run?.label ?? ""}${run?.chapterTitle ? ` · ${run.chapterTitle}` : ""}`;
 
   // 同 AI 标签的「返回界面」：对话框挂在阅读页，先导航过去再开它。
   // openForeground 顺手撤掉胶囊标志，回前台就不会两份进度同时挂着。
@@ -69,6 +84,14 @@ export function AudiobookRunPill() {
     useAudiobookRun.getState().setBackground(true);
   };
 
+  // 成品的路径跟着这次 run，不依赖对话框是否还开着；失败/停止没有可打开的目录。
+  const reveal = () => {
+    if (!run || !completed) return;
+    void ipc.ttsExportReveal(run.path, run.title).catch((err: unknown) => {
+      showToast("error", `打不开导出目录：${String(err)}`);
+    });
+  };
+
   return (
     <OverlayPortal>
       <AnimatePresence>
@@ -76,6 +99,7 @@ export function AudiobookRunPill() {
           <motion.div
             {...entrance}
             data-audiobook-run-pill
+            data-audiobook-run-done={completed || undefined}
             className={cn("fixed right-6 z-40 flex flex-col items-end", RUN_PILL_MAX_WIDTH)}
             style={{ bottom: runPillBottom(slot) }}
           >
@@ -112,12 +136,21 @@ export function AudiobookRunPill() {
                   transition: surface,
                 }}
               >
-                <SpeakerHigh
-                  size={collapsed ? 11 : 14}
-                  weight="duotone"
-                  className="text-accent shrink-0"
-                  aria-hidden
-                />
+                {completed ? (
+                  <CheckCircle
+                    size={collapsed ? 11 : 14}
+                    weight="duotone"
+                    className="text-accent shrink-0"
+                    aria-hidden
+                  />
+                ) : (
+                  <SpeakerHigh
+                    size={collapsed ? 11 : 14}
+                    weight="duotone"
+                    className="text-accent shrink-0"
+                    aria-hidden
+                  />
+                )}
 
                 <div
                   className="grid min-w-0"
@@ -137,7 +170,7 @@ export function AudiobookRunPill() {
                   >
                     <p className="flex items-baseline gap-1.5 text-[12.5px] leading-snug">
                       <span className="text-text-3 shrink-0">
-                        {failed ? "导出失败" : "正在导出"}
+                        {failed ? "导出失败" : completed ? "导出完成" : "正在导出"}
                       </span>
                       <span className="truncate">《{run.title}》</span>
                     </p>
@@ -155,24 +188,24 @@ export function AudiobookRunPill() {
                         )}
                         title={failed ? (run.failed ?? undefined) : undefined}
                       >
-                        {failed
-                          ? run.failed
-                          : `${run.label}${run.chapterTitle ? ` · ${run.chapterTitle}` : ""}`}
+                        {detail}
                       </p>
                     </div>
-                    <div
-                      className="grid overflow-hidden"
-                      style={{ gridTemplateRows: !collapsed ? "1fr" : "0fr", transition: fold }}
-                    >
-                      <div data-audiobook-run-progress className="min-h-0 overflow-hidden">
-                        <div className="bg-surface-2 mt-1.5 h-1 w-full overflow-hidden rounded-full">
-                          <div
-                            className="bg-accent h-full rounded-full transition-[width] duration-200"
-                            style={{ width: `${percent}%` }}
-                          />
+                    {!completed && (
+                      <div
+                        className="grid overflow-hidden"
+                        style={{ gridTemplateRows: !collapsed ? "1fr" : "0fr", transition: fold }}
+                      >
+                        <div data-audiobook-run-progress className="min-h-0 overflow-hidden">
+                          <div className="bg-surface-2 mt-1.5 h-1 w-full overflow-hidden rounded-full">
+                            <div
+                              className="bg-accent h-full rounded-full transition-[width] duration-200"
+                              style={{ width: `${percent}%` }}
+                            />
+                          </div>
                         </div>
                       </div>
-                    </div>
+                    )}
                   </div>
                 </div>
 
@@ -198,7 +231,13 @@ export function AudiobookRunPill() {
                         collapsed ? "text-[10px] leading-[14px]" : "text-[12px]",
                       )}
                     >
-                      {run.total > 0 ? `${run.done} / ${run.total}` : "准备中"}
+                      {completed
+                        ? chapterCount !== null
+                          ? `${chapterCount} 章`
+                          : "完成"
+                        : run.total > 0
+                          ? `${run.done} / ${run.total}`
+                          : "准备中"}
                     </span>
                   </div>
                 </div>
@@ -240,6 +279,27 @@ export function AudiobookRunPill() {
                           关闭
                         </GlassButton>
                       </>
+                    ) : completed ? (
+                      <>
+                        <GlassButton
+                          size="sm"
+                          variant="subtle"
+                          className="shrink-0"
+                          style={{ boxShadow: "none" }}
+                          onClick={reveal}
+                        >
+                          打开文件夹
+                        </GlassButton>
+                        <GlassButton
+                          size="sm"
+                          variant="subtle"
+                          className="shrink-0"
+                          style={{ boxShadow: "none" }}
+                          onClick={dismiss}
+                        >
+                          关闭
+                        </GlassButton>
+                      </>
                     ) : (
                       <>
                         <GlassButton
@@ -261,19 +321,21 @@ export function AudiobookRunPill() {
                         >
                           停止
                         </GlassButton>
-                        <button
-                          type="button"
-                          aria-label="折叠导出进度"
-                          title="折叠通知条"
-                          onClick={() => {
-                            keepPeek();
-                            setCollapsed(true);
-                          }}
-                          className="focus-visible:focus-ring text-text-3 hover:text-text-1 hover:bg-surface-2 flex h-7 w-7 shrink-0 items-center justify-center rounded-full transition-colors"
-                        >
-                          <CaretRight size={13} />
-                        </button>
                       </>
+                    )}
+                    {!failed && (
+                      <button
+                        type="button"
+                        aria-label="折叠导出进度"
+                        title="折叠通知条"
+                        onClick={() => {
+                          keepPeek();
+                          setCollapsed(true);
+                        }}
+                        className="focus-visible:focus-ring text-text-3 hover:text-text-1 hover:bg-surface-2 flex h-7 w-7 shrink-0 items-center justify-center rounded-full transition-colors"
+                      >
+                        <CaretRight size={13} />
+                      </button>
                     )}
                   </div>
                 </div>

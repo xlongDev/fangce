@@ -701,8 +701,13 @@ export const commands = {
    *  because it reads the whole annotation list and touches the disk — small work,
    *  but the reader is waiting on a button.
    */
-  notesExport: (id: string, path: string, flavor: string | null, options?: InvokeOptions) =>
-    __TAURI_INVOKE<null>("notes_export", { id, path, flavor }, options),
+  notesExport: (
+    id: string,
+    path: string,
+    flavor: string | null,
+    includeAi: boolean,
+    options?: InvokeOptions,
+  ) => __TAURI_INVOKE<null>("notes_export", { id, path, flavor, includeAi }, options),
   /**
    *  `notes.export_selection` — writes the highlights a screen is showing,
    *  across as many books as they come from.
@@ -717,8 +722,14 @@ export const commands = {
     ids: string[],
     path: string,
     flavor: string | null,
+    includeAi: boolean,
     options?: InvokeOptions,
-  ) => __TAURI_INVOKE<null>("notes_export_selection", { bookIds, ids, path, flavor }, options),
+  ) =>
+    __TAURI_INVOKE<null>(
+      "notes_export_selection",
+      { bookIds, ids, path, flavor, includeAi },
+      options,
+    ),
   /**
    *  `library.export_catalog` — writes the shelf as a CSV book list to `path`.
    *
@@ -807,11 +818,26 @@ export const commands = {
    *  chapters the reader has not reached is one screenshot away from spoiling the
    *  book.
    */
-  chapterSummaries: (bookId: string, upto: number, options?: InvokeOptions) =>
-    __TAURI_INVOKE<ChapterSummary[]>("chapter_summaries", { bookId, upto }, options),
-  /**  `summary.build` — summarises the chapters up to `upto` that have none. */
-  chapterSummaryBuild: (bookId: string, upto: number, options?: InvokeOptions) =>
-    __TAURI_INVOKE<SummaryBuildReport>("chapter_summary_build", { bookId, upto }, options),
+  chapterSummaries: (bookId: string, options?: InvokeOptions) =>
+    __TAURI_INVOKE<ChapterSummary[]>("chapter_summaries", { bookId }, options),
+  /**
+   *  `summary.build` — summarises every chapter that has none.
+   *
+   *  The reader presses this explicitly, with the chapter count in the button
+   *  label, so building the whole book is the operation the label promises.
+   *  Recap and brief stay bounded to the reader's own position instead.
+   */
+  chapterSummaryBuild: (bookId: string, options?: InvokeOptions) =>
+    __TAURI_INVOKE<SummaryBuildReport>("chapter_summary_build", { bookId }, options),
+  /**
+   *  `summary.brief` — three-sentence auto brief on opening a book.
+   *
+   *  The reader never presses a button for this one, so it is quieter than a
+   *  recap: a cache hit replays instantly, and a missing config or missing
+   *  summaries is an error the UI swallows rather than a card it shows.
+   */
+  chapterBrief: (requestId: string, bookId: string, upto: number, options?: InvokeOptions) =>
+    __TAURI_INVOKE<null>("chapter_brief", { requestId, bookId, upto }, options),
   /**
    *  `summary.recap` — streams a 前情提要 built from the cached summaries.
    *
@@ -843,6 +869,25 @@ export const commands = {
   notesRecapSave: (bookId: string, text: string, options?: InvokeOptions) =>
     __TAURI_INVOKE<null>("notes_recap_save", { bookId, text }, options),
   /**
+   *  `notes.structured` — streams sectioned notes built from the reader's own
+   *  annotated highlights, then caches the complete answer.
+   *
+   *  Unlike the one-paragraph recap this has no 保存 button: the reader's
+   *  explicit choice is the export switch, and a derived answer that was never
+   *  taken out of the app needs no second round of bookkeeping. A cancelled or
+   *  empty stream writes nothing.
+   */
+  notesStructured: (requestId: string, bookId: string, options?: InvokeOptions) =>
+    __TAURI_INVOKE<null>("notes_structured", { requestId, bookId }, options),
+  /**
+   *  `notes.structuredGet` — the last complete structured notes for this model.
+   *
+   *  The export dialog asks for this lazily; a reader who never generated them
+   *  gets `None` and the AI section is simply absent from the file.
+   */
+  notesStructuredGet: (bookId: string, options?: InvokeOptions) =>
+    __TAURI_INVOKE<string | null>("notes_structured_get", { bookId }, options),
+  /**
    *  `graph.query` — all entities when `entity` is `null`, otherwise the
    *  neighborhood of that one entity.
    *
@@ -855,6 +900,31 @@ export const commands = {
     maxChapter: number | null,
     options?: InvokeOptions,
   ) => __TAURI_INVOKE<GraphView>("graph_query", { bookId, entity, maxChapter }, options),
+  /**
+   *  `graph.bioGet` — the bio already written for one entity at this position.
+   *
+   *  A query rather than part of `graph.query`: the answer lives in settings,
+   *  not in the graph tables, and a model change must hide the old text. Passing
+   *  `upto` here keeps the read subject to the same spoiler boundary as the
+   *  generation.
+   */
+  graphBioGet: (bookId: string, name: string, upto: number | null, options?: InvokeOptions) =>
+    __TAURI_INVOKE<string | null>("graph_bio_get", { bookId, name, upto }, options),
+  /**
+   *  `graph.bio` — streams a one-paragraph bio from the entity's relations.
+   *
+   *  Only the relations visible at `upto` are assembled, and the answer is
+   *  cached only when the stream finished uncancelled. The write is logged as
+   *  `Source::Ai` with its own action: the model drafted it, the reader asked
+   *  for it, and it is deliberately not undoable through the graph's rebuild.
+   */
+  graphBio: (
+    requestId: string,
+    bookId: string,
+    name: string,
+    upto: number | null,
+    options?: InvokeOptions,
+  ) => __TAURI_INVOKE<null>("graph_bio", { requestId, bookId, name, upto }, options),
   /**
    *  `graph.characters` — the card wall.
    *
@@ -944,6 +1014,20 @@ export const commands = {
   /**  `rag.status` — what the AI drawer needs to decide which controls to show. */
   ragStatus: (bookId: string, options?: InvokeOptions) =>
     __TAURI_INVOKE<RagStatus>("rag_status", { bookId }, options),
+  /**
+   *  `rag.search` — the reader's semantic search, over one book or the library.
+   *
+   *  `max_chapter` is inclusive: the reader is usually *in* that chapter. When
+   *  it is `None` the search spans every chapter — the library-wide panel must
+   *  say so, because there is no reader position to be spoiler-safe about.
+   */
+  ragSearch: (
+    query: string,
+    bookId: string | null,
+    maxChapter: number | null,
+    limit: number | null,
+    options?: InvokeOptions,
+  ) => __TAURI_INVOKE<RagHit[]>("rag_search", { query, bookId, maxChapter, limit }, options),
   /**  `rag.indexBook` — rebuilds the embedding index for one book. */
   ragIndexBook: (bookId: string, options?: InvokeOptions) =>
     __TAURI_INVOKE<number>("rag_index_book", { bookId }, options),
@@ -972,6 +1056,16 @@ export const commands = {
   /**  `reader.toc` — chapter metadata in reading order. */
   readerToc: (bookId: string, options?: InvokeOptions) =>
     __TAURI_INVOKE<ChapterMeta[]>("reader_toc", { bookId }, options),
+  /**
+   *  `reader.reindex` — rebuild the chapter index from the book's own outline.
+   *
+   *  Books imported before the EPUB parser followed the outline kept spine
+   *  sections instead, so the summary drawer listed covers and CIP pages the
+   *  reader's table of contents never shows. The source stays untouched; only
+   *  the derived index and its now-misaligned summaries are rebuilt.
+   */
+  readerReindex: (bookId: string, options?: InvokeOptions) =>
+    __TAURI_INVOKE<ChapterMeta[]>("reader_reindex", { bookId }, options),
   /**
    *  `reader.chapter` — the body of one chapter.
    *

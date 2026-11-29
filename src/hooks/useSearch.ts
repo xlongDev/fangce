@@ -32,7 +32,7 @@ function useSettled(value: string, delay: number): string {
  * The query key is the settled needle, so a burst of keystrokes is one cache
  * entry rather than four that are immediately stale.
  */
-export function useSearch(needle: string, bookId: string | null) {
+export function useSearch(needle: string, bookId: string | null, enabled = true) {
   const trimmed = needle.trim();
   const settled = useSettled(trimmed, SETTLE_MS);
   return useQuery({
@@ -40,7 +40,7 @@ export function useSearch(needle: string, bookId: string | null) {
     queryFn: () => {
       return ipc.searchQuery(settled, bookId, null);
     },
-    enabled: settled.length > 0,
+    enabled: enabled && settled.length > 0,
     staleTime: 10_000,
   });
 }

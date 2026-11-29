@@ -11,9 +11,75 @@ use rusqlite::{Connection, params};
 use serde::{Deserialize, Serialize};
 
 use crate::ai::AiConfig;
-use crate::ai::embeddings;
+use crate::ai::{embeddings, rerank};
 use crate::db::Library;
 use crate::error::{AppError, AppResult};
+
+/// With a reranker configured, first-stage recall is this many times wider than
+/// the final cut before `/rerank` picks the best few. Shared by the agent's
+/// `search_book` tool and the reader's semantic-search command so the two
+/// always see the same candidates.
+const RECALL_MULTIPLIER: usize = 4;
+
+/// Embed a query, search the index, then rerank — the one retrieval pipeline
+/// behind both the assistant's `search_book` tool and the semantic search UI.
+///
+/// Returns at most `top_k` hits. An empty `rerank_model` skips the second stage;
+/// a reranker that returns nothing falls back to the first stage's ranking
+/// rather than dropping every result.
+pub async fn search_semantic(
+    library: &Library,
+    client: &reqwest::Client,
+    config: &AiConfig,
+    query: &str,
+    book_id: Option<&str>,
+    max_chapter: Option<usize>,
+    top_k: usize,
+) -> AppResult<Vec<RagHit>> {
+    let model = config.embedding_model.trim();
+    if model.is_empty() {
+        return Err(AppError::InvalidArgument("还没有配置向量模型，无法检索".into()));
+    }
+
+    let (base_url, api_key) = crate::ai::embedding_endpoint(config);
+    let mut vector = embeddings::embed(
+        client,
+        base_url,
+        api_key,
+        model,
+        std::slice::from_ref(&query.to_string()),
+    )
+    .await?
+    .pop()
+    .ok_or_else(|| AppError::Message("embedding 响应为空".into()))?;
+    embeddings::normalize(&mut vector)
+        .ok_or_else(|| AppError::Message("模型返回了零向量".into()))?;
+
+    let top_k = top_k.max(1);
+    let rerank_model = config.rerank_model.trim();
+    let candidate_k = if rerank_model.is_empty() { top_k } else { top_k * RECALL_MULTIPLIER };
+    let mut hits =
+        library.with(|conn| search(conn, model, &vector, book_id, max_chapter, candidate_k))?;
+
+    if !rerank_model.is_empty() && !hits.is_empty() {
+        let documents: Vec<String> = hits.iter().map(|hit| hit.text.clone()).collect();
+        let order = rerank::rerank(
+            client,
+            &config.base_url,
+            &config.api_key,
+            rerank_model,
+            query,
+            &documents,
+            top_k,
+        )
+        .await?;
+        if !order.is_empty() {
+            hits = order.into_iter().filter_map(|index| hits.get(index).cloned()).collect();
+        }
+    }
+
+    Ok(hits)
+}
 
 /// Target chunk size in characters. Paragraphs are never split, so a chunk is
 /// at most one long paragraph over the target — embedding models tolerate that
@@ -294,6 +360,26 @@ mod tests {
     use super::*;
     use crate::db::{Layout, Library};
     use crate::document::fixture;
+
+    #[test]
+    fn semantic_search_refuses_an_unconfigured_model() {
+        // The UI disables semantic mode in this state; the command must refuse
+        // too, so a stale renderer cannot fall through to an empty result that
+        // looks like "your book has no matches".
+        let (_dir, library) = seeded("rag-no-model", &[]);
+        let client = reqwest::Client::new();
+        let error = tauri::async_runtime::block_on(search_semantic(
+            &library,
+            &client,
+            &AiConfig::default(),
+            "anything",
+            None,
+            None,
+            6,
+        ))
+        .expect_err("no embedding model means no retrieval");
+        assert!(error.to_string().contains("向量模型"), "{error}");
+    }
 
     /// A library with two books and a handful of chunks, so the counting
     /// queries run against real rows rather than a mocked connection.

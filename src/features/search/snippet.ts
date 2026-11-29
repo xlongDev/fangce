@@ -1,4 +1,4 @@
-import { MARK_END, MARK_START, type SearchHit } from "@/types/ipc";
+import { MARK_END, MARK_START, type RagHit, type SearchHit } from "@/types/ipc";
 
 /**
  * Backend snippets carry the matched run wrapped in two control characters.
@@ -75,6 +75,19 @@ export function readerPathForHit(hit: SearchHit, needle: string): string {
     s: plainSnippet(hit.snippet),
   });
   return `/reader?${params.toString()}`;
+}
+
+/**
+ * The reader URL for a semantic hit. No `q` and no `s`: a chunk offset names
+ * the position directly, and there is no needle to paint. `useHitJumps.follow`
+ * uses the same three parameters when the citation is in another book.
+ */
+export function ragHitPath(hit: RagHit): string {
+  return `/reader?${new URLSearchParams({
+    book: hit.bookId,
+    chapter: String(hit.chapterIdx),
+    at: String(hit.startChar),
+  }).toString()}`;
 }
 
 /** Bound for the snippet carried in the URL: context for a match, not a payload. */

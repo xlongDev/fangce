@@ -36,7 +36,10 @@ pub mod metadata;
 /// it, so filing it under `shelf/` or `io/` would say it belongs to that one.
 pub mod ops;
 
-pub use assist::{conversation, graph, guide, note_draft, note_recap, ocr, summary, tagging};
+pub use assist::{
+    brief, character_bio, conversation, graph, guide, note_draft, note_recap, note_structured, ocr,
+    summary, tagging,
+};
 pub use io::{
     batch, calibre, calibre_fill, catalog, characters, clippings, export, folder, import, pack,
     script, source,

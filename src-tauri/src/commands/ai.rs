@@ -771,7 +771,7 @@ pub fn ai_guide_status(state: State<'_, AppState>) -> AppResult<Vec<String>> {
 
 /// Emits a stored answer as "one delta, then done", which is what a stream that
 /// arrived instantly looks like.
-fn replay(app: &AppHandle, request_id: &str, text: String) {
+pub(crate) fn replay(app: &AppHandle, request_id: &str, text: String) {
     let mut first = blank(request_id);
     first.text = Some(text);
     emit(app, first);

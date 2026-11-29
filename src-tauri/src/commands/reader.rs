@@ -25,6 +25,24 @@ pub async fn reader_toc(
         .map_err(|err| AppError::Message(format!("目录加载被中断：{err}")))?
 }
 
+/// `reader.reindex` — rebuild the chapter index from the book's own outline.
+///
+/// Books imported before the EPUB parser followed the outline kept spine
+/// sections instead, so the summary drawer listed covers and CIP pages the
+/// reader's table of contents never shows. The source stays untouched; only
+/// the derived index and its now-misaligned summaries are rebuilt.
+#[tauri::command]
+#[specta::specta]
+pub async fn reader_reindex(
+    state: State<'_, AppState>,
+    book_id: String,
+) -> AppResult<Vec<ChapterMeta>> {
+    let library = state.library.clone();
+    tauri::async_runtime::spawn_blocking(move || chapters::reindex(&library, &book_id))
+        .await
+        .map_err(|err| AppError::Message(format!("目录重建被中断：{err}")))?
+}
+
 /// `reader.chapter` — the body of one chapter.
 ///
 /// Async despite being a row lookup: a book whose text was deferred (PDF) has

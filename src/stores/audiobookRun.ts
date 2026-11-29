@@ -35,6 +35,9 @@ export interface AudiobookRun extends AudiobookRunRequest {
   /** Command rejection. Rust has no terminal event, so this is the only
    *  signal that a run died before writing its manifest. */
   failed: string | null;
+  /** A stopped run is terminal but has no finished folder to reveal. Kept as
+   *  data rather than read off `label`, so the pill can stay on success only. */
+  cancelled: boolean;
 }
 
 /** Just enough to tell a reader where their last book went, without turning
@@ -138,6 +141,7 @@ export const useAudiobookRun = create<AudiobookRunState>()((set, get) => ({
         label: "准备导出",
         status: "running",
         failed: null,
+        cancelled: false,
       },
     });
 
@@ -155,6 +159,7 @@ export const useAudiobookRun = create<AudiobookRunState>()((set, get) => ({
                   status: "done",
                   label: summary.cancelled ? "已停止" : "导出完成",
                   failed: null,
+                  cancelled: summary.cancelled,
                 },
               }
             : {},

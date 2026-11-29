@@ -3,8 +3,8 @@ import { ArrowUUpLeft } from "@phosphor-icons/react";
 
 import { AiErrorCard } from "@/components/common/AiErrorCard";
 import { AiSpeechButton } from "@/components/common/AiSpeechButton";
-import { useAiConfig } from "@/hooks/useAi";
-import { useGraphBuild, useGraphQuery, useGraphStatus } from "@/hooks/useGraph";
+import { useAiChat, useAiConfig } from "@/hooks/useAi";
+import { useCharacterBio, useGraphBuild, useGraphQuery, useGraphStatus } from "@/hooks/useGraph";
 import { PortraitCard } from "@/features/graph/PortraitCard";
 import { neighbors } from "@/features/graph/neighbors";
 import type { GraphEntity, GraphRelation } from "@/types/ipc";
@@ -162,6 +162,14 @@ export function GraphPanel({
             </p>
           )}
           <PortraitCard bookId={bookId} entity={selected} />
+          <BioSection
+            key={`${selected.name}:${maxChapter ?? "all"}`}
+            bookId={bookId}
+            name={selected.name}
+            upto={maxChapter}
+            hasModel={(status.data?.model ?? "") !== ""}
+            canGenerate={relations.length > 0}
+          />
           {relations.length === 0 ? (
             <p className="text-text-3 text-[13px] leading-relaxed">没有抽到与它相关的关系。</p>
           ) : (
@@ -278,6 +286,81 @@ export function GraphPanel({
   );
 }
 
+/**
+ * One entity's short bio. The relations above are the evidence; this is the
+ * answer to "so who are they?". It lives in the detail view rather than on the
+ * card wall so the reader has already picked a name before a model call is
+ * offered, and so switching names starts a clean stream.
+ *
+ * A missing model, missing relations or a refused call stays quiet here — the
+ * panel around it already says why the graph is thin.
+ */
+function BioSection({
+  bookId,
+  name,
+  upto,
+  hasModel,
+  canGenerate,
+}: {
+  bookId: string;
+  name: string;
+  upto: number | null;
+  hasModel: boolean;
+  canGenerate: boolean;
+}) {
+  const saved = useCharacterBio(bookId, name, upto);
+  const chat = useAiChat();
+  const text = chat.text || saved.data || "";
+  const shouldStop = chat.streaming;
+
+  return (
+    <section className="border-hairline mb-3 border-b pb-3 last:border-0">
+      <div className="mb-1.5 flex items-center justify-between gap-2">
+        <p className="text-text-3 text-[11px]">人物小传</p>
+        {shouldStop ? (
+          <button
+            type="button"
+            onClick={chat.cancel}
+            className="focus-visible:focus-ring text-text-3 hover:text-text-1 shrink-0 text-[11.5px] transition-colors"
+          >
+            停止
+          </button>
+        ) : (
+          <button
+            type="button"
+            disabled={!hasModel || !canGenerate}
+            onClick={() => chat.sendCharacterBio(bookId, name, upto)}
+            className="focus-visible:focus-ring text-text-3 hover:text-text-1 shrink-0 text-[11.5px] transition-colors disabled:opacity-45"
+          >
+            {text ? "重新生成" : "生成小传"}
+          </button>
+        )}
+      </div>
+      {!canGenerate && (
+        <p className="text-text-3 text-[11.5px] leading-relaxed">
+          还没有可用的关系证据，先抽取图谱。
+        </p>
+      )}
+      {text && (
+        <div className="flex items-start gap-2">
+          <p className="text-text-1 min-w-0 flex-1 text-[12.5px] leading-relaxed whitespace-pre-wrap">
+            {text}
+          </p>
+          <AiSpeechButton
+            id={`bio:${bookId}:${name}:${upto ?? "all"}`}
+            text={text}
+            title="人物小传"
+            chapter={upto === null ? "全书" : `第 1–${upto + 1} 章`}
+            disabled={shouldStop}
+            streaming={shouldStop}
+            label="朗读人物小传"
+          />
+        </div>
+      )}
+    </section>
+  );
+}
+
 /** How many neighbours the strip names before it says how many it left out. */
 const MAX_NEIGHBORS = 12;
 
@@ -290,9 +373,10 @@ const MAX_NEIGHBORS = 12;
  * the backend hands over one entity's neighbourhood at a time, and a layout
  * that reshuffles on every open reads as jitter rather than structure.
  *
- * A name missing from `entities` — the list is capped at 200 rows — stays
- * visible but cannot be clicked: a chip that jumps nowhere is worse than a
- * dimmed one.
+ * A neighbour missing from `entities` stays visible but cannot be clicked: a
+ * chip that jumps nowhere is worse than a dimmed one. The full list is now
+ * returned so this is rare — a manually-added entity whose name differs from
+ * the relation's is the main case.
  */
 function NeighborStrip({
   center,
@@ -312,7 +396,7 @@ function NeighborStrip({
 
   return (
     <section aria-label="关系邻居" className="border-hairline border-b px-4 py-2.5">
-      <p className="text-text-3 mb-1.5 text-[11px]">相关 {all.length} 位</p>
+      <p className="text-text-3 mb-1.5 text-[11px]">相关 {all.length} 个实体</p>
       <div className="flex flex-wrap gap-1.5">
         {shown.map((neighbor) => {
           const entity = byName.get(neighbor.name);
@@ -334,7 +418,7 @@ function NeighborStrip({
         })}
         {all.length > shown.length && (
           <span className="text-text-3 self-center text-[11px]">
-            另有 {all.length - shown.length} 位
+            另有 {all.length - shown.length} 个
           </span>
         )}
       </div>

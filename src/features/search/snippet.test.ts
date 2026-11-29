@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { parseSnippet, pickFoliateHit, searchHitNeedle } from "./snippet";
+import { parseSnippet, pickFoliateHit, ragHitPath, searchHitNeedle } from "./snippet";
 import { MARK_END, MARK_START } from "@/types/ipc";
 
 const hit = (cfi: string, pre: string, post: string) => ({ cfi, pre, post });
@@ -77,5 +77,25 @@ describe("searchHitNeedle", () => {
 
   it("returns null for a snippet without a marked run", () => {
     expect(searchHitNeedle("没有标记")).toBeNull();
+  });
+});
+
+describe("ragHitPath", () => {
+  it("lands on the chunk's chapter and character offset", () => {
+    const path = ragHitPath({
+      bookId: "b1",
+      bookTitle: "书",
+      chapterIdx: 3,
+      startChar: 128,
+      score: 0.8,
+      text: "一段正文",
+    });
+    const params = new URLSearchParams(path.split("?")[1]!);
+    expect(params.get("book")).toBe("b1");
+    expect(params.get("chapter")).toBe("3");
+    expect(params.get("at")).toBe("128");
+    // No needle to paint: a semantic chunk is an offset, not a match run.
+    expect(path).not.toContain("q=");
+    expect(path).not.toContain("s=");
   });
 });

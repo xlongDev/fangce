@@ -196,6 +196,34 @@ export function useAiChat() {
     [start],
   );
 
+  /**
+   * Three-sentence brief on opening a book. Same stream as the recap; the
+   * caller decides whether to show it, since an unconfigured model or a book
+   * with no summaries is a silent miss here, not an error card.
+   */
+  const sendBrief = useCallback(
+    (bookId: string, upto: number) =>
+      start((requestId) => ipc.chapterBrief(requestId, bookId, upto)),
+    [start],
+  );
+
+  /** Sectioned notes from the reader's own annotated highlights. The backend
+   *  caches only a complete answer, so a stream the reader stops leaves the
+   *  previously saved version intact. */
+  const sendNotesStructured = useCallback(
+    (bookId: string) => start((requestId) => ipc.notesStructured(requestId, bookId)),
+    [start],
+  );
+
+  /** One entity's bio, bounded to the reader's position when 防剧透 is on.
+   *  Like the brief, a missing model or missing relations is a silent miss the
+   *  caller decides how to present. */
+  const sendCharacterBio = useCallback(
+    (bookId: string, name: string, upto: number | null) =>
+      start((requestId) => ipc.graphBio(requestId, bookId, name, upto)),
+    [start],
+  );
+
   /** One paragraph arranging the reader's own annotated highlights for a book.
    *  Same stream as the guide and the recap, so the same rendering and the same
    *  error card serve all three. */
@@ -209,7 +237,30 @@ export function useAiChat() {
     setState(IDLE);
   }, []);
 
-  return { ...state, send, sendDigest, sendRecap, sendNotesRecap, reset };
+  /**
+   * Asks the single answer in flight to stop, then forgets its id: the stream's
+   * late `done`/`error` must not land on whatever the reader asks next, and a
+   * second call must not cancel that new turn either.
+   */
+  const cancel = useCallback(() => {
+    const id = activeRequest.current;
+    if (!id) return;
+    activeRequest.current = null;
+    void ipc.aiCancel(id).catch(() => {});
+  }, []);
+
+  return {
+    ...state,
+    send,
+    sendDigest,
+    sendRecap,
+    sendBrief,
+    sendCharacterBio,
+    sendNotesRecap,
+    sendNotesStructured,
+    reset,
+    cancel,
+  };
 }
 
 /** One rendered exchange. The panel draws these; the hook grows the last one. */

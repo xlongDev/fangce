@@ -38,6 +38,21 @@ export function useGraphQuery(bookId: string, entity: string | null, maxChapter:
   });
 }
 
+/** The bio already written for one entity at this spoiler boundary.
+ *
+ *  `upto` is in the query key: turning the reader back a chapter must not
+ *  replay a bio written at a later one. */
+export function useCharacterBio(bookId: string, name: string | null, upto: number | null) {
+  return useQuery<string | null>({
+    queryKey: ["graph", "bio", bookId, name, upto],
+    queryFn: desktopQuery<string | null>(null, () =>
+      name ? ipc.graphBioGet(bookId, name, upto) : Promise.resolve(null),
+    ),
+    enabled: name !== null,
+    staleTime: 30_000,
+  });
+}
+
 /** Where this character's portrait lives, if one was ever drawn.
  *
  *  A query rather than a mutation because the panel asks it on every open, and

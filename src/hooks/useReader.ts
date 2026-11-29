@@ -1,9 +1,10 @@
-import { useMutation, useQuery } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 
 import { ipc } from "@/lib/ipc";
 import { demoBooks, demoChapter, demoEnabled, demoToc } from "@/lib/demo";
 import { readPdfOutline, type PdfOutlineItem } from "@/lib/pdf";
 import type { BookImage, ChapterMeta } from "@/types/ipc";
+import { showToast } from "@/stores/toasts";
 
 /** A single book for the reader header. */
 export function useBook(id: string | null) {
@@ -32,6 +33,29 @@ export function useReaderToc(bookId: string | null) {
     },
     enabled: bookId !== null,
     staleTime: 60_000,
+  });
+}
+
+/**
+ * Rebuilds the chapter index from the book's outline.
+ *
+ * Books imported before the EPUB parser followed the outline kept spine
+ * sections — covers, CIP pages — that the reader's own table of contents never
+ * lists. The source file is untouched; summaries are keyed by chapter index
+ * and are dropped by the backend because their indices would now name
+ * different chapters. Every list derived from chapters is refreshed here.
+ */
+export function useReaderReindex(bookId: string, onReindexed?: (count: number) => void) {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: () => ipc.readerReindex(bookId),
+    onSuccess: (chapters) => {
+      void queryClient.invalidateQueries({ queryKey: ["reader", "toc", bookId] });
+      void queryClient.invalidateQueries({ queryKey: ["summary", "list", bookId] });
+      void queryClient.invalidateQueries({ queryKey: ["book", bookId] });
+      showToast("success", `已按目录重建 ${chapters.length} 章`);
+      onReindexed?.(chapters.length);
+    },
   });
 }
 

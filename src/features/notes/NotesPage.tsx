@@ -48,6 +48,7 @@ import { PageHeader } from "@/components/layout/PageHeader";
 import { NoteCell } from "@/features/reader/AnnotationNote";
 import { AiNoteDialog } from "@/features/notes/AiNoteDialog";
 import { useSaveRecap, useSavedRecap } from "@/hooks/useAiNotes";
+import { StructuredNotesCard } from "@/features/notes/StructuredNotesCard";
 import { AiErrorCard } from "@/components/common/AiErrorCard";
 import { AiSpeechButton } from "@/components/common/AiSpeechButton";
 import { EmptyState } from "@/components/common/EmptyState";
@@ -519,13 +520,14 @@ export function NotesPage() {
               setExporting(null);
               exportSelection.reset();
             }}
-            onConfirm={(path, format) =>
+            onConfirm={(path, format, includeAi) =>
               exportSelection.mutate(
                 {
                   ...exportPayload(target),
                   path,
                   name: target.length === 1 ? (target[0]?.book.title ?? "") : "笔记",
                   format,
+                  includeAi,
                 },
                 { onSuccess: () => setExporting(null) },
               )
@@ -841,6 +843,13 @@ function BookSection({
           )}
         </div>
       )}
+
+      <StructuredNotesCard
+        bookId={book.id}
+        title={displayTitle(book.title)}
+        coverUrl={book.coverUrl ?? undefined}
+        disabled={blocked !== undefined}
+      />
 
       <ul className="space-y-0.5">
         {entries.map((entry) => (

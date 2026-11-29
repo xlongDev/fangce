@@ -2,6 +2,7 @@ import { useState } from "react";
 import { FileText, NotePencil, Table } from "@phosphor-icons/react";
 
 import { GlassButton } from "@/components/glass/button";
+import { GlassSwitch } from "@/components/glass/input";
 import { GlassDialog } from "@/components/glass/overlay";
 import { useSavePath } from "@/hooks/useSavePath";
 import { isDesktopRuntime } from "@/lib/ipc";
@@ -58,7 +59,7 @@ interface ExportNotesDialogProps {
   /** Receives the path chosen by the native save dialog. */
   /** `path` is `null` in the browser: there is no save panel and nowhere to
    *  write, so the file goes to a download under the name offered here. */
-  onConfirm: (path: string | null, format: string) => void;
+  onConfirm: (path: string | null, format: string, includeAi: boolean) => void;
 }
 
 /**
@@ -83,6 +84,8 @@ export function ExportNotesDialog({
   onConfirm,
 }: ExportNotesDialogProps) {
   const [format, setFormat] = useState<Format>("md");
+  /** Off until the reader asks: a derived answer is not part of their notes. */
+  const [includeAi, setIncludeAi] = useState(false);
   const { choose: choosePath, error: panelError } = useSavePath();
   const empty = highlights === 0;
 
@@ -91,7 +94,7 @@ export function ExportNotesDialog({
 
   const choose = async () => {
     if (!isDesktopRuntime) {
-      onConfirm(null, format);
+      onConfirm(null, format, includeAi);
       return;
     }
     const { extension } = chosen(format);
@@ -101,7 +104,7 @@ export function ExportNotesDialog({
       filters: [{ name: extension === "csv" ? "CSV 表格" : "Markdown", extensions: [extension] }],
     });
     if (path === null) return;
-    onConfirm(path, format);
+    onConfirm(path, format, includeAi);
   };
 
   return (
@@ -143,6 +146,22 @@ export function ExportNotesDialog({
             </span>
           </button>
         ))}
+
+        {isDesktopRuntime && format !== "csv" && (
+          <div className="border-hairline flex items-center justify-between gap-3 rounded-xl border px-3 py-2.5">
+            <span className="min-w-0">
+              <span className="text-text-1 block text-sm">附上 AI 结构化笔记</span>
+              <span className="text-text-3 block text-xs leading-relaxed">
+                默认关闭；开启后把已生成的结构化笔记追加到文件末尾。
+              </span>
+            </span>
+            <GlassSwitch
+              checked={includeAi}
+              onCheckedChange={setIncludeAi}
+              ariaLabel="附上 AI 结构化笔记"
+            />
+          </div>
+        )}
 
         {message && <p className="text-danger text-xs">{message}</p>}
       </div>

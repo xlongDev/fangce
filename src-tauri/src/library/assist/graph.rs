@@ -456,9 +456,12 @@ pub fn query(
     let mut view = GraphView::default();
     match entity {
         None => {
+            // Every stored entity comes back: the panel prints `counts` right
+            // above this list, so a cap here would put two different totals on
+            // screen and leave relation neighbours greyed out and unclickable.
             let mut stmt = conn.prepare(
                 "SELECT name, kind, mentions FROM entities WHERE book_id = ?1
-                  ORDER BY mentions DESC, name LIMIT 200",
+                  ORDER BY mentions DESC, name",
             )?;
             let mut rows = stmt.query(params![book_id])?;
             while let Some(row) = rows.next()? {
@@ -688,6 +691,22 @@ mod tests {
         let whole =
             harness.library.with(|conn| query(conn, "b", Some("孙悟空"), None)).expect("query");
         assert_eq!(whole.relations.len(), 2);
+    }
+
+    #[test]
+    fn entity_list_matches_the_status_count_past_the_old_page_limit() {
+        // The panel shows `counts` and this list side by side. A cap used to
+        // leave 379 on top and 200 below, with the surplus neighbours dimmed.
+        let harness = Harness::new("graph-all-entities");
+        let entities: Vec<GraphEntity> = (0..205)
+            .map(|i| GraphEntity { name: format!("实体{i}"), kind: "人物".into(), mentions: 1 })
+            .collect();
+        replace(&harness.library, "b", &entities, &[]).expect("replace");
+
+        let (count, _) = harness.library.with(|conn| counts(conn, "b")).expect("counts");
+        let view = harness.library.with(|conn| query(conn, "b", None, None)).expect("query");
+        assert_eq!(count, 205);
+        assert_eq!(view.entities.len(), count, "列表必须和顶部计数一致");
     }
 
     #[test]

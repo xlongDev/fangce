@@ -16,14 +16,9 @@ use serde_json::{Value, json};
 use crate::ai::AiConfig;
 use crate::ai::chat::{self, ChatMessage, FunctionDef, Role, StreamEvent, ToolCall, ToolDef};
 use crate::ai::wordcloud::{self, WordCount};
-use crate::ai::{embeddings, rerank};
 use crate::db::Library;
 use crate::library::graph::{self as book_graph, GraphRelation};
 use crate::library::rag::{self, RagHit};
-
-/// With a reranker configured, first-stage recall is this many times wider than
-/// the final cut before `/rerank` picks the best few.
-const RECALL_MULTIPLIER: usize = 4;
 
 /// A chapter shorter than this travels whole.
 const READ_FULL_UNDER: usize = 12_000;
@@ -367,28 +362,24 @@ async fn search_book(ctx: &ToolContext<'_>, arguments: &Value) -> Result<ToolOut
         .filter(|text| !text.is_empty())
         .ok_or_else(|| "缺少 query".to_string())?;
 
-    let model = ctx.config.embedding_model.trim();
-    if model.is_empty() {
+    // Keep this guard here rather than relying on `search_semantic`'s error:
+    // the model needs the "answer from context instead" hint, which a UI
+    // caller has no use for.
+    if ctx.config.embedding_model.trim().is_empty() {
         return Err("还没有配置向量模型，无法检索；可以直接依据已有上下文回答".into());
     }
 
-    let query_text = query.to_string();
-    let (base_url, api_key) = crate::ai::embedding_endpoint(ctx.config);
-    let mut vector =
-        embeddings::embed(ctx.client, base_url, api_key, model, std::slice::from_ref(&query_text))
-            .await
-            .map_err(|err| err.to_string())?
-            .pop()
-            .ok_or_else(|| "embedding 响应为空".to_string())?;
-    embeddings::normalize(&mut vector).ok_or_else(|| "模型返回了零向量".to_string())?;
-
-    let top_k = ctx.config.rag_top_k.max(1);
-    let rerank_model = ctx.config.rerank_model.trim();
-    let candidate_k = if rerank_model.is_empty() { top_k } else { top_k * RECALL_MULTIPLIER };
-    let mut hits: Vec<RagHit> = ctx
-        .library
-        .with(|conn| rag::search(conn, model, &vector, ctx.book_id, ctx.max_chapter, candidate_k))
-        .map_err(|err| err.to_string())?;
+    let hits: Vec<RagHit> = rag::search_semantic(
+        ctx.library,
+        ctx.client,
+        ctx.config,
+        query,
+        ctx.book_id,
+        ctx.max_chapter,
+        ctx.config.rag_top_k,
+    )
+    .await
+    .map_err(|err| err.to_string())?;
 
     if hits.is_empty() {
         return Ok(ToolOutcome {
@@ -411,24 +402,6 @@ async fn search_book(ctx: &ToolContext<'_>, arguments: &Value) -> Result<ToolOut
                 "这本书还没有建立检索索引，请直接依据已有上下文回答，并说明无法检索。".to_string()
             },
         });
-    }
-
-    if !rerank_model.is_empty() {
-        let documents: Vec<String> = hits.iter().map(|hit| hit.text.clone()).collect();
-        let order = rerank::rerank(
-            ctx.client,
-            &ctx.config.base_url,
-            &ctx.config.api_key,
-            rerank_model,
-            query,
-            &documents,
-            top_k,
-        )
-        .await
-        .map_err(|err| err.to_string())?;
-        if !order.is_empty() {
-            hits = order.into_iter().filter_map(|index| hits.get(index).cloned()).collect();
-        }
     }
 
     let mut context = String::new();

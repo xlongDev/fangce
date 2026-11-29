@@ -4,16 +4,21 @@
 //! progress as events, mirroring the RAG index flow.
 
 use std::path::{Path, PathBuf};
+use std::sync::atomic::Ordering;
 
 use serde::Serialize;
 use tauri::{AppHandle, Emitter, State};
 use tauri_plugin_opener::OpenerExt;
 
-use crate::ai;
+use crate::ai::chat::{ChatMessage, Role};
+use crate::ai::{self, is_ready};
 use crate::error::{AppError, AppResult};
 use crate::library::characters::{self, PackedCharacter};
 use crate::library::graph::{self, GraphEntity, GraphView};
+use crate::library::{character_bio, ops};
 use crate::state::AppState;
+
+use super::ai::{NOT_CONFIGURED, StreamArgs, blank, emit, replay, run_stream};
 
 /// Progress of one book's graph build.
 pub const GRAPH_BUILD_EVENT: &str = "graph://build-progress";
@@ -90,6 +95,113 @@ pub fn graph_query(
     max_chapter: Option<usize>,
 ) -> AppResult<GraphView> {
     state.library.with(|conn| graph::query(conn, &book_id, entity.as_deref(), max_chapter))
+}
+
+/// `graph.bioGet` — the bio already written for one entity at this position.
+///
+/// A query rather than part of `graph.query`: the answer lives in settings,
+/// not in the graph tables, and a model change must hide the old text. Passing
+/// `upto` here keeps the read subject to the same spoiler boundary as the
+/// generation.
+#[tauri::command]
+#[specta::specta]
+pub fn graph_bio_get(
+    state: State<'_, AppState>,
+    book_id: String,
+    name: String,
+    upto: Option<usize>,
+) -> AppResult<Option<String>> {
+    let model = ai::config(&state.library)?.model.trim().to_string();
+    state.library.with(|conn| character_bio::cached(conn, &book_id, &name, &model, upto))
+}
+
+/// `graph.bio` — streams a one-paragraph bio from the entity's relations.
+///
+/// Only the relations visible at `upto` are assembled, and the answer is
+/// cached only when the stream finished uncancelled. The write is logged as
+/// `Source::Ai` with its own action: the model drafted it, the reader asked
+/// for it, and it is deliberately not undoable through the graph's rebuild.
+#[tauri::command]
+#[specta::specta]
+pub async fn graph_bio(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    request_id: String,
+    book_id: String,
+    name: String,
+    upto: Option<usize>,
+) -> AppResult<()> {
+    let config = ai::config(&state.library)?;
+    if !is_ready(&config) {
+        return Err(AppError::InvalidArgument(NOT_CONFIGURED.into()));
+    }
+    let model = config.model.trim().to_string();
+    if let Some(cached) =
+        state.library.with(|conn| character_bio::cached(conn, &book_id, &name, &model, upto))?
+    {
+        replay(&app, &request_id, cached);
+        return Ok(());
+    }
+
+    let material =
+        state.library.with(|conn| character_bio::material(conn, &book_id, &name, upto))?;
+    if material.trim().is_empty() {
+        return Err(AppError::InvalidArgument("这个人物还没有可用的关系证据。".into()));
+    }
+    let messages = vec![
+        ChatMessage::new(Role::System, character_bio::BIO_PROMPT.to_string()),
+        ChatMessage::new(Role::User, format!("人物：{name}\n\n{material}")),
+    ];
+
+    let cancel = state.ai_runs.begin_or_get(&request_id);
+    let result = run_stream(
+        &app,
+        &state,
+        StreamArgs {
+            request_id: &request_id,
+            config: &config,
+            messages,
+            citations: Vec::new(),
+            tools: None,
+            book_id: Some(&book_id),
+            max_chapter: upto,
+            context: None,
+        },
+    )
+    .await;
+
+    match result {
+        Ok(outcome) => {
+            if cancel.load(Ordering::Relaxed) {
+                let mut delta = blank(&request_id);
+                delta.done = true;
+                delta.error = Some("已停止生成".into());
+                emit(&app, delta);
+                return Err(AppError::Message("已停止生成".into()));
+            }
+            let written = outcome.text.trim();
+            if written.is_empty() {
+                return Err(AppError::Message("模型没有返回内容".into()));
+            }
+            state.library.with_tx(|tx| {
+                character_bio::store(tx, &book_id, &name, &model, upto, written)?;
+                ops::record(
+                    tx,
+                    ops::Source::Ai,
+                    "character_bio_save",
+                    std::slice::from_ref(&book_id),
+                    "保存了 AI 生成的人物小传",
+                )
+            })
+        }
+        Err(err) => {
+            let mut delta = blank(&request_id);
+            delta.done = true;
+            delta.error = Some(err.to_string());
+            emit(&app, delta);
+            Err(err)
+        }
+    }
 }
 
 /// One card on the character wall: the entity, plus where its portrait is.

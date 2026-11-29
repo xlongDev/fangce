@@ -8,15 +8,18 @@
 //! The stream is the same `ai://stream` channel the guide and the chapter recap
 //! use, so incremental rendering, the error card and 停止 all come for free.
 
+use std::sync::atomic::Ordering;
+
 use tauri::{AppHandle, State};
 
 use crate::ai::chat::{ChatMessage, Role};
 use crate::ai::is_ready;
 use crate::error::{AppError, AppResult};
 use crate::library::annotations::{self, Annotation};
+use crate::library::{note_structured, ops};
 use crate::state::AppState;
 
-use super::ai::{NOT_CONFIGURED, StreamArgs, blank, emit, run_stream};
+use super::ai::{NOT_CONFIGURED, StreamArgs, blank, emit, replay, run_stream};
 
 /// The instructions a notes recap is written under.
 pub const PROMPT: &str = "\
@@ -99,6 +102,108 @@ pub fn notes_recap_get(state: State<'_, AppState>, book_id: String) -> AppResult
     state.library.with(|conn| crate::library::note_recap::cached(conn, &book_id))
 }
 
+/// `notes.structuredGet` — the last complete structured notes for this model.
+///
+/// The export dialog asks for this lazily; a reader who never generated them
+/// gets `None` and the AI section is simply absent from the file.
+#[tauri::command]
+#[specta::specta]
+pub fn notes_structured_get(
+    state: State<'_, AppState>,
+    book_id: String,
+) -> AppResult<Option<String>> {
+    let model = crate::ai::config(&state.library)?.model.trim().to_string();
+    state.library.with(|conn| note_structured::cached(conn, &book_id, &model))
+}
+
+/// `notes.structured` — streams sectioned notes built from the reader's own
+/// annotated highlights, then caches the complete answer.
+///
+/// Unlike the one-paragraph recap this has no 保存 button: the reader's
+/// explicit choice is the export switch, and a derived answer that was never
+/// taken out of the app needs no second round of bookkeeping. A cancelled or
+/// empty stream writes nothing.
+#[tauri::command]
+#[specta::specta]
+pub async fn notes_structured(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    request_id: String,
+    book_id: String,
+) -> AppResult<()> {
+    let config = crate::ai::config(&state.library)?;
+    if !is_ready(&config) {
+        return Err(AppError::InvalidArgument(NOT_CONFIGURED.into()));
+    }
+    let model = config.model.trim().to_string();
+    if let Some(cached) =
+        state.library.with(|conn| note_structured::cached(conn, &book_id, &model))?
+    {
+        replay(&app, &request_id, cached);
+        return Ok(());
+    }
+
+    let rows = state.library.with(|conn| annotations::list(conn, &book_id))?;
+    let material = material(&rows);
+    if material.trim().is_empty() {
+        return Err(AppError::InvalidArgument("这本书还没有写过笔记的划线".into()));
+    }
+    let messages = vec![
+        ChatMessage::new(Role::System, note_structured::STRUCTURED_PROMPT.to_string()),
+        ChatMessage::new(Role::User, material),
+    ];
+
+    let cancel = state.ai_runs.begin_or_get(&request_id);
+    let result = run_stream(
+        &app,
+        &state,
+        StreamArgs {
+            request_id: &request_id,
+            config: &config,
+            messages,
+            citations: Vec::new(),
+            tools: None,
+            book_id: Some(&book_id),
+            max_chapter: None,
+            context: None,
+        },
+    )
+    .await;
+
+    match result {
+        Ok(outcome) => {
+            if cancel.load(Ordering::Relaxed) {
+                let mut delta = blank(&request_id);
+                delta.done = true;
+                delta.error = Some("已停止生成".into());
+                emit(&app, delta);
+                return Err(AppError::Message("已停止生成".into()));
+            }
+            let written = outcome.text.trim();
+            if written.is_empty() {
+                return Err(AppError::Message("模型没有返回内容".into()));
+            }
+            state.library.with_tx(|tx| {
+                note_structured::store(tx, &book_id, &model, written)?;
+                ops::record(
+                    tx,
+                    ops::Source::Ai,
+                    "notes_structured_save",
+                    std::slice::from_ref(&book_id),
+                    "保存了 AI 整理的结构化笔记",
+                )
+            })
+        }
+        Err(err) => {
+            let mut delta = blank(&request_id);
+            delta.done = true;
+            delta.error = Some(err.to_string());
+            emit(&app, delta);
+            Err(err)
+        }
+    }
+}
+
 /// `notes.recapSave` — the only path that writes a review.
 ///
 /// The model streams a preview; the reader presses 保存. Sourcing the log line
@@ -138,7 +243,7 @@ pub fn notes_recap_save(
 /// Order belongs to the caller: `annotations::list` already sorts by
 /// `(chapter_idx, start_char)`, and a pure function that sorted again would be
 /// a second rule for the same thing.
-fn material(annotations: &[Annotation]) -> String {
+pub(crate) fn material(annotations: &[Annotation]) -> String {
     let lines: Vec<String> = annotations
         .iter()
         .filter_map(|annotation| {

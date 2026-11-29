@@ -113,6 +113,10 @@ interface ReaderState {
   /** Wash the words an AI answer's voice is on, using the same granularity,
    *  shape and ink as the book's read-aloud wash. */
   aiSpeechHighlight: boolean;
+  /** Whether opening a book or crossing a chapter quietly generates a 续读简报.
+   *  Off by default: no unsolicited model calls. The summary drawer still
+   *  offers both 前情提要 and 续读简报 on demand, whatever this switch says. */
+  briefAutoEnabled: boolean;
   /** Body typeface, a key into `FONT_STACKS`. */
   fontFamily: string;
   /** Index into `LINE_HEIGHTS`. */
@@ -644,6 +648,7 @@ export const DEFAULT_READER_SETTINGS = {
   aiSpeechEnabled: true,
   aiSpeechAutoPlay: false,
   aiSpeechHighlight: true,
+  briefAutoEnabled: false,
   byBook: {},
   activeSurface: null,
 } satisfies Partial<ReaderState>;

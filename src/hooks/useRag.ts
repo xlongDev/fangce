@@ -25,6 +25,27 @@ export function useRagStatus(bookId: string) {
   });
 }
 
+/**
+ * Semantic search over the index. Unlike full-text search this is one
+ * embedding HTTP round-trip per query, so the caller submits on Enter rather
+ * than on every keystroke — `search` is the submitted query, not the field.
+ *
+ * `maxChapter` is the reader's chapter, inclusive. It is `null` on the
+ * library-wide surfaces, where there is no reader position to be safe about.
+ */
+export function useSemanticSearch(
+  search: string,
+  bookId: string | null,
+  maxChapter: number | null,
+) {
+  return useQuery({
+    queryKey: ["rag", "search", search, bookId, maxChapter],
+    queryFn: () => desktopQuery([], () => ipc.ragSearch(search, bookId, maxChapter, null))(),
+    enabled: search.trim().length > 0,
+    staleTime: 60_000,
+  });
+}
+
 /** Rebuilds one book's embedding index, tracking live progress. */
 export function useIndexBook(bookId: string) {
   const queryClient = useQueryClient();

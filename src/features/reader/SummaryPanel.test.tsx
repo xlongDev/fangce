@@ -7,7 +7,7 @@ import type { ChapterSummary } from "@/types/ipc";
 
 // The two hooks are the seam: what the panel does with the rows it is given is
 // the whole of it. The build and the recap are mocked to their idle shapes.
-const { summary, recap } = vi.hoisted(() => ({
+const { summary, recap, reindex, book } = vi.hoisted(() => ({
   summary: {
     list: { isPending: false, data: [] as ChapterSummary[] },
     build: { build: { isPending: false, mutate: vi.fn(), error: null }, progress: null },
@@ -17,7 +17,10 @@ const { summary, recap } = vi.hoisted(() => ({
     streaming: false,
     error: null as string | null,
     sendRecap: vi.fn(),
+    sendBrief: vi.fn(),
   },
+  reindex: { isPending: false, mutate: vi.fn() },
+  book: { data: null as { format: string } | null },
 }));
 
 vi.mock("@/hooks/useSummary", () => ({
@@ -25,6 +28,16 @@ vi.mock("@/hooks/useSummary", () => ({
   useSummaryBuild: () => summary.build,
 }));
 vi.mock("@/hooks/useAi", () => ({ useAiChat: () => recap }));
+vi.mock("@/hooks/useReader", () => ({
+  useBook: () => book,
+  useReaderReindex: (_bookId: string, onReindexed?: (count: number) => void) => ({
+    ...reindex,
+    mutate: () => {
+      reindex.mutate();
+      onReindexed?.(2);
+    },
+  }),
+}));
 
 function mount(onJump = vi.fn()) {
   render(<SummaryPanel bookId="b1" currentIdx={2} onJump={onJump} />);
@@ -44,20 +57,23 @@ describe("SummaryPanel", () => {
     summary.list.data = rows();
     mount();
 
-    expect(screen.getByText("已读 3 章 · 2 章有摘要")).toBeTruthy();
+    expect(screen.getByText("共 3 章 · 2 章有摘要")).toBeTruthy();
     expect(screen.getByRole("button", { name: "补齐 1 章" })).toBeTruthy();
   });
 
-  it("marks the chapter the reader is in", () => {
+  it("marks the reader's chapter with a short tick, not a rail down the summary", () => {
     summary.list.data = rows();
     mount();
 
-    // The position is what makes the list scannable: without it the reader has
-    // to remember which number they were on.
-    expect(screen.getByText("3. 第三章").closest("button")?.className).toContain("border-accent");
-    expect(screen.getByText("1. 第一章").closest("button")?.className).toContain(
-      "border-transparent",
-    );
+    const current = screen.getByText("3. 第三章").closest("button")!;
+    const marker = current.parentElement?.querySelector('[aria-hidden="true"]');
+    expect(marker?.className).toContain("bg-accent");
+    // h-4 is the title's height, not the summary's: a rail down the paragraph
+    // read as a scrollbar in the real app.
+    expect(marker?.className).toContain("h-4");
+
+    const other = screen.getByText("1. 第一章").closest("button")!;
+    expect(other.parentElement?.querySelector('[aria-hidden="true"]')).toBeNull();
   });
 
   it("says a chapter has no summary rather than leaving the row blank", () => {
@@ -103,14 +119,16 @@ describe("SummaryPanel", () => {
     expect(button.disabled).toBe(true);
   });
 
-  it("refuses a recap until at least one chapter has a summary", () => {
+  it("refuses either manual artifact until a chapter has a summary", () => {
     // The backend would answer with an error; asking it would be a round trip
     // to learn something the panel already knows.
     summary.list.data = [{ idx: 0, title: "第一章", summary: "", createdAt: 0, chars: 3000 }];
     mount();
 
-    const button = screen.getByRole("button", { name: "生成前情提要" }) as HTMLButtonElement;
-    expect(button.disabled).toBe(true);
+    for (const name of ["生成前情提要", "生成续读简报"]) {
+      const button = screen.getByRole("button", { name }) as HTMLButtonElement;
+      expect(button.disabled).toBe(true);
+    }
   });
 
   it("asks for a recap up to the reader's position", async () => {
@@ -130,6 +148,45 @@ describe("SummaryPanel", () => {
     expect(screen.getByText("前情：林昭刚进宗门。")).toBeTruthy();
     // Once there is text the button regenerates rather than starting over.
     expect(screen.getByRole("button", { name: "重新生成前情提要" })).toBeTruthy();
+    recap.text = "";
+  });
+
+  it("generates a brief on demand up to the reader's position", async () => {
+    // Auto is off by default: the three-sentence brief needs a manual door,
+    // otherwise it is unreachable without changing a setting.
+    const user = userEvent.setup();
+    summary.list.data = rows();
+    mount();
+
+    await user.click(screen.getByRole("button", { name: "生成续读简报" }));
+    expect(recap.sendBrief).toHaveBeenCalledWith("b1", 2);
+  });
+
+  it("offers an outline rebuild only for EPUB, and reports the new chapter count", async () => {
+    const user = userEvent.setup();
+    summary.list.data = rows();
+    book.data = { format: "txt" };
+    mount();
+    expect(screen.queryByRole("button", { name: /按目录重建章节/ })).toBeNull();
+
+    book.data = { format: "epub" };
+    const onReindexed = vi.fn();
+    render(<SummaryPanel bookId="b1" currentIdx={2} onJump={vi.fn()} onReindexed={onReindexed} />);
+    await user.click(screen.getByRole("button", { name: /按目录重建章节/ }));
+    expect(reindex.mutate).toHaveBeenCalled();
+    expect(onReindexed).toHaveBeenCalledWith(2);
+    book.data = null;
+  });
+
+  it("labels the result by whichever button was pressed", async () => {
+    const user = userEvent.setup();
+    summary.list.data = rows();
+    recap.text = "局势：林昭刚进宗门。";
+    mount();
+
+    await user.click(screen.getByRole("button", { name: "生成续读简报" }));
+    expect(screen.getByText("局势：林昭刚进宗门。")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "重新生成续读简报" })).toBeTruthy();
     recap.text = "";
   });
 });

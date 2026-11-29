@@ -257,6 +257,7 @@ export function useExportNotes() {
       name,
       path,
       format,
+      includeAi,
     }: {
       id: string;
       name: string;
@@ -264,10 +265,17 @@ export function useExportNotes() {
        *  whose file goes to a download instead — and takes `name`. */
       path: string | null;
       format: string;
+      /** The export dialog's opt-in section; the browser has no AI cache. */
+      includeAi: boolean;
     }) =>
       path === null
         ? ipc.notesSave(id, name, format)
-        : ipc.notesExport(id, path, format === "obsidian" ? "obsidian" : null),
+        : ipc.notesExport(
+            id,
+            path,
+            format === "obsidian" ? "obsidian" : null,
+            includeAi && format !== "csv",
+          ),
   });
 }
 
@@ -288,6 +296,7 @@ export function useExportNotesSelection() {
       name,
       path,
       format,
+      includeAi,
     }: {
       bookIds: string[];
       ids: string[];
@@ -296,9 +305,17 @@ export function useExportNotesSelection() {
        *  whose file goes to a download instead — the name it gets is `name`. */
       path: string | null;
       format: string;
+      /** The export dialog's opt-in section; the browser has no AI cache. */
+      includeAi: boolean;
     }) =>
       path === null
         ? ipc.notesSaveSelection(bookIds, ids, name, format)
-        : ipc.notesExportSelection(bookIds, ids, path, format === "obsidian" ? "obsidian" : null),
+        : ipc.notesExportSelection(
+            bookIds,
+            ids,
+            path,
+            format === "obsidian" ? "obsidian" : null,
+            includeAi && format !== "csv",
+          ),
   });
 }

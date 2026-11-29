@@ -1,17 +1,15 @@
-//! `rag.*` commands: indexing and index status.
+//! `rag.*` commands: index, index status, and reader-facing semantic search.
 //!
-//! Retrieval itself is no longer a command of its own — it is the `search_book`
-//! tool the assistant calls when it decides to (see `ai::tools`). What stays
-//! here is the index: building it for one book, and saying whether it exists,
-//! which is what the panel needs to offer the "index this book" affordance at
-//! all.
+//! The assistant reaches retrieval through its `search_book` tool; the reader
+//! reaches the same pipeline through `rag.search`. Both call
+//! `rag::search_semantic`, so a query means the same thing in both places.
 
 use serde::Serialize;
 use tauri::{AppHandle, Emitter, State};
 
 use crate::ai;
 use crate::error::{AppError, AppResult};
-use crate::library::rag;
+use crate::library::rag::{self, RagHit};
 use crate::state::AppState;
 
 /// Progress of one book's index build.
@@ -67,6 +65,42 @@ pub fn rag_status(state: State<'_, AppState>, book_id: String) -> AppResult<RagS
         (stale, book)
     };
     Ok(RagStatus { book_chunks, library_chunks, embedding_model, stale_books, book_stale })
+}
+
+/// `rag.search` — the reader's semantic search, over one book or the library.
+///
+/// `max_chapter` is inclusive: the reader is usually *in* that chapter. When
+/// it is `None` the search spans every chapter — the library-wide panel must
+/// say so, because there is no reader position to be spoiler-safe about.
+#[tauri::command]
+#[specta::specta]
+pub async fn rag_search(
+    state: State<'_, AppState>,
+    query: String,
+    book_id: Option<String>,
+    max_chapter: Option<usize>,
+    limit: Option<usize>,
+) -> AppResult<Vec<RagHit>> {
+    let query = query.trim();
+    if query.is_empty() {
+        return Err(AppError::InvalidArgument("请输入搜索内容".into()));
+    }
+    let config = ai::config(&state.library)?;
+    if config.embedding_model.trim().is_empty() {
+        return Err(AppError::InvalidArgument("还没有配置向量模型，无法语义检索".into()));
+    }
+    let client = super::ai::client()?;
+    let top_k = limit.unwrap_or(config.rag_top_k).max(1);
+    rag::search_semantic(
+        &state.library,
+        &client,
+        &config,
+        query,
+        book_id.as_deref(),
+        max_chapter,
+        top_k,
+    )
+    .await
 }
 
 /// `rag.indexBook` — rebuilds the embedding index for one book.

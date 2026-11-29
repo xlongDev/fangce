@@ -36,6 +36,7 @@ import type { PdfSearchMark } from "@/features/reader/pdfTextSelection";
 import { searchHitNeedle } from "@/features/search/snippet";
 import type { CurlTurn } from "@/features/reader/pdfCurl";
 import { ImageLightbox } from "@/features/reader/ImageLightbox";
+import { BriefCard } from "@/features/reader/BriefCard";
 import {
   ReaderFooterControls,
   ReaderHeaderBar,
@@ -2716,6 +2717,7 @@ export function ReaderView({
             background={surface.background}
           />
         )}
+        {!secondary && <BriefCard bookId={bookId} upto={chapterIdx} />}
         <ReaderPanels
           // A secondary pane never paints a panel, whatever its own state says.
           // The effect above is what clears that state; this is what makes the
@@ -2756,6 +2758,11 @@ export function ReaderView({
             // the nav's index to a list keyed by chapters cut it short and
             // jumped 第 1 章 to 第一部分.
             currentIdx: chapterIdx,
+            // Reindexing can shrink the list below the current index. Park the
+            // reader at the start rather than leave it pointing past the end.
+            onReindexed: (count) => {
+              if (chapterIdx >= count) goTo(0);
+            },
             onJump: (idx) => {
               setPanel("none");
               goTo(idx);
@@ -2778,6 +2785,11 @@ export function ReaderView({
               foliateRef.current?.goToCfi(cfi);
             },
             onNeedleChange: setSearchSeed,
+            onPickRag: (hit) => {
+              setPanel("none");
+              jumpToCitation(hit);
+            },
+            maxChapter: chapterIdx,
             onPick: (hit, needle) => {
               setSearch(needle);
               if (isPdf) {
@@ -2940,9 +2952,9 @@ export function ReaderView({
               setExportingNotes(false);
               exportNotes.reset();
             }}
-            onConfirm={(path, exportFormat) =>
+            onConfirm={(path, exportFormat, includeAi) =>
               exportNotes.mutate(
-                { id: bookId, name: title, path, format: exportFormat },
+                { id: bookId, name: title, path, format: exportFormat, includeAi },
                 { onSuccess: () => setExportingNotes(false) },
               )
             }

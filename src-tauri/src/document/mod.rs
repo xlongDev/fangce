@@ -224,7 +224,15 @@ pub fn read_metadata(path: &Path, format: BookFormat) -> AppResult<BookMetadata>
 /// those fail, a single chapter holding the whole text.
 pub fn read_chapters(path: &Path, format: BookFormat) -> AppResult<Vec<RawChapter>> {
     match format {
-        BookFormat::Epub => epub::read_chapters(path),
+        // The outline is what the reader shows in its table of contents. A
+        // calibre EPUB can pack eight labelled chapters in one XHTML, so the
+        // spine would store three "第 N 节" rows and leave summaries, search
+        // and RAG disagreeing with the visible chapter numbers. Fall back to
+        // the spine only for books with no usable navigation.
+        BookFormat::Epub => match epub::read_toc_chapters(path)? {
+            Some(chapters) => Ok(chapters),
+            None => epub::read_chapters(path),
+        },
         BookFormat::Pdf => pdf::read_chapters(path),
         BookFormat::Mobi | BookFormat::Azw | BookFormat::Azw3 | BookFormat::Prc => {
             mobi::read_chapters(path)
@@ -361,6 +369,49 @@ pub fn detect_format(path: &Path) -> AppResult<BookFormat> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn epub_chapters_follow_the_outline_not_the_spine() {
+        // One XHTML document holding two named chapters: the spine sees one
+        // "第 1 节", but every other subsystem must number them the way the
+        // reader's table of contents does.
+        let opf = r#"<?xml version="1.0" encoding="UTF-8"?>
+<package xmlns="http://www.idpf.org/2007/opf" version="2.0"
+         xmlns:dc="http://purl.org/dc/elements/1.1/">
+  <metadata><dc:title>书</dc:title></metadata>
+  <manifest>
+    <item id="ncx" href="toc.ncx" media-type="application/x-dtbncx+xml"/>
+    <item id="c1" href="text/c1.xhtml" media-type="application/xhtml+xml"/>
+  </manifest>
+  <spine toc="ncx"><itemref idref="c1"/></spine>
+</package>"#;
+        let ncx = r#"<?xml version="1.0" encoding="utf-8"?>
+<ncx xmlns="http://www.daisy.org/z3986/2005/ncx/" version="2005-1">
+  <docTitle><text>书</text></docTitle>
+  <navMap>
+    <navPoint playOrder="1"><navLabel><text>序 重塑爱欲</text></navLabel><content src="text/c1.xhtml"/></navPoint>
+    <navPoint playOrder="2"><navLabel><text>忧郁症</text></navLabel><content src="text/c1.xhtml#filepos12059"/></navPoint>
+  </navMap>
+</ncx>"#;
+        let body = r#"<html><body>
+<p id="filepos777"><span class="bold">序 重塑爱欲</span></p><p>正文甲</p>
+<p id="filepos12059"><span class="bold">忧郁症</span></p><p>正文乙</p>
+</body></html>"#;
+        let dir = fixture::temp_dir("chapters-follow-toc");
+        let path = fixture::write_epub(
+            &dir,
+            "book.epub",
+            opf,
+            &[("OEBPS/toc.ncx", ncx.as_bytes()), ("OEBPS/text/c1.xhtml", body.as_bytes())],
+        );
+
+        let chapters = read_chapters(&path, BookFormat::Epub).expect("read chapters");
+        assert_eq!(chapters.len(), 2, "目录两项就是两章，不是一整节");
+        assert_eq!(chapters[0].title.as_deref(), Some("序 重塑爱欲"));
+        assert_eq!(chapters[1].title.as_deref(), Some("忧郁症"));
+
+        std::fs::remove_dir_all(&dir).ok();
+    }
 
     #[test]
     fn format_round_trips_through_its_string_form() {

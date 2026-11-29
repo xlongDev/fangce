@@ -5,7 +5,7 @@ import { ArrowUDownLeft, MagnifyingGlass } from "@phosphor-icons/react";
 import { effectiveKeys, formatShortcut, scoreCommand, type Command } from "@/lib/commands";
 import { useBookCommands } from "@/features/command/useBookCommands";
 import { SearchPanel } from "@/features/search/SearchPanel";
-import { readerPathForHit } from "@/features/search/snippet";
+import { ragHitPath, readerPathForHit } from "@/features/search/snippet";
 import { useCommandStore } from "@/stores/commands";
 import { useCommandPalette } from "@/stores/command-palette";
 import { useSettings } from "@/stores/settings";
@@ -81,6 +81,10 @@ function GlobalSearchBody({ onClose }: { onClose: () => void }) {
           onPick={(hit, needle) => {
             onClose();
             navigate(readerPathForHit(hit, needle));
+          }}
+          onPickRag={(hit) => {
+            onClose();
+            navigate(ragHitPath(hit));
           }}
         />
       </div>

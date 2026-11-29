@@ -117,7 +117,7 @@ it("settles a stop without losing the sentences already written", async () => {
     finish?.({ bookId: "b1", path: "/tmp/看见", chapters: 1, skipped: 0, cancelled: true });
   });
 
-  expect(run()).toMatchObject({ status: "done", done: 3, label: "已停止" });
+  expect(run()).toMatchObject({ status: "done", done: 3, label: "已停止", cancelled: true });
   expect(toast).toHaveBeenCalledWith("success", expect.stringContaining("下次继续会跳过"));
   // A cancelled run has no finished folder to point at yet.
   expect(state().lastExport).toBeNull();
@@ -133,6 +133,7 @@ it("announces completion from the store when nobody is watching", async () => {
   });
   useAudiobookRun.getState().start(request);
   await waitFor(() => expect(run()?.status).toBe("done"));
+  expect(run()?.cancelled).toBe(false);
   expect(toast).toHaveBeenCalledWith("success", "导出完成：23 章");
   // Where it went is remembered for the next time the dialog opens.
   expect(state().lastExport).toMatchObject({ ...request, chapters: 23 });

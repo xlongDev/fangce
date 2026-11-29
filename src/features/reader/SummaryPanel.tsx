@@ -1,32 +1,45 @@
+import { useState } from "react";
+
 import { AiErrorCard } from "@/components/common/AiErrorCard";
 import { AiSpeechButton } from "@/components/common/AiSpeechButton";
 import { useAiChat } from "@/hooks/useAi";
+import { useBook, useReaderReindex } from "@/hooks/useReader";
 import { useChapterSummaries, useSummaryBuild } from "@/hooks/useSummary";
 import { cn } from "@/lib/cn";
 import { isDesktopRuntime } from "@/lib/ipc";
 
 /**
- * The chapter-summary drawer: what happened in each chapter the reader has
- * already passed, and one paragraph tying them together.
+ * The chapter-summary drawer: the whole outline, with a paragraph for each
+ * chapter the reader has chosen to summarise.
  *
- * Two things it deliberately is not. It is not automatic — every chapter is a
- * model call, and a chapter opened is not a chapter the reader wants summarised.
- * And it never shows a chapter past the reader's position: the list is filtered
- * in the backend, so the drawer cannot spoil the book even by accident.
+ * It is deliberately not automatic — every chapter is a model call, so nothing
+ * is generated until the reader presses 补齐. All chapters are listed because
+ * the outline is already visible in the reader: hiding rows past the current
+ * position only made a freshly imported book look empty. The reader position
+ * still bounds 前情提要 and 续读简报, which are the two places actual plot is
+ * put into words.
  */
 export function SummaryPanel({
   bookId,
   currentIdx,
   onJump,
+  onReindexed,
 }: {
   bookId: string;
   /** The reader's position, inclusive. */
   currentIdx: number;
   onJump: (idx: number) => void;
+  /** Reindexing renumbered every chapter: the reader must leave the old index. */
+  onReindexed?: (count: number) => void;
 }) {
-  const list = useChapterSummaries(bookId, currentIdx);
-  const { build, progress } = useSummaryBuild(bookId, currentIdx);
-  const recap = useAiChat();
+  const list = useChapterSummaries(bookId);
+  const { build, progress } = useSummaryBuild(bookId);
+  const book = useBook(bookId);
+  const reindex = useReaderReindex(bookId, onReindexed);
+  // One hook for both manual artifacts: they share a stream, so only the last
+  // thing asked for can be on screen — no need for two independent results.
+  const ai = useAiChat();
+  const [kind, setKind] = useState<"recap" | "brief">("recap");
 
   if (list.isPending) {
     // Every panel roots in its own scroller: the drawer measures the first
@@ -65,7 +78,7 @@ export function SummaryPanel({
       <div className="border-hairline shrink-0 space-y-2 border-b px-4 py-3">
         <div className="flex items-center justify-between gap-2">
           <p className="text-text-3 text-[11.5px]">
-            已读 {rows.length} 章 · {ready} 章有摘要
+            共 {rows.length} 章 · {ready} 章有摘要
             {textless > 0 && ` · ${textless} 章无正文`}
           </p>
           <button
@@ -84,35 +97,79 @@ export function SummaryPanel({
           </button>
         </div>
 
-        <button
-          type="button"
-          disabled={ready === 0 || recap.streaming}
-          onClick={() => recap.sendRecap(bookId, currentIdx)}
-          className="border-hairline text-text-2 hover:text-text-1 focus-visible:focus-ring w-full rounded-lg border px-3 py-1.5 text-[12px] transition-colors disabled:opacity-45"
-        >
-          {recap.streaming ? "正在整理前情…" : recap.text ? "重新生成前情提要" : "生成前情提要"}
-        </button>
+        <div className="flex gap-2">
+          <button
+            type="button"
+            disabled={ready === 0 || ai.streaming}
+            onClick={() => {
+              setKind("recap");
+              ai.sendRecap(bookId, currentIdx);
+            }}
+            className="border-hairline text-text-2 hover:text-text-1 focus-visible:focus-ring flex-1 rounded-lg border px-2 py-1.5 text-[12px] transition-colors disabled:opacity-45"
+          >
+            {kind === "recap" && ai.streaming
+              ? "正在整理前情…"
+              : kind === "recap" && ai.text
+                ? "重新生成前情提要"
+                : "生成前情提要"}
+          </button>
+          <button
+            type="button"
+            disabled={ready === 0 || ai.streaming}
+            onClick={() => {
+              setKind("brief");
+              ai.sendBrief(bookId, currentIdx);
+            }}
+            className="border-hairline text-text-2 hover:text-text-1 focus-visible:focus-ring flex-1 rounded-lg border px-2 py-1.5 text-[12px] transition-colors disabled:opacity-45"
+          >
+            {kind === "brief" && ai.streaming
+              ? "正在生成简报…"
+              : kind === "brief" && ai.text
+                ? "重新生成续读简报"
+                : "生成续读简报"}
+          </button>
+        </div>
+
+        {book.data?.format === "epub" && (
+          // Books imported before the parser followed the outline keep spine
+          // sections the reader's own table of contents never shows. Offer the
+          // repair here, where the mismatch is visible; say up front that it
+          // drops summaries, because their indices name different chapters.
+          <button
+            type="button"
+            disabled={reindex.isPending}
+            title="按书籍目录重建章节，会清空已有的章节摘要"
+            onClick={() => reindex.mutate()}
+            className="border-hairline text-text-3 hover:text-text-2 focus-visible:focus-ring w-full rounded-lg border px-3 py-1 text-[11px] transition-colors disabled:opacity-45"
+          >
+            {reindex.isPending ? "正在按目录重建…" : "按目录重建章节（清空摘要）"}
+          </button>
+        )}
 
         {build.error !== null && <AiErrorCard message={String(build.error)} />}
       </div>
 
-      {(recap.text || recap.error) && (
+      {(ai.text || ai.error) && (
         <div className="border-hairline shrink-0 border-b px-4 py-3">
-          {recap.error ? (
-            <AiErrorCard message={recap.error} />
+          {ai.error ? (
+            <AiErrorCard message={ai.error} />
           ) : (
             <div className="flex items-start gap-2">
               <p className="text-text-1 min-w-0 flex-1 text-[12.5px] leading-relaxed whitespace-pre-wrap">
-                {recap.text}
+                {ai.text}
               </p>
               <AiSpeechButton
-                id={`recap:${bookId}:${currentIdx}`}
-                text={recap.text}
-                title="前情提要"
-                chapter={`已读 ${rows.length} 章`}
-                disabled={recap.streaming}
-                streaming={recap.streaming}
-                label="朗读前情提要"
+                id={
+                  kind === "brief"
+                    ? `brief:manual:${bookId}:${currentIdx}`
+                    : `recap:${bookId}:${currentIdx}`
+                }
+                text={ai.text}
+                title={kind === "brief" ? "续读简报" : "前情提要"}
+                chapter={`共 ${rows.length} 章`}
+                disabled={ai.streaming}
+                streaming={ai.streaming}
+                label={kind === "brief" ? "朗读续读简报" : "朗读前情提要"}
               />
             </div>
           )}
@@ -126,13 +183,21 @@ export function SummaryPanel({
           // It sits over the row's right edge, with enough padding inside the
           // button that a long chapter title never runs under it.
           <div key={row.idx} className="relative">
+            {row.idx === currentIdx && (
+              // A marker for the chapter being read, not a rail down the whole
+              // summary: on a long paragraph it read as a scrollbar.
+              <span
+                aria-hidden
+                className="bg-accent absolute top-2.5 left-0 h-4 w-0.5 rounded-full"
+              />
+            )}
             <button
               type="button"
               onClick={() => onJump(row.idx)}
               className={cn(
-                "focus-visible:focus-ring hover:bg-surface-2/50 block w-full border-l-2 py-2.5 pl-4 text-left transition-colors",
+                "focus-visible:focus-ring hover:bg-surface-2/50 block w-full py-2.5 pl-4 text-left transition-colors",
                 row.summary ? "pr-10" : "pr-4",
-                row.idx === currentIdx ? "border-accent bg-surface-2/40" : "border-transparent",
+                row.idx === currentIdx && "bg-surface-2/40",
               )}
             >
               <p className="text-text-1 truncate text-[12.5px] font-medium">

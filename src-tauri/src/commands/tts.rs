@@ -4,7 +4,7 @@
 //! headers its own webview refuses to let script set, and the signature is a
 //! hash of the raw clock, so both live behind the IPC boundary.
 
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::sync::atomic::Ordering;
 
 use tauri::{AppHandle, Emitter, State};
@@ -102,31 +102,9 @@ pub async fn tts_export_book(
         library.with(|conn| {
             let book =
                 repository::get(conn, &id)?.ok_or_else(|| AppError::NotFound("这本书".into()))?;
-            // EPUB outlines can name chapters the spine never splits out —
-            // calibre regularly packs eight labelled chapters in one XHTML.
-            // Export must follow the outline or its MP3 names disagree with
-            // the table of contents the reader shows. Every other format
-            // keeps using the extracted chapters.
-            let toc = if book.format == crate::document::BookFormat::Epub {
-                let (source, _) = repository::source(conn, &id)?;
-                crate::document::epub::read_toc_chapters(Path::new(&source)).unwrap_or(None)
-            } else {
-                None
-            };
-            if let Some(chapters) = toc {
-                return Ok((
-                    book.title,
-                    chapters
-                        .into_iter()
-                        .enumerate()
-                        .map(|(idx, chapter)| chapters::ChapterContent {
-                            idx,
-                            title: chapter.title.unwrap_or_default(),
-                            paragraphs: chapter.paragraphs,
-                        })
-                        .collect(),
-                ));
-            }
+            // The extracted chapters already follow the EPUB outline (see
+            // `document::read_chapters`), so export shares one numbering with
+            // the reader instead of re-reading the source file its own way.
             let mut contents = Vec::new();
             for meta in metas {
                 if let Some(chapter) = chapters::content(conn, &id, meta.idx)? {
