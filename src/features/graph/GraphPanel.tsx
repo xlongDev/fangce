@@ -3,6 +3,7 @@ import { ArrowUUpLeft } from "@phosphor-icons/react";
 
 import { AiErrorCard } from "@/components/common/AiErrorCard";
 import { AiSpeechButton } from "@/components/common/AiSpeechButton";
+import { AiSpeechText } from "@/components/common/AiSpeechText";
 import { useAiChat, useAiConfig } from "@/hooks/useAi";
 import { useCharacterBio, useGraphBuild, useGraphQuery, useGraphStatus } from "@/hooks/useGraph";
 import { PortraitCard } from "@/features/graph/PortraitCard";
@@ -191,9 +192,12 @@ export function GraphPanel({
                       {relation.object}
                     </p>
                     {relation.evidence && (
-                      <p className="text-text-3 mt-1 line-clamp-2 text-[12px] leading-relaxed">
-                        {relation.evidence}
-                      </p>
+                      <div className="[&_p]:text-text-3 mt-1 [&_p]:line-clamp-2 [&_p]:text-[12px] [&_p]:leading-relaxed">
+                        <AiSpeechText
+                          id={`evidence:${bookId}:${relation.subject}:${relation.object}:${relation.chapterIdx}`}
+                          text={relation.evidence}
+                        />
+                      </div>
                     )}
                     <p className="text-text-3 mt-1 text-[11px]">第 {relation.chapterIdx + 1} 章</p>
                   </button>
@@ -312,6 +316,7 @@ function BioSection({
   const chat = useAiChat();
   const text = chat.text || saved.data || "";
   const shouldStop = chat.streaming;
+  const speechId = `bio:${bookId}:${name}:${upto ?? "all"}`;
 
   return (
     <section className="border-hairline mb-3 border-b pb-3 last:border-0">
@@ -343,11 +348,11 @@ function BioSection({
       )}
       {text && (
         <div className="flex items-start gap-2">
-          <p className="text-text-1 min-w-0 flex-1 text-[12.5px] leading-relaxed whitespace-pre-wrap">
-            {text}
-          </p>
+          <div className="min-w-0 flex-1 [&_p]:text-[12.5px] [&_p]:leading-relaxed">
+            <AiSpeechText id={speechId} text={text} />
+          </div>
           <AiSpeechButton
-            id={`bio:${bookId}:${name}:${upto ?? "all"}`}
+            id={speechId}
             text={text}
             title="人物小传"
             chapter={upto === null ? "全书" : `第 1–${upto + 1} 章`}

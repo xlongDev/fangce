@@ -1,5 +1,6 @@
 import { GlassButton } from "@/components/glass/button";
 import { AiSpeechButton } from "@/components/common/AiSpeechButton";
+import { AiSpeechText } from "@/components/common/AiSpeechText";
 import { useAiChat } from "@/hooks/useAi";
 import { useSavedStructured } from "@/hooks/useAiNotes";
 import { isDesktopRuntime } from "@/lib/ipc";
@@ -26,6 +27,7 @@ export function StructuredNotesCard({
   const chat = useAiChat();
   const saved = useSavedStructured(bookId);
   const text = chat.text || saved.data || "";
+  const speechId = `notes-structured:${bookId}`;
 
   return (
     <div className="border-hairline mb-2 rounded-lg border px-3 py-2.5">
@@ -43,7 +45,7 @@ export function StructuredNotesCard({
           </GlassButton>
           {text && (
             <AiSpeechButton
-              id={`notes-structured:${bookId}`}
+              id={speechId}
               text={text}
               title="结构化笔记"
               chapter={title}
@@ -56,7 +58,9 @@ export function StructuredNotesCard({
         </div>
       </div>
       {text && (
-        <p className="text-text-1 mt-2 text-[13px] leading-relaxed whitespace-pre-wrap">{text}</p>
+        <div className="mt-2">
+          <AiSpeechText id={speechId} text={text} />
+        </div>
       )}
     </div>
   );

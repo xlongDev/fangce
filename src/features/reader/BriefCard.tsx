@@ -3,6 +3,7 @@ import { AnimatePresence, motion } from "motion/react";
 import { X } from "@phosphor-icons/react";
 
 import { AiSpeechButton } from "@/components/common/AiSpeechButton";
+import { AiSpeechText } from "@/components/common/AiSpeechText";
 import { useAiChat } from "@/hooks/useAi";
 import { useChapterSummaries } from "@/hooks/useSummary";
 import { useMotion } from "@/lib/motion";
@@ -60,6 +61,7 @@ export function BriefCard({ bookId, upto }: { bookId: string; upto: number }) {
   }, [autoEnabled, bookId, upto, ready, sendBrief, cancel]);
 
   const visible = autoEnabled && !dismissed && !error && text.trim().length > 0;
+  const speechId = `brief:${bookId}:${upto}`;
 
   return (
     <AnimatePresence>
@@ -83,7 +85,7 @@ export function BriefCard({ bookId, upto }: { bookId: string; upto: number }) {
               <p className="text-text-3 text-[11px] font-medium tracking-wide">续读简报</p>
               <div className="-mt-0.5 flex items-center gap-0.5">
                 <AiSpeechButton
-                  id={`brief:${bookId}:${upto}`}
+                  id={speechId}
                   text={text}
                   title="续读简报"
                   disabled={streaming}
@@ -99,7 +101,9 @@ export function BriefCard({ bookId, upto }: { bookId: string; upto: number }) {
                 </button>
               </div>
             </div>
-            <p className="text-text-1 mt-1.5 text-[13px] leading-relaxed">{text}</p>
+            <div className="mt-1.5">
+              <AiSpeechText id={speechId} text={text} />
+            </div>
           </motion.div>
         </div>
       )}

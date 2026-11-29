@@ -26,6 +26,7 @@ import { activeReadingViewport } from "@/features/reader/readingViewport";
 import { useSettings } from "@/stores/settings";
 import type { WebDefinition } from "@/lib/bindings";
 import { AiSpeechButton } from "@/components/common/AiSpeechButton";
+import { AiSpeechText } from "@/components/common/AiSpeechText";
 import { OverlayPortal } from "@/components/glass/overlay";
 import type { Annotation, AnnotationStyle } from "@/types/ipc";
 import { HIGHLIGHT_COLORS } from "@/stores/reader";
@@ -756,6 +757,7 @@ function AiLookup({
   onClose: () => void;
 }) {
   const { text: answer, streaming, error, send, reset } = useAiChat();
+  const speechId = `lookup:${title}`;
   useEffect(() => {
     // Send on mount, reset on unmount — no "already started" guard: the first
     // run's cleanup clears the active request id, so the remount's second run
@@ -771,13 +773,21 @@ function AiLookup({
         <p className="text-text-3">{friendlyAiError(error)}</p>
       ) : (
         <div className="flex items-start gap-2">
-          <p className="min-w-0 flex-1 whitespace-pre-wrap">
-            {answer}
-            {streaming && <span className="text-accent animate-pulse">▍</span>}
-            {!answer && <span className="text-text-3">正在查询…</span>}
-          </p>
+          <div className="min-w-0 flex-1">
+            {streaming ? (
+              <p className="whitespace-pre-wrap">
+                {answer}
+                <span className="text-accent animate-pulse">▍</span>
+                {!answer && <span className="text-text-3">正在查询…</span>}
+              </p>
+            ) : answer ? (
+              <AiSpeechText id={speechId} text={answer} />
+            ) : (
+              <span className="text-text-3">正在查询…</span>
+            )}
+          </div>
           <AiSpeechButton
-            id={`lookup:${title}`}
+            id={speechId}
             text={answer}
             title={title}
             chapter="划词问答"

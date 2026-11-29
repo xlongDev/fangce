@@ -270,7 +270,7 @@ export function SearchPanel({
                 }}
                 className={cn(
                   "press focus-visible:focus-ring rounded-full px-2.5 py-1 text-[11.5px] transition-colors",
-                  mode === value ? "bg-accent text-text-1" : "text-text-3 hover:text-text-2",
+                  mode === value ? "bg-accent text-on-accent" : "text-text-3 hover:text-text-2",
                 )}
               >
                 {value === "fulltext" ? "全文" : "语义"}

@@ -2,6 +2,7 @@ import { useState } from "react";
 
 import { AiErrorCard } from "@/components/common/AiErrorCard";
 import { AiSpeechButton } from "@/components/common/AiSpeechButton";
+import { AiSpeechText } from "@/components/common/AiSpeechText";
 import { useAiChat } from "@/hooks/useAi";
 import { useBook, useReaderReindex } from "@/hooks/useReader";
 import { useChapterSummaries, useSummaryBuild } from "@/hooks/useSummary";
@@ -40,6 +41,8 @@ export function SummaryPanel({
   // thing asked for can be on screen — no need for two independent results.
   const ai = useAiChat();
   const [kind, setKind] = useState<"recap" | "brief">("recap");
+  const speechId =
+    kind === "brief" ? `brief:manual:${bookId}:${currentIdx}` : `recap:${bookId}:${currentIdx}`;
 
   if (list.isPending) {
     // Every panel roots in its own scroller: the drawer measures the first
@@ -155,15 +158,11 @@ export function SummaryPanel({
             <AiErrorCard message={ai.error} />
           ) : (
             <div className="flex items-start gap-2">
-              <p className="text-text-1 min-w-0 flex-1 text-[12.5px] leading-relaxed whitespace-pre-wrap">
-                {ai.text}
-              </p>
+              <div className="min-w-0 flex-1 [&_p]:text-[12.5px] [&_p]:leading-relaxed">
+                <AiSpeechText id={speechId} text={ai.text} />
+              </div>
               <AiSpeechButton
-                id={
-                  kind === "brief"
-                    ? `brief:manual:${bookId}:${currentIdx}`
-                    : `recap:${bookId}:${currentIdx}`
-                }
+                id={speechId}
                 text={ai.text}
                 title={kind === "brief" ? "续读简报" : "前情提要"}
                 chapter={`共 ${rows.length} 章`}
@@ -203,20 +202,22 @@ export function SummaryPanel({
               <p className="text-text-1 truncate text-[12.5px] font-medium">
                 {row.idx + 1}. {row.title}
               </p>
-              <p
-                className={cn(
-                  "mt-0.5 text-[12px] leading-relaxed",
-                  row.summary ? "text-text-2" : "text-text-3",
-                )}
-              >
-                {row.summary ||
-                  (row.createdAt > 0
+              {row.summary ? (
+                // The wash lives inside the row the reader clicks, so the
+                // speaker and the text share one id here too.
+                <div className="[&_p]:text-text-2 mt-0.5 [&_p]:text-[12px] [&_p]:leading-relaxed">
+                  <AiSpeechText id={`summary:${bookId}:${row.idx}`} text={row.summary} />
+                </div>
+              ) : (
+                <p className="text-text-3 mt-0.5 text-[12px] leading-relaxed">
+                  {row.createdAt > 0
                     ? // The count, not a guess about what the page is. 「封面、版权页
                       // 或目录」 was wrong for a dedication page, and a reader who
                       // sees 「只有 10 字」 stops wondering whether extraction broke.
                       `这一章只有 ${row.chars} 字，没有可摘要的正文`
-                    : "还没有摘要")}
-              </p>
+                    : "还没有摘要"}
+                </p>
+              )}
             </button>
             {row.summary && (
               <AiSpeechButton
