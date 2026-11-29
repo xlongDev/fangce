@@ -6,6 +6,23 @@
 
 ## 0. 已交付（本轮）
 
+### 2026-11-30 — AI 检索 / 阅读辅助四切片（A1–A4，`45b0437`）✅
+
+本轮从代码事实重建计划后一次交付四个缺口；拍板过程与约束留档在 `~/Desktop/ai-features-plan-2026-11-20.md`，本节是仓库内进度记录。
+
+| 切片              | 内容                                                                                                                                                                                                              | 关键边界                                                                                                                                                                                    |
+| ----------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| A1 语义搜索       | `rag::search_semantic` 作为共享管线（`ai/tools.rs::search_book` 也改调它）+ `rag_search` command + `SearchPanel` 全文/语义切换，书内检索、全库搜索页、命令面板三入口接值                                          | 书内标注「仅到第 N 章」；全库与命令面板标注「不防剧透」；语义命中跳 `/reader?...&at=`                                                                                                       |
+| A2 续读简报       | `brief.rs` 缓存 `brief:<book_id>`，value 含 `model + upto`（换模型 / 跨章失效）；独立 `BRIEF_PROMPT`（三句，不动 200–400 字 RECAP）；`chapter_brief` 命中重放、取消不写缓存；`BriefCard` + 摘要面板手动入口 + TTS | `briefAutoEnabled` 默认关；无 Key 静默；同章进度不重烧；关掉即 `ai_cancel` 断流；摘要改全书视图，EPUB 可按目录 `chapters::reindex`（清空旧摘要）                                            |
+| A3 人物小传       | `character_bio.rs` 缓存 `bio:<book>:<name>:<model>`，value 带 `upto`（相等才命中）；`graph.bio` / `graph.bioGet` 流式生成与读取；图谱详情「生成小传 / 停止 / 朗读」                                               | 只用 `graph::query` 在 `upto` 内的关系与证据句；完整答案才写 settings 并记 `ops::record(Source::Ai, character_bio_save)`；`graph::query` 去掉 `LIMIT 200`，列表与 `counts` 一致，邻居全可点 |
+| A4 结构化标注笔记 | `notes_structured.rs` 缓存 `notes-structured:<book>:<model>`（不碰 `notes-recap:`）；`notes.structured` / `notes.structuredGet`；笔记页独立卡片（生成 / 停止 / 朗读）；Markdown 追加 `## AI 结构化笔记`           | 复用 `notes_recap::material/fit` 抽样；导出 AI 节由 `include_ai` 控制、**默认关**，仅桌面 Markdown，CSV 无该节；浏览器无 AI 缓存与开关                                                      |
+
+**证据**：Rust 957 passed；前端 1527 passed / 158 files；oxlint 0 warning / 0 error；`vite build` 与 GitHub Actions（CI + Deploy）全绿。index **500.18 kB**（A1 前 496.88 kB，+3.30 kB，主因是新增 IPC command 随整份 `bindings.ts` 静态进 index）。
+
+**bundle 结论**：不放宽 500 kB 红线，也不为超线 0.18 kB 拆代码。`CommandPalette` / `SearchPanel` lazy A/B 实测 index 500.18 → 507.13 kB，已回退；`ReaderPage.useSearch` 在 ReaderPage chunk、不在 index；CI 当前只报告数字、无硬阈值。
+
+**刻意不做**：没有 A5；MCP 侧工作流工具、Provider trait、插件运行时、任务层仍按「有真实需求再开」处理。A1 / A4 的真机终验见 §4。
+
 ### Phase 1.1 — 结构化筛选 + Facets ✅
 
 | 层       | 文件                                                                                                                                             | 内容                                                                                                                                                                        |
@@ -1082,13 +1099,15 @@ NeoDB 是 dalibre 用的那个联邦书目库，中文覆盖真实存在，而�
 | Calibre 适配破坏原库                 | 图省事复用 calibre 的 schema     | 只读优先；写只写方册自己的目录                                       |
 | 大书库变慢                           | 一次取全量 + 每次筛选重算 facets | Phase 1.3 分页；facets 走 SQL `GROUP BY`                             |
 
-## 4. 下一步（2026-11-14 复核，Phase 6.1 收口）
+## 4. 下一步（2026-11-30 复核，A1–A4 收口）
 
-🔴 本节原来写的是 1.2 回收站与 3.1+3.2 MCP 只读，**两者都已完成**，留着会让接手的人走回头路。11-13 过了六项（Phase 3 出口验收见 `docs/mcp/MCP_SETUP.md`、5.1 扫描、5.2 预览、5.3 导入、5.3b 大库、5.3c 格式偏好），11-14 过了 **5.4 只读半 + 5.4b 官方 schema 校准 + 5.4c 无需真库的自验 + 5.4d 写入半 + 5.4d 真机往返 + 5.5 书单导出与增量同步评估**，以及 **Phase 4.1 书源主机权限**（均见 §0）。§0 各段里的「仍未做」是写下那一刻的快照，**当前真实待办以本节为准**：
+🔴 本节原写「Phase 6 余项（按需）」，那是 6.2 之后、A1–A4 之前的快照；A1–A4 已随 `45b0437` 交付（见 §0），**不要再按旧口径重做**。§0 各段里的「仍未做」是写下那一刻的快照，**当前真实待办以本节为准**：
 
-1. **Phase 6 余项（按需）** —— 6.1 标签建议走通「建议 → 预览 → 应用 → 记账」并沉淀成 `tagging.rs` 的形状；**6.2 AI 补笔记（2026-11-15）** 照同一形状给「划了线但没笔记」的标注补草稿，只填空值、可撤销，见 §0。再加新动作仍照这个形状，不新造机制。**没有真实需求前不主动加**（6.2 是用户点名启动 Phase 6 后做的第一个切片）。
-2. **Phase 4 全部已交付**（4.1 权限、4.2 脚本层、4.3 Provider trait、4.4 插件页、4.5 自定义来源，见 §0）。余项只有第 3 层隔离，等第 2 层被证明不够时再动。
-3. **（可选补充，不阻塞）** 桌面版设置页「导出书单 CSV」**真机已销账**（2026-11-17：2386 本 / 512 KB，落盘 Downloads；Rust 落盘与组件行为均有测试）；真 Calibre 库并发打开时扫一次；评估 `document/pdf.rs::read_metadata` 对解析失败静默降级、让损坏 PDF 也能进书架这一既有行为。真机往返已用示例库走通，EPUB 导入已实测。
+1. **真机终验 A1 / A4（不阻塞发布）** —— A2 / A3 已按截图反馈闭环；A1 语义搜索还要在真实书库上确认入口切换、防剧透文案、跳转定位与缺索引空态；A4 结构化笔记确认生成 / 停止 / 朗读、导出 AI 节默认关、Markdown 追加节与 CSV 无 AI 节。验收清单由代码事实定，不预先写死阈值。
+2. **Calibre 真库验收缺口仍在** —— 当前只有手造 `metadata.db` 夹具；真库能识别才算销账，见 5.1 / 5.2 的 ⚠️ 段。
+3. **bundle 收口：不动** —— index 500.18 kB，超红线 0.18 kB；lazy 拆法实测负收益，CI 无硬阈值。不放宽阈值，也不为 0.18 kB 改 bindings 生成机制。
+4. **Phase 4 / 6 其他余项：没有真实需求不做** —— 4.x 已交付（4.1 权限、4.2 脚本层、4.3 Provider trait、4.4 插件页、4.5 自定义来源）；6.x 已交付 6.1 标签建议、6.2 AI 补笔记与 A1–A4。余项只有第 3 层隔离、Provider 多态、任务层等，等触发条件出现再开。
+5. **（可选补充，不阻塞）** 桌面版设置页「导出书单 CSV」真机已销账（2026-11-17：2386 本 / 512 KB，落盘 Downloads）；真机往返已用示例库走通、EPUB 导入已实测；仍可评估 `document/pdf.rs::read_metadata` 对解析失败静默降级、让损坏 PDF 也能进书架这一既有行为。
 
 **5.5 校验记录（2026-11-14）**：`cargo fmt --all --check` / `cargo clippy --all-targets -- -D warnings` / `cargo test --lib` **793 passed（14 ignored）**；`prettier --check .` / `tsc --noEmit` / `oxlint .`（464 文件 0 warning）/ `vite build --no-emptyOutDir`；全量 `vitest run --maxWorkers=2` **127 个测试文件、退出码 0**（最终统计行随会话切换没留存；vitest 有失败会非 0，所以「全过」有据，具体条数不虚报）；e2e `settings-rail` + `backup` + `smoke` 双引擎 **18 passed**。
 
