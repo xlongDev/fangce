@@ -1,18 +1,36 @@
 import { describe, expect, it } from "vitest";
 
-import { TTS_WASH_STYLES, foliateWash, parseWashHex, washCss, washInk, washRule } from "./ttsWash";
+import {
+  TTS_WASH_STYLES,
+  contrastOnSurface,
+  foliateWash,
+  legibleOn,
+  parseWashHex,
+  washCss,
+  washInk,
+  washRule,
+} from "./ttsWash";
 
 const MARKER = "#ffd12e";
+const JADE_DARK = "#5cc28a";
+const JADE_LIGHT = "#267a55";
 
 /** `rgba(r, g, b, a)` — the alpha is the fourth component. */
 const alphaOf = (rgba: string) => Number(rgba.slice(0, -1).split(", ")[3]);
 
 describe("the read-aloud wash", () => {
-  it("falls back to the app's own ink per surface, and lends it to a line", () => {
+  it("falls back to the theme ink per surface, and lends it to a line", () => {
     expect(washInk(null, true)).toBe("#e9a13b");
     expect(washInk(null, false)).toBe("#96591a");
     expect(washInk(MARKER, true)).toBe(MARKER);
     expect(washCss("underline", null, true).textDecorationColor).toBe(washInk(null, true));
+  });
+
+  it("takes the live accent instead of the theme's old amber", () => {
+    expect(washInk(null, true, JADE_DARK)).toBe(JADE_DARK);
+    expect(washInk(null, false, JADE_LIGHT)).toBe(JADE_LIGHT);
+    expect(washCss("underline", null, true, JADE_DARK).textDecorationColor).toBe(JADE_DARK);
+    expect(foliateWash("highlight", null, false, JADE_LIGHT).color).toBe("rgba(38, 122, 85, 0.4)");
   });
 
   it("leaves the theme colour on the token instead of copying its two values", () => {
@@ -25,15 +43,28 @@ describe("the read-aloud wash", () => {
     expect(washCss("highlight", MARKER, false).backgroundColor).toBe("rgba(255, 209, 46, 0.36)");
   });
 
-  it("draws every line style in the ink it was handed", () => {
+  it("keeps a line-style wash readable on both papers", () => {
+    // Presets already clear 4.5:1, so a line keeps the accent the reader chose.
+    expect(legibleOn(JADE_DARK, true)).toBe(JADE_DARK);
+    expect(legibleOn(JADE_LIGHT, false)).toBe(JADE_LIGHT);
+    // A pale custom yellow would be 1.4:1 on paper; it is nudged, not dropped.
+    expect(contrastOnSurface(MARKER, false)).toBeLessThan(4.5);
+    expect(contrastOnSurface(legibleOn(MARKER, false), false)).toBeGreaterThanOrEqual(4.5);
+    expect(contrastOnSurface(legibleOn("#0a1a2a", true), true)).toBeGreaterThanOrEqual(4.5);
+    expect(legibleOn("nope", false)).toBe("#000000");
+  });
+
+  it("draws every line style in a readable ink", () => {
     for (const { key } of TTS_WASH_STYLES) {
       if (key === "highlight") continue;
       for (const dark of [true, false]) {
-        const css = JSON.stringify(washCss(key, MARKER, dark));
-        expect(css).toContain(MARKER);
+        const css = washCss(key, MARKER, dark, JADE_DARK);
+        const ink = dark ? MARKER : washInk(MARKER, false);
+        expect(JSON.stringify(css), key).toContain(ink);
+        expect(contrastOnSurface(ink, dark), key).toBeGreaterThanOrEqual(4.5);
         // A line is opaque: a translucent rule reads as a rendering defect.
-        expect(css).not.toMatch(/rgba\(/);
-        expect(css).not.toContain("backgroundColor");
+        expect(JSON.stringify(css), key).not.toMatch(/rgba\(/);
+        expect(css.backgroundColor, key).toBeUndefined();
       }
     }
   });
@@ -66,13 +97,22 @@ describe("the read-aloud wash", () => {
 
   it("divides the colour back up for foliate's own opacity", () => {
     // foliate paints the group at 0.3, so the colour has to carry the rest.
-    expect(alphaOf(foliateWash("highlight", MARKER, true).color) * 0.3).toBeCloseTo(0.26, 6);
-    // The theme wash keeps its hand-tuned constant rather than a division.
-    expect(foliateWash("highlight", null, true).color).toBe("rgba(233, 161, 59, 0.533)");
-    expect(foliateWash("highlight", null, false).color).toBe("rgba(150, 89, 26, 0.4)");
+    expect(alphaOf(foliateWash("highlight", MARKER, true, JADE_DARK).color) * 0.3).toBeCloseTo(
+      0.26,
+      6,
+    );
+    // The default band follows `--accent-soft`, not a copied amber constant.
+    expect(alphaOf(foliateWash("highlight", null, true, JADE_DARK).color) * 0.3).toBeCloseTo(
+      0.16,
+      6,
+    );
+    expect(alphaOf(foliateWash("highlight", null, false, JADE_LIGHT).color) * 0.3).toBeCloseTo(
+      0.12,
+      6,
+    );
     // White paper asks for 0.36, more than a colour can carry — it tops out, and
     // that band is the one place the two paths disagree.
-    expect(foliateWash("highlight", MARKER, false).color).toBe("rgba(255, 209, 46, 1)");
+    expect(foliateWash("highlight", MARKER, false, JADE_LIGHT).color).toBe("rgba(255, 209, 46, 1)");
   });
 
   it("takes an ink off the reader's keyboard, however they spell it", () => {
@@ -91,9 +131,18 @@ describe("the read-aloud wash", () => {
     expect(parseWashHex("rgb(1,2,3)")).toBeNull();
   });
 
-  it("hands the line painters the plain ink, the same as an annotation does", () => {
-    expect(foliateWash("underline", MARKER, true)).toEqual({ draw: "underline", color: MARKER });
-    expect(foliateWash("squiggly", null, false)).toEqual({ draw: "squiggly", color: "#96591a" });
-    expect(foliateWash("outline", null, true)).toEqual({ draw: "outline", color: "#e9a13b" });
+  it("hands the line painters a readable ink, the same as an annotation does", () => {
+    expect(foliateWash("underline", MARKER, true, JADE_DARK)).toEqual({
+      draw: "underline",
+      color: MARKER,
+    });
+    expect(foliateWash("squiggly", null, false, JADE_LIGHT)).toEqual({
+      draw: "squiggly",
+      color: JADE_LIGHT,
+    });
+    expect(foliateWash("outline", null, true, JADE_DARK)).toEqual({
+      draw: "outline",
+      color: JADE_DARK,
+    });
   });
 });

@@ -102,3 +102,10 @@ export function useResolvedTheme(): "light" | "dark" {
   if (mode === "light" || mode === "dark") return mode;
   return sysLight ? "light" : "dark";
 }
+
+/** The accent actually on screen, for painters that cannot read CSS tokens. */
+export function useAccentHex(): string {
+  const choice = useSettings((state) => state.accent);
+  const mode = useResolvedTheme();
+  return accentHex(choice, mode);
+}

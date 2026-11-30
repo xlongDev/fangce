@@ -4,7 +4,7 @@ import { motion, useReducedMotion } from "motion/react";
 
 import { cn } from "@/lib/cn";
 import { GlassSwitch } from "@/components/glass/input";
-import { useResolvedTheme } from "@/hooks/useTheme";
+import { useAccentHex, useResolvedTheme } from "@/hooks/useTheme";
 import {
   DEFAULT_AUTO_SCROLL_SPEED,
   DEFAULT_MARGIN_X,
@@ -84,6 +84,7 @@ export function SettingsPanel({
   const downloadedFonts = useSettings((state) => state.downloadedFonts);
   const catalog = useMemo(() => catalogFontOptions(downloadedFonts), [downloadedFonts]);
   const appTheme = useResolvedTheme();
+  const accent = useAccentHex();
   // The picker edits the surface of the appearance currently active — and
   // "active" now means what the page is wearing, which is the reader's own
   // choice rather than the app theme. Pinning the page to 夜间 therefore
@@ -594,7 +595,7 @@ export function SettingsPanel({
                 </div>
                 <ColorField
                   value={settings.searchMarkColor}
-                  display={washInk(null, pageNight)}
+                  display={washInk(null, pageNight, accent)}
                   onChange={(hex) => update({ searchMarkColor: hex })}
                   onReset={() => update({ searchMarkColor: null })}
                 />
@@ -856,7 +857,7 @@ export function SettingsPanel({
         <Group label="高亮颜色">
           <ColorField
             value={wash}
-            display={washInk(null, pageNight)}
+            display={washInk(null, pageNight, accent)}
             onChange={(hex) => update({ speechWashColor: hex })}
             onReset={() => update({ speechWashColor: null })}
           />

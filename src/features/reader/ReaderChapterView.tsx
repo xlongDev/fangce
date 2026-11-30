@@ -14,6 +14,7 @@ import type { TtsWashStyle } from "@/features/reader/ttsWash";
 import { washCss } from "@/features/reader/ttsWash";
 import type { PdfSearchMark } from "@/features/reader/pdfTextSelection";
 import { cn } from "@/lib/cn";
+import { useAccentHex } from "@/hooks/useTheme";
 import { useReaderSettings } from "@/stores/reader";
 import type { Annotation, AnnotationStyle, BookFormat, BookImage } from "@/types/ipc";
 
@@ -129,7 +130,7 @@ export function ReaderChapterView({
     annotations: Annotation[] | undefined;
     /** The read-aloud wash, as the overlayer needs it: which painter, and the
      *  ink to hand it. Equal to the prose path's by construction. */
-    ttsWash: { style: TtsWashStyle; color: string | null };
+    ttsWash: { style: TtsWashStyle; color: string | null; accent: string };
     onSelect: (selection: FoliateSelection | null) => void;
     onAnnotationClick: (cfi: string, x: number, y: number) => void;
     onAnchor: (id: string, cfi: string) => void;
@@ -173,10 +174,11 @@ export function ReaderChapterView({
   const searchMark = useReaderSettings((s) => s.searchMark);
   const searchMarkStyle = useReaderSettings((s) => s.searchMarkStyle);
   const searchMarkColor = useReaderSettings((s) => s.searchMarkColor);
+  const accent = useAccentHex();
   const searchMarkCustom =
     searchMark && (searchMarkStyle !== "highlight" || searchMarkColor !== null);
   const searchMarkCss = searchMarkCustom
-    ? washCss(searchMarkStyle, searchMarkColor, prose.darkSurface)
+    ? washCss(searchMarkStyle, searchMarkColor, prose.darkSurface, accent)
     : null;
   if (isPdf) {
     // One page per chapter, drawn by pdf.js: fixed layout, real fonts

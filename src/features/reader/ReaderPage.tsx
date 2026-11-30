@@ -109,6 +109,7 @@ import { useHitJumps } from "@/hooks/useHitJumps";
 import { useSearch } from "@/hooks/useSearch";
 import { usePageCounter } from "@/hooks/usePageCounter";
 import { useReadAloud } from "@/hooks/useReadAloud";
+import { useAccentHex } from "@/hooks/useTheme";
 import { useReadingClock, useReadingPace } from "@/hooks/useReading";
 import { useReaderPanels } from "@/hooks/useReaderPanels";
 import {
@@ -2076,13 +2077,14 @@ export function ReaderView({
   // for foliate's overlayer, inline style for the prose `<mark>`, and a
   // `::highlight` body for pdf.js's text layer. All three come from `washCss`,
   // so the marker cannot read differently depending on the book's format.
+  const accent = useAccentHex();
   const ttsWash = useMemo(
-    () => ({ style: speechWashStyle, color: speechWashColor }),
-    [speechWashStyle, speechWashColor],
+    () => ({ style: speechWashStyle, color: speechWashColor, accent }),
+    [speechWashStyle, speechWashColor, accent],
   );
   const ttsWashCss = useMemo(
-    () => washCss(ttsWash.style, ttsWash.color, surface.mode === "dark"),
-    [ttsWash, surface.mode],
+    () => washCss(ttsWash.style, ttsWash.color, surface.mode === "dark", accent),
+    [ttsWash, surface.mode, accent],
   );
 
   // pdf.js paints its text through the CSS Custom Highlight API, which takes no
@@ -2090,8 +2092,8 @@ export function ReaderView({
   // PDF there is no text layer to paint, and no rule to keep.
   useEffect(() => {
     if (!isPdf) return;
-    setTtsWashRule(washRule(ttsWash.style, ttsWash.color, surface.mode === "dark"));
-  }, [isPdf, ttsWash, surface.mode]);
+    setTtsWashRule(washRule(ttsWash.style, ttsWash.color, surface.mode === "dark", accent));
+  }, [isPdf, ttsWash, surface.mode, accent]);
 
   // A plate chapter is a part-title page: the chapter's own wallpaper plus at
   // most a short heading, no running text. Kindle paints these pages with a

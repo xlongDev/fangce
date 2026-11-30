@@ -458,8 +458,9 @@ type Props = {
    * painted in the wrong place.
    */
   annotations?: readonly Annotation[];
-  /** The read-aloud wash the reader chose: shape and ink. */
-  ttsWash: { style: TtsWashStyle; color: string | null };
+  /** The read-aloud wash the reader chose: shape, ink, and the live accent
+   *  for the book's iframe, which cannot inherit the DOM's CSS token. */
+  ttsWash: { style: TtsWashStyle; color: string | null; accent: string };
   /** A completed selection, or `null` when the user cleared it. */
   onSelect?: (selection: FoliateSelection | null) => void;
   /** A click on a painted highlight: `cfi` plus viewport coordinates. */
@@ -985,7 +986,8 @@ const FoliateBookView = forwardRef<FoliateHandle, Props>(function FoliateBookVie
   // Mirrored into refs for `focusUnit`/`paintTts`, which are created once and
   // cannot capture a changing value.
   const ttsRef = useRef<Overlayer | null>(null);
-  const ttsPaintRef = useRef(foliateWash(ttsWash.style, ttsWash.color, style.dark));
+  const ttsPaintRef = useRef(foliateWash(ttsWash.style, ttsWash.color, style.dark, ttsWash.accent));
+  const ttsAccentRef = useRef(ttsWash.accent);
   const ttsRangeRef = useRef<Range | null>(null);
   // The listener lives for the lifetime of the element, so it reads the
   // latest callback through a ref instead of re-opening the book on every
@@ -1310,6 +1312,7 @@ const FoliateBookView = forwardRef<FoliateHandle, Props>(function FoliateBookVie
       searchMarkStyleRef.current,
       searchMarkColorRef.current,
       styleRef.current.dark,
+      ttsAccentRef.current,
     );
     return SEARCH_PAINTERS[wash.draw](rects, { ...options, color: wash.color });
   }, []);
@@ -1940,7 +1943,8 @@ const FoliateBookView = forwardRef<FoliateHandle, Props>(function FoliateBookVie
   // for the next sentence — the reader is looking at that run while they change
   // it. The wash is otherwise only repainted when the position moves.
   useEffect(() => {
-    ttsPaintRef.current = foliateWash(ttsWash.style, ttsWash.color, style.dark);
+    ttsPaintRef.current = foliateWash(ttsWash.style, ttsWash.color, style.dark, ttsWash.accent);
+    ttsAccentRef.current = ttsWash.accent;
     const range = ttsRangeRef.current;
     if (range) paintTts(range);
   }, [ttsWash, style.dark, paintTts]);

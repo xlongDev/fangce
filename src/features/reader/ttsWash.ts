@@ -9,9 +9,12 @@
  *
  * The colour arithmetic is deliberately `selection.ts::inkWash` — the same one
  * the reader's own annotations go through, so a wash and a highlight of the
- * same hex are the same ink.
+ * same hex are the same ink. `null` follows the live accent: the DOM paths use
+ * its CSS token, the book iframe gets the resolved hex from the caller.
  */
 import type { CSSProperties } from "react";
+
+import { normalizeHex, rgbBytes } from "@/lib/color";
 
 import { inkWash } from "./selection";
 
@@ -46,22 +49,66 @@ export function parseWashHex(text: string): string | null {
   return `#${full}`;
 }
 
-/**
- * The theme ink: the two `--accent` values in `src/styles/globals.css`, spelled
- * out because a line drawn inside a book's own iframe cannot read a custom
- * property that lives out here.
- */
-const THEME_INK = { dark: "#e9a13b", light: "#96591a" } as const;
+/** The `--accent` values in `globals.css`, for callers with no live setting. */
+const FALLBACK_ACCENT = { dark: "#e9a13b", light: "#96591a" } as const;
+const SURFACE: Record<"dark" | "light", [number, number, number]> = {
+  dark: [22, 25, 31],
+  light: [251, 251, 253],
+};
+const MIN_CONTRAST = 4.5;
+
+// shortcut: copied from lib/color.ts so this maths stays in the lazy wash chunk,
+// not the 500 kB index; upgrade if the colour helpers get their own shared chunk.
+const relativeLuminance = (bytes: [number, number, number]): number => {
+  const [r, g, b] = bytes.map((byte) => {
+    const channel = byte / 255;
+    return channel <= 0.04045 ? channel / 12.92 : ((channel + 0.055) / 1.055) ** 2.4;
+  }) as [number, number, number];
+  return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+};
+const contrastRatio = (a: number, b: number) => (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05);
+
+/** WCAG contrast of a hex against the reading surface, for line-style washes. */
+export function contrastOnSurface(hex: string, dark: boolean): number {
+  const bytes = rgbBytes(hex);
+  if (!bytes) return 1;
+  return contrastRatio(
+    relativeLuminance(bytes),
+    relativeLuminance(SURFACE[dark ? "dark" : "light"]),
+  );
+}
 
 /**
- * The theme wash inside a book's iframe, pre-divided by foliate's
- * `--overlayer-highlight-opacity` (0.3, a variable this app never sets) so the
- * painted alpha lands on the app's own `--accent-soft`.
+ * An accent as a rule on paper. Presets already clear 4.5:1; a custom pale
+ * yellow on light paper does not, so nudge it toward black/white until it does.
+ * The band wash stays translucent and keeps the exact hex — only lines need
+ * this, where a 1.4:1 rule is simply invisible.
  */
-const TTS_WASH_BOOK = {
-  dark: "rgba(233, 161, 59, 0.533)",
-  light: "rgba(150, 89, 26, 0.4)",
-} as const;
+export function legibleOn(hex: string, dark: boolean): string {
+  const bytes = rgbBytes(hex);
+  if (!bytes) return dark ? "#ffffff" : "#000000";
+  if (contrastOnSurface(hex, dark) >= MIN_CONTRAST) return normalizeHex(hex)!;
+  const target = dark ? 255 : 0;
+  const surface = relativeLuminance(SURFACE[dark ? "dark" : "light"]);
+  for (let step = 1; step <= 20; step += 1) {
+    const mix = step / 20;
+    const candidate = bytes.map((channel) => Math.round(channel + (target - channel) * mix)) as [
+      number,
+      number,
+      number,
+    ];
+    if (contrastRatio(relativeLuminance(candidate), surface) >= MIN_CONTRAST) {
+      return `#${candidate.map((channel) => channel.toString(16).padStart(2, "0")).join("")}`;
+    }
+  }
+  return dark ? "#ffffff" : "#000000";
+}
+
+/**
+ * `--accent-soft`'s own strength. A wash inside a book cannot inherit that
+ * token, so foliate gets the same alpha pre-divided by its overlay opacity.
+ */
+const SOFT_ALPHA = { dark: 0.16, light: 0.12 } as const;
 
 /** foliate's `Overlayer.highlight` bakes this into its group. */
 const OVERLAYER_OPACITY = 0.3;
@@ -75,10 +122,18 @@ const OVERLAYER_OPACITY = 0.3;
  */
 const MARKER_ALPHA = { dark: 0.26, light: 0.36 } as const;
 
-/** The ink a line is drawn in. Lines are drawn at full strength, the way an
- *  annotation's underline is: a half-transparent rule reads as a defect. */
-export function washInk(color: TtsWashColor, dark: boolean): string {
-  return color ?? (dark ? THEME_INK.dark : THEME_INK.light);
+/**
+ * The ink a line is drawn in. Lines are drawn at full strength, the way an
+ * annotation's underline is: a half-transparent rule reads as a defect. `null`
+ * is the live accent, not the theme's old amber — the caller that can read the
+ * setting passes it in; the fallback only covers painters without one.
+ */
+export function washInk(
+  color: TtsWashColor,
+  dark: boolean,
+  accent: string = FALLBACK_ACCENT[dark ? "dark" : "light"],
+): string {
+  return legibleOn(color ?? accent, dark);
 }
 
 /** The band's fill. The theme case stays the token itself rather than a copy of
@@ -98,8 +153,13 @@ function washBand(color: TtsWashColor, dark: boolean): string {
  * spanning several lines, while a shadow follows the glyphs and takes no part
  * in layout — which also keeps a wash from reflowing the column it is drawn on.
  */
-export function washCss(style: TtsWashStyle, color: TtsWashColor, dark: boolean): CSSProperties {
-  const ink = washInk(color, dark);
+export function washCss(
+  style: TtsWashStyle,
+  color: TtsWashColor,
+  dark: boolean,
+  accent?: string,
+): CSSProperties {
+  const ink = washInk(color, dark, accent);
   switch (style) {
     case "underline":
       return {
@@ -135,8 +195,13 @@ export function washCss(style: TtsWashStyle, color: TtsWashColor, dark: boolean)
 const kebab = (key: string) => key.replace(/[A-Z]/g, (letter) => `-${letter.toLowerCase()}`);
 
 /** `washCss` as the body of a `::highlight` rule. */
-export function washRule(style: TtsWashStyle, color: TtsWashColor, dark: boolean): string {
-  return Object.entries(washCss(style, color, dark))
+export function washRule(
+  style: TtsWashStyle,
+  color: TtsWashColor,
+  dark: boolean,
+  accent?: string,
+): string {
+  return Object.entries(washCss(style, color, dark, accent))
     .map(([key, value]) => `${kebab(key)}: ${String(value)};`)
     .join(" ");
 }
@@ -155,10 +220,19 @@ export function foliateWash(
   style: TtsWashStyle,
   color: TtsWashColor,
   dark: boolean,
+  accent: string,
 ): { draw: TtsWashStyle; color: string } {
-  if (style !== "highlight") return { draw: style, color: washInk(color, dark) };
-  if (color === null)
-    return { draw: "highlight", color: dark ? TTS_WASH_BOOK.dark : TTS_WASH_BOOK.light };
-  const alpha = dark ? MARKER_ALPHA.dark : MARKER_ALPHA.light;
-  return { draw: "highlight", color: inkWash(color, Math.min(1, alpha / OVERLAYER_OPACITY)) };
+  if (style !== "highlight") return { draw: style, color: washInk(color, dark, accent) };
+  const alpha =
+    color === null
+      ? dark
+        ? SOFT_ALPHA.dark
+        : SOFT_ALPHA.light
+      : dark
+        ? MARKER_ALPHA.dark
+        : MARKER_ALPHA.light;
+  return {
+    draw: "highlight",
+    color: inkWash(color ?? accent, Math.min(1, alpha / OVERLAYER_OPACITY)),
+  };
 }

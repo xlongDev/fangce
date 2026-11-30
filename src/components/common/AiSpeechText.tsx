@@ -8,6 +8,7 @@ import {
 } from "@/features/reader/aiSpeech";
 import { useTtsHostOptional } from "@/features/reader/TtsHost";
 import { washCss } from "@/features/reader/ttsWash";
+import { useAccentHex } from "@/hooks/useTheme";
 import { useActiveReadingSurface } from "@/hooks/useReadingSurface";
 import { useReaderSettings } from "@/stores/reader";
 import { useSpeechSession } from "@/stores/speech";
@@ -61,9 +62,10 @@ export function AiSpeechText({ id, text }: { id: string; text: string }) {
   const shape = useReaderSettings((state) => state.speechWashStyle);
   const ink = useReaderSettings((state) => state.speechWashColor);
   const surface = useActiveReadingSurface();
+  const accent = useAccentHex();
   const wash = useMemo(
-    () => washCss(shape, ink, surface.mode === "dark"),
-    [shape, ink, surface.mode],
+    () => washCss(shape, ink, surface.mode === "dark", accent),
+    [shape, ink, surface.mode, accent],
   );
 
   const boundary = granularity === "word" ? (host?.tts.boundary ?? null) : null;
