@@ -1,9 +1,17 @@
+import { useMemo, useState } from "react";
+import { motion } from "motion/react";
+
+import { cn } from "@/lib/cn";
 import { GlassButton } from "@/components/glass/button";
 import { AiSpeechButton } from "@/components/common/AiSpeechButton";
 import { AiSpeechText } from "@/components/common/AiSpeechText";
+import { aiSpeechRuns } from "@/features/reader/aiSpeech";
 import { useAiChat } from "@/hooks/useAi";
 import { useSavedStructured } from "@/hooks/useAiNotes";
 import { isDesktopRuntime } from "@/lib/ipc";
+import { useSpeechSession } from "@/stores/speech";
+import { FOLD_MS, useFoldHeight } from "./useFoldHeight";
+import { FoldToggle } from "./FoldToggle";
 
 /**
  * Sectioned notes built from the reader's own annotated highlights.
@@ -12,6 +20,11 @@ import { isDesktopRuntime } from "@/lib/ipc";
  * to the book header, which already carries the one-paragraph review. A
  * missing model or no noted highlights disables the button; a refused call is
  * silent here, as it is for the review next door.
+ *
+ * Like the review, a long answer folds: the collapsed reading is plain text so
+ * the markdown markers do not leak, while the expanded one is `AiSpeechText`
+ * so the wash can map the voice's character offsets back onto what is drawn.
+ * A voice reading this card forces it open for as long as it is speaking.
  */
 export function StructuredNotesCard({
   bookId,
@@ -28,6 +41,20 @@ export function StructuredNotesCard({
   const saved = useSavedStructured(bookId);
   const text = chat.text || saved.data || "";
   const speechId = `notes-structured:${bookId}`;
+  const speaking = useSpeechSession(
+    (state) => state.origin === "ai" && state.activeId === speechId,
+  );
+  const [open, setOpen] = useState(false);
+  const expanded = open || speaking;
+  const [foldRef, foldHeight] = useFoldHeight(expanded);
+  const preview = useMemo(
+    () =>
+      aiSpeechRuns(text)
+        .map((run) => run.text)
+        .join(" "),
+    [text],
+  );
+  const foldable = text.length > 160;
 
   return (
     <div className="border-hairline mb-2 rounded-lg border px-3 py-2.5">
@@ -43,6 +70,9 @@ export function StructuredNotesCard({
           >
             {chat.streaming ? "停止" : text ? "重新结构化" : "AI 整理成数节"}
           </GlassButton>
+          {foldable && !speaking && (
+            <FoldToggle expanded={expanded} onClick={() => setOpen((value) => !value)} />
+          )}
           {text && (
             <AiSpeechButton
               id={speechId}
@@ -58,9 +88,31 @@ export function StructuredNotesCard({
         </div>
       </div>
       {text && (
-        <div className="mt-2">
-          <AiSpeechText id={speechId} text={text} />
-        </div>
+        <motion.div
+          ref={foldRef}
+          style={{ height: foldHeight, overflow: "hidden" }}
+          className="mt-2 min-w-0"
+        >
+          <motion.div
+            key={expanded ? "full" : "short"}
+            initial={{ opacity: 0.5 }}
+            animate={{ opacity: 1 }}
+            transition={{ duration: FOLD_MS }}
+          >
+            {expanded ? (
+              <AiSpeechText id={speechId} text={text} />
+            ) : (
+              <p
+                className={cn(
+                  "text-text-1 text-[13px] leading-relaxed",
+                  foldable && "line-clamp-4",
+                )}
+              >
+                {preview}
+              </p>
+            )}
+          </motion.div>
+        </motion.div>
       )}
     </div>
   );

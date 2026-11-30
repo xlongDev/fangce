@@ -10,7 +10,7 @@ import {
   useState,
 } from "react";
 import { useNavigate } from "react-router-dom";
-import { AnimatePresence, animate, motion, useMotionValue, useReducedMotion } from "motion/react";
+import { AnimatePresence, motion, useReducedMotion } from "motion/react";
 import {
   ArrowSquareOut,
   BookOpen,
@@ -28,7 +28,7 @@ import {
 import { cn } from "@/lib/cn";
 import { demoEnabled } from "@/lib/demo";
 import { isDesktopRuntime } from "@/lib/ipc";
-import { EASE_OUT, SPRING, useMotion } from "@/lib/motion";
+import { SPRING, useMotion } from "@/lib/motion";
 import { displayTitle } from "@/lib/title";
 import { useSettings, type NotesView } from "@/stores/settings";
 import { useSpeechSession } from "@/stores/speech";
@@ -49,6 +49,8 @@ import { NoteCell } from "@/features/reader/AnnotationNote";
 import { AiNoteDialog } from "@/features/notes/AiNoteDialog";
 import { useSaveRecap, useSavedRecap } from "@/hooks/useAiNotes";
 import { StructuredNotesCard } from "@/features/notes/StructuredNotesCard";
+import { FOLD_MS, useFoldHeight } from "@/features/notes/useFoldHeight";
+import { FoldToggle } from "@/features/notes/FoldToggle";
 import { AiErrorCard } from "@/components/common/AiErrorCard";
 import { AiSpeechButton } from "@/components/common/AiSpeechButton";
 import { EmptyState } from "@/components/common/EmptyState";
@@ -83,52 +85,6 @@ import type { BookQuery } from "@/types/ipc";
 /** Recent-first, which is the order the page groups in: the book you were last
  *  in is the one whose notes you are most likely looking for. */
 const SHELF_QUERY: BookQuery = { filter: "all", sort: "recentlyRead" };
-
-/** One height change for the AI answer's fold, not two: the content swaps
- *  immediately and the container travels from the old height to the new one.
- *  Animating `height` rather than scaling keeps the glyphs their own size. */
-const RECAP_FOLD_MS = 0.2;
-
-/**
- * Measures a folding block before and after its content swaps, so a single
- * `animate` can carry the old height to the new one. The value returns to
- * `auto` at rest: a streamed answer keeps growing on its own afterwards, which
- * a pinned pixel height would freeze.
- */
-function useFoldHeight(expanded: boolean) {
-  const ref = useRef<HTMLDivElement>(null);
-  const animatedHeight = useMotionValue<number | "auto">("auto");
-  const measured = useRef<number | null>(null);
-  const wasExpanded = useRef(expanded);
-  // The animation outlives unrelated re-renders (a TTS status tick, say). Only
-  // a real switch — or unmount — stops it. Stopping on every effect cleanup
-  // would freeze the height mid-travel.
-  const running = useRef<ReturnType<typeof animate> | null>(null);
-  const reduce = useReducedMotion();
-
-  useLayoutEffect(() => {
-    const element = ref.current;
-    if (!element) return;
-    const next = element.scrollHeight;
-    const switched = wasExpanded.current !== expanded;
-    wasExpanded.current = expanded;
-    const previous = measured.current;
-    measured.current = next;
-    if (!switched || previous === null || previous === next) return;
-
-    running.current?.stop();
-    animatedHeight.set(previous);
-    running.current = animate(animatedHeight, next, {
-      duration: reduce ? 0 : RECAP_FOLD_MS,
-      ease: EASE_OUT,
-      onComplete: () => animatedHeight.set("auto"),
-    });
-  });
-
-  useEffect(() => () => running.current?.stop(), []);
-
-  return [ref, animatedHeight] as const;
-}
 
 // `satisfies` so the two cannot drift: a value added here that the store does
 // not know about is a compile error, not a filter that silently resets.
@@ -777,14 +733,10 @@ function BookSection({
                       lines; below it the text never needs a clamp. Upgrade to a
                       measured height only if the fold has to be exact. */}
                   {review.length > 160 && !recapSpeaking && (
-                    <button
-                      type="button"
-                      aria-expanded={recapExpanded}
+                    <FoldToggle
+                      expanded={recapExpanded}
                       onClick={() => setRecapOpen((open) => !open)}
-                      className="text-text-2 hover:text-text-1 focus-visible:focus-ring text-[11px] transition-colors"
-                    >
-                      {recapOpen ? "收起" : "展开"}
-                    </button>
+                    />
                   )}
                 </div>
               </div>
@@ -806,7 +758,7 @@ function BookSection({
                     key={recapExpanded ? "full" : "short"}
                     initial={{ opacity: 0.5 }}
                     animate={{ opacity: 1 }}
-                    transition={{ duration: RECAP_FOLD_MS }}
+                    transition={{ duration: FOLD_MS }}
                   >
                     {recapExpanded ? (
                       // The wash measures the exact string the voice was given,
