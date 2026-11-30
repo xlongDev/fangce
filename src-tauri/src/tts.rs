@@ -40,6 +40,7 @@
 //!   line, then the body. The body of `audio.metadata` is the only place the
 //!   per-word timings appear.
 
+use std::future::Future;
 use std::net::{IpAddr, Ipv4Addr};
 use std::sync::atomic::{AtomicI64, Ordering};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
@@ -598,19 +599,32 @@ pub async fn speak(text: &str, voice: &str) -> AppResult<EdgeClip> {
     }
     check_voice(voice)?;
 
-    match turn(text, voice).await {
-        Ok(clip) => Ok(clip),
-        // One correction, then give up: a second rejection is not a clock.
-        Err(Attempt::Clock(server)) => {
-            CLOCK_SKEW.store(server - local_seconds(), Ordering::Relaxed);
-            tracing::info!(skew = server - local_seconds(), "corrected clock for Edge TTS");
-            match turn(text, voice).await {
-                Ok(clip) => Ok(clip),
-                Err(Attempt::Failed(err)) => Err(err),
-                Err(Attempt::Clock(_)) => Err(refused_error()),
+    speak_with(|| turn(text, voice)).await
+}
+
+/// One correction, and one retry for a dropped connection: a cold app's first
+/// handshake can be reset by the network before the service ever answers.
+async fn speak_with<F, Fut>(mut attempt: F) -> AppResult<EdgeClip>
+where
+    F: FnMut() -> Fut,
+    Fut: Future<Output = Result<EdgeClip, Attempt>>,
+{
+    let mut retried = false;
+    loop {
+        match attempt().await {
+            Ok(clip) => return Ok(clip),
+            Err(Attempt::Clock(server)) if !retried => {
+                retried = true;
+                CLOCK_SKEW.store(server - local_seconds(), Ordering::Relaxed);
+                tracing::info!(skew = server - local_seconds(), "corrected clock for Edge TTS");
             }
+            Err(Attempt::Clock(_)) => return Err(refused_error()),
+            Err(Attempt::Failed(err)) if !retried && err.is_transient() => {
+                retried = true;
+                tracing::warn!(error = %err, "Edge 连接瞬时失败，重新握手一次");
+            }
+            Err(Attempt::Failed(err)) => return Err(err),
         }
-        Err(Attempt::Failed(err)) => Err(err),
     }
 }
 
@@ -1087,6 +1101,7 @@ fn socket_error(err: WsError) -> AppError {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::sync::atomic::AtomicUsize;
 
     /// Vectors from `rany2/edge-tts` master's `drm.py` (same reference DeepRead
     /// uses). A wrong digit here means the service silently answers 403, so
@@ -1156,6 +1171,37 @@ mod tests {
             }
             other => panic!("429 不能被当成别的：{other:?}"),
         }
+    }
+
+    #[test]
+    fn a_dropped_first_connection_retries_once() {
+        let calls = AtomicUsize::new(0);
+        let clip = tauri::async_runtime::block_on(speak_with(|| {
+            let at = calls.fetch_add(1, Ordering::Relaxed);
+            async move {
+                if at == 0 {
+                    Err(Attempt::Failed(AppError::Transient(
+                        "Edge 语音连接中断：Connection reset by peer".into(),
+                    )))
+                } else {
+                    Ok(EdgeClip { audio: "QUJD".into(), words: vec![] })
+                }
+            }
+        }))
+        .expect("第二次连接应该成功");
+        assert_eq!(calls.load(Ordering::Relaxed), 2);
+        assert_eq!(clip.audio, "QUJD");
+    }
+
+    #[test]
+    fn an_ordinary_failure_is_not_retried() {
+        let calls = AtomicUsize::new(0);
+        let result = tauri::async_runtime::block_on(speak_with(|| {
+            calls.fetch_add(1, Ordering::Relaxed);
+            async { Err(Attempt::Failed(AppError::InvalidArgument("坏请求".into()))) }
+        }));
+        assert!(result.is_err());
+        assert_eq!(calls.load(Ordering::Relaxed), 1);
     }
 
     #[test]
