@@ -67,6 +67,9 @@ pub fn insert(tx: &Transaction<'_>, book_id: &str, chapters: &[RawChapter]) -> A
 /// fix, such as the one that started keeping images.
 pub fn replace(tx: &Transaction<'_>, book_id: &str, chapters: &[RawChapter]) -> AppResult<()> {
     tx.execute("DELETE FROM chapters WHERE book_id = ?1", params![book_id])?;
+    // A re-extraction can put different text at the same idx with the same
+    // length, which is exactly what the graph cache's invalidation key misses.
+    tx.execute("DELETE FROM graph_extractions WHERE book_id = ?1", params![book_id])?;
     insert(tx, book_id, chapters)
 }
 
@@ -294,7 +297,7 @@ mod tests {
     }
 
     #[test]
-    fn reindex_replaces_spine_sections_with_the_outline_and_drops_stale_summaries() {
+    fn reindex_replaces_spine_sections_with_the_outline_and_drops_stale_derived_rows() {
         // A book imported before the parser followed the outline has one row
         // per spine document (here three "第 N 节"), while its reader-facing
         // table of contents names two. Reindexing must side with the outline.
@@ -349,10 +352,15 @@ mod tests {
             .with_tx(|tx| {
                 insert(tx, "b", &stale)?;
                 tx.execute(
-                "INSERT INTO chapter_summaries (book_id, idx, summary, chars, model, created_at) \
-                 VALUES ('b', 2, '旧索引的摘要', 2, 'm', 1)",
-                [],
-            )?;
+                    "INSERT INTO chapter_summaries (book_id, idx, summary, chars, model, created_at) \
+                     VALUES ('b', 2, '旧索引的摘要', 2, 'm', 1)",
+                    [],
+                )?;
+                tx.execute(
+                    "INSERT INTO graph_extractions (book_id, idx, chars, model, payload) \
+                     VALUES ('b', 2, 2, 'm', '{}')",
+                    [],
+                )?;
                 Ok(())
             })
             .expect("seed stale rows");
@@ -371,6 +379,16 @@ mod tests {
             })
             .expect("count summaries");
         assert_eq!(summaries, 0, "索引换了语义，旧摘要必须清掉");
+        let extractions: i64 = library
+            .with(|conn| {
+                Ok(conn.query_row(
+                    "SELECT COUNT(*) FROM graph_extractions WHERE book_id='b'",
+                    [],
+                    |r| r.get(0),
+                )?)
+            })
+            .expect("count extractions");
+        assert_eq!(extractions, 0, "索引换了语义，旧图抽取缓存也必须清掉");
 
         std::fs::remove_dir_all(&dir).ok();
     }

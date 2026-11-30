@@ -23,12 +23,9 @@ use super::ai::{NOT_CONFIGURED, StreamArgs, blank, emit, replay, run_stream};
 /// Progress of one book's graph build.
 pub const GRAPH_BUILD_EVENT: &str = "graph://build-progress";
 
-#[derive(specta::Type, Debug, Clone, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct GraphProgress {
-    pub done: usize,
-    pub total: usize,
-}
+// The payload is defined next to the accumulator that produces it, so the
+// counts the panel sees are exactly the counts used to build the final report.
+pub use crate::library::graph::GraphProgress;
 
 /// Node and edge counts plus the chat model that would do the extraction.
 #[derive(specta::Type, Debug, Clone, Serialize)]
@@ -60,25 +57,49 @@ pub async fn graph_build(
     let config = ai::config(&state.library)?;
     let client = super::ai::client()?;
     let library = state.library.clone();
+    // Registered before the first call so a stop arriving mid-extraction
+    // reaches the same flag the stream callbacks read.
+    let cancel = state.graph_runs.begin(&book_id);
 
-    let entities = graph::build(&library, &client, &config, &book_id, &|done, total| {
+    let entities = graph::build(&library, &client, &config, &book_id, &cancel, &|progress| {
         // A closed window just stops listening; dropping the event is correct.
-        let _ = app.emit(GRAPH_BUILD_EVENT, GraphProgress { done, total });
+        let _ = app.emit(GRAPH_BUILD_EVENT, progress);
     })
     .await;
+    // Drop the flag before `?` would return: a finished id must not intercept
+    // the next build of the same book.
+    state.graph_runs.end(&book_id);
     match entities {
         Ok(report) => {
             // The last progress event used to report the *entity* count as
             // done/total, which made the bar jump to a number that had nothing
-            // to do with chapters.
+            // to do with chapters. Closing it with the report's own numbers
+            // also makes 100% agree with the toast's fetched/reused/token line.
             let _ = app.emit(
                 GRAPH_BUILD_EVENT,
-                GraphProgress { done: report.chapters, total: report.chapters },
+                GraphProgress {
+                    done: report.chapters,
+                    total: report.chapters,
+                    chapter_idx: None,
+                    reused: report.reused,
+                    usage: report.usage,
+                },
             );
             Ok(report)
         }
         Err(err) => Err(err),
     }
+}
+
+/// `graph.cancel` — asks this book's build to stop.
+///
+/// Fire and forget, like `ai.cancel`: the flag is read by each chapter's stream
+/// callback and by the build loop between chapters. A build that already
+/// finished ignores it, so a late click is not an error.
+#[tauri::command]
+#[specta::specta]
+pub fn graph_cancel(state: State<'_, AppState>, book_id: String) {
+    state.graph_runs.cancel(&book_id);
 }
 
 /// `graph.query` — all entities when `entity` is `null`, otherwise the

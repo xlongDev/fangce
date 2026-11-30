@@ -22,6 +22,10 @@ pub struct AppState {
     /// Same flag-based stop as AI turns: in-flight synthesis finishes, the loop
     /// simply does not start another utterance.
     pub tts_runs: AiRuns,
+    /// Whole-book graph extractions, keyed by book id. Its own table rather
+    /// than `ai_runs`: stopping a chat turn must never stop an extraction, and
+    /// one book only ever has one build in flight.
+    pub graph_runs: AiRuns,
 }
 
 /// One flag per in-flight AI turn, keyed by request id.

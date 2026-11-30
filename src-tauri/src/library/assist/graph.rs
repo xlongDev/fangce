@@ -6,6 +6,7 @@
 //! library holds hundreds of nodes per book, not millions.
 
 use std::collections::HashMap;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use futures_util::StreamExt as _;
 
@@ -14,6 +15,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::ai::AiConfig;
 use crate::ai::chat::{self, ChatMessage, Role, StreamEvent};
+use crate::ai::usage::TokenUsage;
 use crate::db::Library;
 use crate::error::{AppError, AppResult};
 
@@ -28,7 +30,11 @@ const MIN_CHAPTER_CHARS: usize = 40;
 /// for a normal book, which is minutes of a panel that looks stuck. Four at a
 /// time is where the endpoint stops being the only thing happening, without
 /// tripping the rate limits that the free endpoints enforce.
-const CONCURRENCY: usize = 4;
+/// OC Ferry forwards at most four chats at once, and other clients (the
+/// assistant, say) hold some of them. Four parallel extractions filled every
+/// slot and sat there waiting — the progress bar froze at 0/N with no error.
+/// Two leaves room for the others and still overlaps requests.
+const CONCURRENCY: usize = 2;
 
 /// A name longer than this is almost always the model pasting prose instead of
 /// a name, so the merge step drops it.
@@ -65,20 +71,20 @@ pub struct GraphView {
 }
 
 /// Raw extraction payload as the model returns it.
-#[derive(Debug, Default, Deserialize)]
+#[derive(Debug, Default, Clone, Deserialize, Serialize)]
 struct RawExtract {
     entities: Vec<RawEntity>,
     relations: Vec<RawRelation>,
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Clone, Deserialize, Serialize)]
 struct RawEntity {
     name: String,
     #[serde(default)]
     kind: String,
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Clone, Deserialize, Serialize)]
 struct RawRelation {
     subject: String,
     relation: String,
@@ -148,30 +154,92 @@ fn merge(
     }
 }
 
-/// Asks the model to extract one chapter and parses the reply.
+/// Asks the model to extract one chapter, parses the reply and keeps whatever
+/// token counts the provider sent on the last SSE frame.
 async fn extract_chapter(
     client: &reqwest::Client,
     config: &AiConfig,
     content: &str,
-) -> AppResult<RawExtract> {
+    cancelled: &AtomicBool,
+) -> AppResult<(RawExtract, Option<TokenUsage>)> {
     let mut reply = String::new();
+    let mut usage = None;
     chat::stream_chat(
         client,
         config,
         vec![ChatMessage::new(Role::User, build_prompt(content))],
         None,
         &mut |event| {
-            if let StreamEvent::Delta(delta) = event {
-                reply.push_str(&delta);
+            // Returning false drops the response, which closes the connection.
+            // A half-written JSON document is useless, so a stopped chapter is
+            // simply not cached — the next build retries it.
+            if cancelled.load(Ordering::Relaxed) {
+                return false;
             }
-            // Not interruptible: this is a one-shot extraction behind a
-            // "generate the graph" button, and half a JSON document is useless.
+            match event {
+                StreamEvent::Delta(delta) => reply.push_str(&delta),
+                StreamEvent::Usage(counts) => usage = Some(counts),
+                _ => {}
+            }
             true
         },
     )
     .await?;
-    parse_extract(&reply).ok_or_else(|| {
+    if cancelled.load(Ordering::Relaxed) {
+        return Err(AppError::Message("已停止抽取".into()));
+    }
+    let raw = parse_extract(&reply).ok_or_else(|| {
         AppError::Message("模型没有返回可解析的 JSON，换一个更擅长指令跟随的模型再试".into())
+    })?;
+    Ok((raw, usage))
+}
+
+/// Reads the cached extraction of every chapter whose text still matches.
+///
+/// `chars` and `model` are the invalidation keys, the same pair `chapter_summaries`
+/// uses. A row whose chapter has since been re-parsed or whose model changed is
+/// simply absent here and gets extracted again on this build.
+fn cached(library: &Library, book_id: &str, model: &str) -> AppResult<HashMap<usize, RawExtract>> {
+    library.with(|conn| {
+        let mut stmt = conn.prepare(
+            "SELECT e.idx, e.payload FROM graph_extractions e \
+              JOIN chapters c ON c.book_id = e.book_id AND c.idx = e.idx \
+              WHERE e.book_id = ?1 AND e.model = ?2 AND e.chars = c.chars",
+        )?;
+        let mut rows = stmt.query(params![book_id, model])?;
+        let mut out = HashMap::new();
+        while let Some(row) = rows.next()? {
+            let idx = row.get::<_, i64>(0)? as usize;
+            let payload: String = row.get(1)?;
+            // A malformed cache row is a miss, not a reason to fail the build.
+            if let Ok(raw) = serde_json::from_str(&payload) {
+                out.insert(idx, raw);
+            }
+        }
+        Ok(out)
+    })
+}
+
+/// Saves one chapter's raw extraction under the text/model pair that produced
+/// it. A later build with the same pair reuses it instead of paying for a call.
+fn store(
+    library: &Library,
+    book_id: &str,
+    idx: usize,
+    chars: usize,
+    model: &str,
+    raw: &RawExtract,
+) -> AppResult<()> {
+    let payload = serde_json::to_string(raw)?;
+    library.with(|conn| {
+        conn.execute(
+            "INSERT INTO graph_extractions (book_id, idx, chars, model, payload) \
+             VALUES (?1, ?2, ?3, ?4, ?5) \
+             ON CONFLICT (book_id, idx) DO UPDATE SET chars = excluded.chars, \
+             model = excluded.model, payload = excluded.payload",
+            params![book_id, idx as i64, chars as i64, model, payload],
+        )?;
+        Ok(())
     })
 }
 
@@ -209,12 +277,26 @@ fn replace(
     })
 }
 
-/// Builds the graph for one book: extract chapter by chapter, fold, replace.
+/// Live state of one build, emitted after each chapter settles.
 ///
-/// `on_progress` reports `(done, total)` chapter counts. A failed chapter
-/// aborts the build and leaves the previous graph untouched — the replacement
-/// runs only after every chapter succeeded.
-/// What one build produced.
+/// `done/total` count chapters, not entities. With four chapters in flight a
+/// finishing chapter is not a sequential cursor, so the UI says "已完成 N/M 章"
+/// rather than implying the reader walks the book in order.
+#[derive(specta::Type, Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct GraphProgress {
+    pub done: usize,
+    pub total: usize,
+    pub chapter_idx: Option<usize>,
+    /// Cached chapters folded in without a model call — no token cost.
+    pub reused: usize,
+    /// Provider-reported totals so far; `None` must not become a row of zeros.
+    pub usage: Option<TokenUsage>,
+}
+
+/// What one build produced. A chapter that fails is counted and skipped rather
+/// than aborting the build, so one bad reply cannot throw away every chapter
+/// that already succeeded.
 #[derive(specta::Type, Debug, Clone, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct GraphBuildReport {
@@ -225,6 +307,16 @@ pub struct GraphBuildReport {
     /// than shipping a quietly incomplete graph.
     pub skipped: usize,
     pub chapters: usize,
+    /// Chapters answered from the local cache — no model call, no token cost.
+    pub reused: usize,
+    /// Chapters that actually went to the model this time.
+    pub fetched: usize,
+    /// Sum of what the provider reported. `None` when it reports nothing; the
+    /// frontend must not turn that into a row of zeros.
+    pub usage: Option<TokenUsage>,
+    /// The reader stopped the run. Nothing was written over the stored graph;
+    /// chapters that finished are cached and need no second call.
+    pub cancelled: bool,
 }
 
 pub async fn build(
@@ -232,7 +324,8 @@ pub async fn build(
     client: &reqwest::Client,
     config: &AiConfig,
     book_id: &str,
-    on_progress: &(dyn Fn(usize, usize) + Send + Sync),
+    cancelled: &AtomicBool,
+    on_progress: &(dyn Fn(GraphProgress) + Send + Sync),
 ) -> AppResult<GraphBuildReport> {
     if !crate::ai::is_ready(config) {
         return Err(AppError::InvalidArgument(
@@ -244,13 +337,17 @@ pub async fn build(
     // exist but are empty, and a graph over nothing is an empty graph.
     crate::library::chapters::ensure_text(library, book_id)?;
 
-    let chapters: Vec<(usize, String)> = library.with(|conn| {
-        let mut stmt =
-            conn.prepare("SELECT idx, content FROM chapters WHERE book_id = ?1 ORDER BY idx")?;
+    let chapters: Vec<(usize, String, usize)> = library.with(|conn| {
+        let mut stmt = conn
+            .prepare("SELECT idx, content, chars FROM chapters WHERE book_id = ?1 ORDER BY idx")?;
         let mut rows = stmt.query(params![book_id])?;
         let mut out = Vec::new();
         while let Some(row) = rows.next()? {
-            out.push((row.get::<_, i64>(0)? as usize, row.get::<_, String>(1)?));
+            out.push((
+                row.get::<_, i64>(0)? as usize,
+                row.get::<_, String>(1)?,
+                row.get::<_, i64>(2)? as usize,
+            ));
         }
         Ok(out)
     })?;
@@ -258,6 +355,8 @@ pub async fn build(
         return Err(AppError::InvalidArgument("这本书没有正文，无法抽取".into()));
     }
 
+    let model = config.model.trim().to_string();
+    let reuse = cached(library, book_id, &model)?;
     let total = chapters.len();
     let mut entity_totals: HashMap<String, (String, usize)> = HashMap::new();
     let mut relation_totals: HashMap<(String, String, String), (String, usize)> = HashMap::new();
@@ -265,41 +364,100 @@ pub async fn build(
     // One bad reply used to abort the build, throwing away every chapter that
     // had already been extracted — which is why a 76-chapter book never got
     // past chapter 2. A chapter that fails is now counted and skipped, and the
-    // report says how many.
+    // report says how many. A chapter already cached under this model and this
+    // exact text is folded in without a call.
     let mut stream = futures_util::stream::iter(chapters)
-        .map(|(idx, content)| async move {
-            if content.trim().chars().count() < MIN_CHAPTER_CHARS {
-                return (idx, None);
+        .map(|(idx, content, chars)| {
+            let cached_raw = reuse.get(&idx).cloned();
+            async move {
+                if content.trim().chars().count() < MIN_CHAPTER_CHARS {
+                    return (idx, None);
+                }
+                if let Some(raw) = cached_raw {
+                    return (idx, Some(Ok((idx, chars, raw, None, true))));
+                }
+                let outcome = extract_chapter(client, config, &content, cancelled)
+                    .await
+                    .map(|(raw, usage)| (idx, chars, raw, usage, false));
+                (idx, Some(outcome))
             }
-            (idx, Some(extract_chapter(client, config, &content).await))
         })
         .buffer_unordered(CONCURRENCY);
 
     let mut extracted = 0usize;
     let mut skipped = 0usize;
     let mut last_error: Option<AppError> = None;
-    let mut done = 0usize;
-    while let Some((idx, result)) = stream.next().await {
+    // One object is both the accumulator and the event payload: the panel can
+    // show cache hits and token cost as they happen instead of learning them
+    // in a toast after the fact.
+    let mut progress = GraphProgress { done: 0, total, chapter_idx: None, reused: 0, usage: None };
+    // Say the chapter count up front. Otherwise the panel cannot show "0/N"
+    // until the slowest of the first four concurrent replies has finished —
+    // the exact stretch where a reader thinks nothing happened.
+    on_progress(progress.clone());
+    while let Some((_, result)) = stream.next().await {
+        // The stop can land while four calls are in flight; once it is set no
+        // further chapter is folded in and the loop ends after this result.
+        if cancelled.load(Ordering::Relaxed) {
+            break;
+        }
         match result {
             None => {}
-            Some(Ok(raw)) => {
-                merge(&mut entity_totals, &mut relation_totals, raw, idx);
-                extracted += 1;
+            Some(Ok((idx, chars, raw, counts, from_cache))) => {
+                merge(&mut entity_totals, &mut relation_totals, raw.clone(), idx);
+                if from_cache {
+                    progress.reused += 1;
+                } else {
+                    extracted += 1;
+                    if let Some(counts) = counts {
+                        progress.usage = Some(match progress.usage {
+                            Some(acc) => acc.merge(counts),
+                            None => counts,
+                        });
+                    }
+                    // A successful chapter is cached even if a later one fails,
+                    // so the next build only pays for the ones that failed.
+                    if let Err(err) = store(library, book_id, idx, chars, &model, &raw) {
+                        tracing::warn!(idx, error = %err, "这一章的抽取结果没能缓存");
+                    }
+                }
+                progress.chapter_idx = Some(idx);
             }
             Some(Err(err)) => {
+                // A stopped chapter fails to parse by definition; do not
+                // report it as a bad model reply.
+                if cancelled.load(Ordering::Relaxed) {
+                    break;
+                }
                 skipped += 1;
-                tracing::warn!(idx, error = %err, "这一章没抽出来，跳过");
+                tracing::warn!(error = %err, "这一章没抽出来，跳过");
                 last_error = Some(err);
             }
         }
-        done += 1;
-        on_progress(done, total);
+        progress.done += 1;
+        on_progress(progress.clone());
+    }
+
+    // A stopped run must never write a partial graph over a good one. Chapters
+    // that did finish are already cached, so the next build only pays for the
+    // ones that were interrupted.
+    if cancelled.load(Ordering::Relaxed) {
+        return Ok(GraphBuildReport {
+            entities: 0,
+            relations: 0,
+            skipped,
+            chapters: total,
+            reused: progress.reused,
+            fetched: extracted,
+            usage: progress.usage,
+            cancelled: true,
+        });
     }
 
     // Nothing at all came back: the endpoint is wrong, the key is wrong, or the
     // model cannot follow instructions. Writing an empty graph over a good one
     // would be the worst possible outcome, so this is an error.
-    if extracted == 0 {
+    if extracted + progress.reused == 0 {
         return Err(last_error.unwrap_or_else(|| {
             AppError::Message("这本书没有可抽取的正文，检查章节是否已解析".into())
         }));
@@ -334,6 +492,10 @@ pub async fn build(
         relations: relations.len(),
         skipped,
         chapters: total,
+        reused: progress.reused,
+        fetched: extracted,
+        usage: progress.usage,
+        cancelled: false,
     })
 }
 
@@ -501,6 +663,7 @@ pub fn query(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::ai::test_support::{answer, direct_client, mock_chat, sse};
     use crate::db::Layout;
     use crate::document::fixture;
 
@@ -529,10 +692,75 @@ mod tests {
         }
     }
 
+    impl Harness {
+        fn add_chapter(&self, idx: usize, content: &str) {
+            self.library
+                .with(|conn| {
+                    conn.execute(
+                        "INSERT INTO chapters (book_id, idx, title, content, chars) \
+                         VALUES ('b', ?1, ?2, ?3, ?4)",
+                        params![
+                            idx as i64,
+                            format!("第 {idx} 章"),
+                            content,
+                            content.chars().count() as i64
+                        ],
+                    )?;
+                    Ok(())
+                })
+                .expect("chapter");
+        }
+    }
+
     impl Drop for Harness {
         fn drop(&mut self) {
             std::fs::remove_dir_all(&self.dir).ok();
         }
+    }
+
+    fn extraction(name: &str) -> String {
+        format!("{{\"entities\":[{{\"name\":\"{name}\",\"kind\":\"人物\"}}],\"relations\":[]}}")
+    }
+
+    /// A streamed reply carrying both the extraction JSON and a usage frame,
+    /// so the report's token counts can be asserted without a real provider.
+    fn reply_with_usage(json: &str, input: u32, output: u32) -> String {
+        sse(&[
+            &serde_json::json!({"choices":[{"delta":{"content":json}}]}).to_string(),
+            &serde_json::json!({"choices":[],"usage":{"prompt_tokens":input,"completion_tokens":output}})
+                .to_string(),
+        ])
+    }
+
+    fn build_with(harness: &Harness, config: &AiConfig) -> AppResult<GraphBuildReport> {
+        let cancel = AtomicBool::new(false);
+        let client = direct_client();
+        tauri::async_runtime::block_on(build(
+            &harness.library,
+            &client,
+            config,
+            "b",
+            &cancel,
+            &|_| {},
+        ))
+    }
+
+    /// Same run, but keeps the events the panel would paint while it waits.
+    fn build_collecting(harness: &Harness, config: &AiConfig) -> AppResult<Vec<GraphProgress>> {
+        let cancel = AtomicBool::new(false);
+        let client = direct_client();
+        let events = std::sync::Mutex::new(Vec::new());
+        tauri::async_runtime::block_on(build(
+            &harness.library,
+            &client,
+            config,
+            "b",
+            &cancel,
+            &|p| {
+                events.lock().expect("lock").push(p);
+            },
+        ))?;
+        Ok(events.into_inner().expect("events"))
     }
 
     fn extract(text: &str) -> RawExtract {
@@ -707,6 +935,196 @@ mod tests {
         let view = harness.library.with(|conn| query(conn, "b", None, None)).expect("query");
         assert_eq!(count, 205);
         assert_eq!(view.entities.len(), count, "列表必须和顶部计数一致");
+    }
+
+    #[test]
+    fn a_second_build_reuses_chapters_without_calling_the_model() {
+        // Re-extracting an unchanged book used to pay for every chapter again.
+        // The cached reply is folded in instead, and the report says so.
+        let harness = Harness::new("graph-cache-hit");
+        harness.add_chapter(0, &"林黛玉走进大观园。".repeat(20));
+        harness.add_chapter(1, &"贾宝玉随后到来。".repeat(20));
+        let mock = mock_chat(vec![
+            reply_with_usage(&extraction("林黛玉"), 100, 20),
+            reply_with_usage(&extraction("贾宝玉"), 100, 20),
+        ]);
+        let config = AiConfig { base_url: mock.base_url.clone(), ..AiConfig::default() };
+        let first = build_with(&harness, &config).expect("first build");
+        assert_eq!((first.fetched, first.reused), (2, 0));
+        assert_eq!(first.usage, Some(TokenUsage { input: 200, cached: 0, output: 40 }));
+
+        // The second build has no replies scripted at all: any model call here
+        // would fail, so a clean result proves the cache was used.
+        let second = build_with(&harness, &config).expect("second build");
+        assert_eq!((second.fetched, second.reused), (0, 2));
+        assert_eq!(second.usage, None, "命中缓存不该报 token");
+        assert_eq!(second.entities, first.entities);
+        assert_eq!(second.relations, first.relations);
+    }
+
+    #[test]
+    fn progress_events_carry_running_reuse_and_token_counts() {
+        // The panel used to learn only done/total. Cache hits and token cost
+        // arrived in a toast after the run, so a 0→N jump looked like a bug.
+        let harness = Harness::new("graph-progress");
+        harness.add_chapter(0, &"林黛玉走进大观园。".repeat(20));
+        harness.add_chapter(1, &"贾宝玉随后到来。".repeat(20));
+        let mock = mock_chat(vec![
+            reply_with_usage(&extraction("林黛玉"), 100, 20),
+            reply_with_usage(&extraction("贾宝玉"), 200, 30),
+        ]);
+        let config = AiConfig { base_url: mock.base_url.clone(), ..AiConfig::default() };
+
+        let first = build_collecting(&harness, &config).expect("first build");
+        // One event before any call, then one per settled chapter.
+        assert_eq!(first.len(), 3);
+        assert_eq!((first[0].done, first[0].total), (0, 2));
+        let last = first.last().expect("event");
+        assert_eq!((last.done, last.total, last.reused), (2, 2, 0));
+        assert_eq!(last.usage, Some(TokenUsage { input: 300, cached: 0, output: 50 }));
+        assert!(first[1..].iter().all(|p| p.chapter_idx.is_some()));
+
+        // Rebuild: every chapter is cached. The panel can say "复用 2 章"
+        // before the run ends, and must not turn unknown cost into zeros.
+        let second = build_collecting(&harness, &config).expect("second build");
+        let last = second.last().expect("event");
+        assert_eq!((last.done, last.total, last.reused), (2, 2, 2));
+        assert_eq!(last.usage, None);
+    }
+
+    #[test]
+    fn cancelling_keeps_the_old_graph_and_only_pays_for_unfinished_chapters() {
+        // A stopped run used to be impossible; now it must not write a partial
+        // graph over a good one, and must not throw away what already finished.
+        let harness = Harness::new("graph-cancel");
+        harness.add_chapter(0, &"林黛玉走进大观园。".repeat(20));
+        harness.add_chapter(1, &"贾宝玉随后到来。".repeat(20));
+        harness.add_chapter(2, &"薛宝钗也来了。".repeat(20));
+        let script = || {
+            mock_chat(vec![
+                reply_with_usage(&extraction("林黛玉"), 100, 20),
+                reply_with_usage(&extraction("贾宝玉"), 100, 20),
+                reply_with_usage(&extraction("薛宝钗"), 100, 20),
+            ])
+        };
+        let first = script();
+        let config = AiConfig { base_url: first.base_url.clone(), ..AiConfig::default() };
+        build_with(&harness, &config).expect("first build");
+        let (before, _) = harness.library.with(|conn| counts(conn, "b")).expect("counts");
+        assert!(before > 0);
+
+        // Invalidate the cache so the stopped run really goes to the model.
+        harness
+            .library
+            .with(|conn| {
+                conn.execute("DELETE FROM graph_extractions WHERE book_id = 'b'", [])?;
+                Ok(())
+            })
+            .expect("drop cache");
+
+        let second = script();
+        let config = AiConfig { base_url: second.base_url.clone(), ..AiConfig::default() };
+        let cancel = std::sync::Arc::new(AtomicBool::new(false));
+        let flag = std::sync::Arc::clone(&cancel);
+        let client = direct_client();
+        let stopped = tauri::async_runtime::block_on(build(
+            &harness.library,
+            &client,
+            &config,
+            "b",
+            cancel.as_ref(),
+            &|p| {
+                if p.done == 1 {
+                    flag.store(true, Ordering::Relaxed);
+                }
+            },
+        ))
+        .expect("stopped build");
+        assert!(stopped.cancelled);
+        let (after, _) = harness.library.with(|conn| counts(conn, "b")).expect("counts");
+        assert_eq!(after, before, "被停掉的半截图谱不能覆盖旧图");
+
+        let cached = harness
+            .library
+            .with(|conn| {
+                Ok(conn.query_row(
+                    "SELECT COUNT(*) FROM graph_extractions WHERE book_id = 'b'",
+                    [],
+                    |row| row.get::<_, i64>(0),
+                )?)
+            })
+            .expect("cached chapters");
+        assert!((1..3).contains(&cached), "完成的章留缓存，没跑的章不缓存：{cached}");
+
+        // Resuming pays only for the chapters that were interrupted.
+        let third = script();
+        let config = AiConfig { base_url: third.base_url.clone(), ..AiConfig::default() };
+        let resumed = build_with(&harness, &config).expect("resume");
+        assert!(!resumed.cancelled);
+        assert_eq!(resumed.reused as i64, cached, "下一轮只补没跑完的章");
+    }
+
+    #[test]
+    fn a_failed_chapter_is_not_cached_and_is_retried_on_the_next_build() {
+        // A chapter that failed used to stay failed forever unless the reader
+        // forced a full rebuild and paid for every other chapter again.
+        let harness = Harness::new("graph-cache-retry");
+        harness.add_chapter(0, &"正文第一章，反复出现的人与事。".repeat(20));
+        let bad = AiConfig {
+            base_url: mock_chat(vec![answer("模型没听话")]).base_url.clone(),
+            ..AiConfig::default()
+        };
+        let failed = build_with(&harness, &bad).expect_err("这一章应当解析失败");
+        assert!(failed.to_string().contains("可解析"), "{failed}");
+
+        let mock = mock_chat(vec![reply_with_usage(&extraction("辛克莱"), 50, 10)]);
+        let good = AiConfig { base_url: mock.base_url.clone(), ..AiConfig::default() };
+        let report = build_with(&harness, &good).expect("retry");
+        assert_eq!((report.fetched, report.reused, report.skipped), (1, 0, 0));
+        assert_eq!(mock.count(), 1);
+    }
+
+    #[test]
+    fn changing_text_or_model_invalidates_the_cached_chapter() {
+        // Both halves of the key matter: new text means old entities are stale,
+        // and a new model would extract differently from the same text.
+        let harness = Harness::new("graph-cache-invalidation");
+        harness.add_chapter(0, &"旧版本的正文，人物在此登场。".repeat(20));
+        let first_mock = mock_chat(vec![reply_with_usage(&extraction("旧人物"), 10, 5)]);
+        let first_config = AiConfig {
+            base_url: first_mock.base_url.clone(),
+            model: "model-a".into(),
+            ..AiConfig::default()
+        };
+        build_with(&harness, &first_config).expect("first build");
+
+        harness
+            .library
+            .with(|conn| {
+                conn.execute(
+                    "UPDATE chapters SET content = ?1, chars = ?2 WHERE book_id = 'b' AND idx = 0",
+                    params!["新版本的正文，另一个人物登场。".repeat(20), 800i64],
+                )?;
+                Ok(())
+            })
+            .expect("rewrite chapter");
+        let text_mock = mock_chat(vec![reply_with_usage(&extraction("新人物"), 10, 5)]);
+        let text_config = AiConfig {
+            base_url: text_mock.base_url.clone(),
+            model: "model-a".into(),
+            ..AiConfig::default()
+        };
+        let changed = build_with(&harness, &text_config).expect("text changed");
+        assert_eq!((changed.fetched, changed.reused), (1, 0), "正文变了必须重抽");
+
+        let model_mock = mock_chat(vec![reply_with_usage(&extraction("另一模型"), 10, 5)]);
+        let model_config = AiConfig {
+            base_url: model_mock.base_url.clone(),
+            model: "model-b".into(),
+            ..AiConfig::default()
+        };
+        let switched = build_with(&harness, &model_config).expect("model changed");
+        assert_eq!((switched.fetched, switched.reused), (1, 0), "换模型必须重抽");
     }
 
     #[test]

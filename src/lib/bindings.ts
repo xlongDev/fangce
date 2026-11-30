@@ -809,7 +809,16 @@ export const commands = {
    *  replaces the book's graph. Progress arrives on [`GRAPH_BUILD_EVENT`].
    */
   graphBuild: (bookId: string, options?: InvokeOptions) =>
-    __TAURI_INVOKE<GraphBuildReport>("graph_build", { bookId }, options),
+    __TAURI_INVOKE<GraphBuildReport_Serialize>("graph_build", { bookId }, options),
+  /**
+   *  `graph.cancel` — asks this book's build to stop.
+   *
+   *  Fire and forget, like `ai.cancel`: the flag is read by each chapter's stream
+   *  callback and by the build loop between chapters. A build that already
+   *  finished ignores it, so a late click is not an error.
+   */
+  graphCancel: (bookId: string, options?: InvokeOptions) =>
+    __TAURI_INVOKE<void>("graph_cancel", { bookId }, options),
   /**
    *  `summary.list` — every chapter up to the reader's position, with whatever
    *  summary exists.
@@ -3186,14 +3195,18 @@ export type Font_Serialize = {
 };
 
 /**
- *  Builds the graph for one book: extract chapter by chapter, fold, replace.
- *
- *  `on_progress` reports `(done, total)` chapter counts. A failed chapter
- *  aborts the build and leaves the previous graph untouched — the replacement
- *  runs only after every chapter succeeded.
- *  What one build produced.
+ *  What one build produced. A chapter that fails is counted and skipped rather
+ *  than aborting the build, so one bad reply cannot throw away every chapter
+ *  that already succeeded.
  */
-export type GraphBuildReport = {
+export type GraphBuildReport = GraphBuildReport_Serialize | GraphBuildReport_Deserialize;
+
+/**
+ *  What one build produced. A chapter that fails is counted and skipped rather
+ *  than aborting the build, so one bad reply cannot throw away every chapter
+ *  that already succeeded.
+ */
+export type GraphBuildReport_Deserialize = {
   entities: number;
   relations: number;
   /**
@@ -3203,6 +3216,51 @@ export type GraphBuildReport = {
    */
   skipped: number;
   chapters: number;
+  /**  Chapters answered from the local cache — no model call, no token cost. */
+  reused: number;
+  /**  Chapters that actually went to the model this time. */
+  fetched: number;
+  /**
+   *  Sum of what the provider reported. `None` when it reports nothing; the
+   *  frontend must not turn that into a row of zeros.
+   */
+  usage?: TokenUsage | null;
+  /**
+   *  The reader stopped the run. Nothing was written over the stored graph;
+   *  chapters that finished are cached and need no second call.
+   */
+  cancelled: boolean;
+};
+
+/**
+ *  What one build produced. A chapter that fails is counted and skipped rather
+ *  than aborting the build, so one bad reply cannot throw away every chapter
+ *  that already succeeded.
+ */
+export type GraphBuildReport_Serialize = {
+  entities: number;
+  relations: number;
+  /**
+   *  Chapters whose reply could not be parsed. Non-zero means the graph is
+   *  thinner than the book for those chapters — worth saying out loud rather
+   *  than shipping a quietly incomplete graph.
+   */
+  skipped: number;
+  chapters: number;
+  /**  Chapters answered from the local cache — no model call, no token cost. */
+  reused: number;
+  /**  Chapters that actually went to the model this time. */
+  fetched: number;
+  /**
+   *  Sum of what the provider reported. `None` when it reports nothing; the
+   *  frontend must not turn that into a row of zeros.
+   */
+  usage: TokenUsage | null;
+  /**
+   *  The reader stopped the run. Nothing was written over the stored graph;
+   *  chapters that finished are cached and need no second call.
+   */
+  cancelled: boolean;
 };
 
 /**  One extracted entity. */
@@ -3212,9 +3270,47 @@ export type GraphEntity = {
   mentions: number;
 };
 
-export type GraphProgress = {
+/**
+ *  Live state of one build, emitted after each chapter settles.
+ *
+ *  `done/total` count chapters, not entities. With four chapters in flight a
+ *  finishing chapter is not a sequential cursor, so the UI says "已完成 N/M 章"
+ *  rather than implying the reader walks the book in order.
+ */
+export type GraphProgress = GraphProgress_Serialize | GraphProgress_Deserialize;
+
+/**
+ *  Live state of one build, emitted after each chapter settles.
+ *
+ *  `done/total` count chapters, not entities. With four chapters in flight a
+ *  finishing chapter is not a sequential cursor, so the UI says "已完成 N/M 章"
+ *  rather than implying the reader walks the book in order.
+ */
+export type GraphProgress_Deserialize = {
   done: number;
   total: number;
+  chapterIdx?: number | null;
+  /**  Cached chapters folded in without a model call — no token cost. */
+  reused: number;
+  /**  Provider-reported totals so far; `None` must not become a row of zeros. */
+  usage?: TokenUsage | null;
+};
+
+/**
+ *  Live state of one build, emitted after each chapter settles.
+ *
+ *  `done/total` count chapters, not entities. With four chapters in flight a
+ *  finishing chapter is not a sequential cursor, so the UI says "已完成 N/M 章"
+ *  rather than implying the reader walks the book in order.
+ */
+export type GraphProgress_Serialize = {
+  done: number;
+  total: number;
+  chapterIdx: number | null;
+  /**  Cached chapters folded in without a model call — no token cost. */
+  reused: number;
+  /**  Provider-reported totals so far; `None` must not become a row of zeros. */
+  usage: TokenUsage | null;
 };
 
 /**  One extracted relation, anchored to the chapter it first appeared in. */

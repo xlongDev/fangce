@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useCallback, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 
 import { desktopQuery, ipc, onGraphProgress } from "@/lib/ipc";
@@ -151,15 +151,32 @@ export function useGraphBuild(bookId: string) {
   const build = useMutation({
     mutationFn: () => ipc.graphBuild(bookId),
     onSuccess: (report) => {
+      // A stopped run is neither a success nor an error: the stored graph is
+      // untouched and the chapters that finished are cached. Saying that out
+      // loud is what makes 停止 safe to press.
+      if (report.cancelled) {
+        const done = report.fetched + report.reused;
+        showToast(
+          "success",
+          done > 0
+            ? `已停止抽取 · ${done} 章的结果已缓存，下次继续只补剩余`
+            : "已停止抽取，旧图谱保持不变",
+        );
+        return;
+      }
       // A chapter whose reply could not be parsed is skipped rather than
       // aborting the build, so the graph can be thinner than the book. Saying
       // so is the difference between a partial answer and a wrong one.
-      if (report.skipped > 0) {
-        showToast(
-          "error",
-          `${report.chapters} 章里有 ${report.skipped} 章没能抽出来，图谱会偏薄。换一个更擅长按格式输出的模型可以补上。`,
-        );
-      }
+      const cost = report.usage
+        ? ` · 输入 ${report.usage.input.toLocaleString()} / 输出 ${report.usage.output.toLocaleString()} token`
+        : "";
+      const chapters = `新抽 ${report.fetched} 章 · 复用 ${report.reused} 章`;
+      showToast(
+        report.skipped > 0 ? "error" : "success",
+        report.skipped > 0
+          ? `${report.chapters} 章里有 ${report.skipped} 章没能抽出来，图谱会偏薄。${chapters}${cost}`
+          : `图谱抽取完成：${chapters}${cost}`,
+      );
     },
     onSettled: () => {
       setProgress(null);
@@ -167,5 +184,12 @@ export function useGraphBuild(bookId: string) {
     },
   });
 
-  return { build, progress };
+  const cancel = useCallback(() => {
+    // Fire and forget, like every other stop in the app: the build returns a
+    // cancelled report and the panel clears when the mutation settles. A late
+    // click after it already finished simply reaches nothing.
+    void ipc.graphCancel(bookId).catch(() => {});
+  }, [bookId]);
+
+  return { build, progress, cancel };
 }

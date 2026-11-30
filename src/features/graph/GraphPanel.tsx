@@ -8,7 +8,7 @@ import { useAiChat, useAiConfig } from "@/hooks/useAi";
 import { useCharacterBio, useGraphBuild, useGraphQuery, useGraphStatus } from "@/hooks/useGraph";
 import { PortraitCard } from "@/features/graph/PortraitCard";
 import { neighbors } from "@/features/graph/neighbors";
-import type { GraphEntity, GraphRelation } from "@/types/ipc";
+import type { GraphEntity, GraphProgress, GraphRelation } from "@/types/ipc";
 
 /** The kinds the extractor is asked for, in the order a reader looks for them.
  *
@@ -44,6 +44,43 @@ function groupByKind(entities: GraphEntity[]): { kind: string; items: GraphEntit
   return [...buckets.entries()]
     .map(([kind, items]) => ({ kind, items }))
     .toSorted((a, b) => rankOf(a.kind) - rankOf(b.kind) || a.kind.localeCompare(b.kind, "zh"));
+}
+
+/**
+ * Live build state. `null` means the first event has not arrived yet — the
+ * button has already flipped to 抽取中, but Rust is still reading chapters and
+ * four concurrent calls have to finish before anything is emitted. A bare
+ * "0/N" there reads as a stalled bar; "正在准备抽取…" says what is happening.
+ */
+function BuildProgressLine({ progress }: { progress: GraphProgress | null }) {
+  const percent =
+    progress && progress.total > 0 ? Math.round((progress.done / progress.total) * 100) : 0;
+  const parts: string[] = [];
+  if (progress) {
+    parts.push(`已完成 ${progress.done}/${progress.total} 章`);
+    if (progress.reused > 0) parts.push(`复用 ${progress.reused} 章`);
+    if (progress.usage) parts.push(`输入 ${progress.usage.input.toLocaleString()} token`);
+  }
+
+  return (
+    <div className="w-full">
+      <div className="text-text-3 mb-1.5 flex items-baseline justify-between gap-2 text-[11.5px]">
+        <span className="truncate">{parts.join(" · ") || "正在准备抽取…"}</span>
+        {progress && progress.total > 0 && (
+          <span className="shrink-0 tabular-nums">{percent}%</span>
+        )}
+      </div>
+      <progress
+        className="progress-round"
+        value={percent}
+        max={100}
+        aria-label="图谱抽取进度"
+        // Four chapters run at once, so "第 N 章" is not a cursor — but naming
+        // the one that just settled explains why the count can jump by four.
+        title={progress?.chapterIdx != null ? `刚完成第 ${progress.chapterIdx + 1} 章` : undefined}
+      />
+    </div>
+  );
 }
 
 /** The knowledge-graph drawer: build it, browse entities, follow relations. */
@@ -104,18 +141,15 @@ export function GraphPanel({
         <p className="text-text-3 mt-1.5 text-[12.5px] leading-relaxed">
           点下面开始抽取：AI 会逐章读取正文，整理人物、地点与它们之间的关系。
         </p>
-        <div className="mt-4 flex flex-col items-center gap-2">
+        <div className="mx-auto mt-4 flex w-[140px] flex-col items-center gap-2.5">
           <button
             type="button"
-            disabled={building}
-            onClick={() => build.build.mutate()}
-            className="glass-liquid text-accent focus-visible:focus-ring rounded-full px-4 py-1.5 text-xs font-medium transition-opacity hover:opacity-90 disabled:opacity-50"
+            onClick={() => (building ? build.cancel() : build.build.mutate())}
+            className="glass-liquid text-accent focus-visible:focus-ring w-full rounded-full px-4 py-1.5 text-xs font-medium transition-opacity hover:opacity-90"
           >
-            {building && build.progress
-              ? `抽取中 ${build.progress.done}/${build.progress.total} 章`
-              : "抽取全书"}
+            {building ? "停止" : "抽取全书"}
           </button>
-          {building && !build.progress && <p className="text-text-3 text-[12px]">正在读取章节…</p>}
+          {building && <BuildProgressLine progress={build.progress} />}
         </div>
       </div>
     );
@@ -227,10 +261,10 @@ export function GraphPanel({
 
   return (
     <div className="flex min-h-0 flex-1 flex-col">
-      {building && build.progress && (
-        <p className="text-text-3 border-hairline border-b px-4 py-2 text-[12px]">
-          重新抽取中 {build.progress.done}/{build.progress.total} 章
-        </p>
+      {building && (
+        <div className="border-hairline border-b px-4 py-2">
+          <BuildProgressLine progress={build.progress} />
+        </div>
       )}
       <div className="border-hairline shrink-0 border-b px-4 py-2.5">
         <div className="mb-2 flex items-center justify-between">
@@ -239,11 +273,10 @@ export function GraphPanel({
           </p>
           <button
             type="button"
-            disabled={building}
-            onClick={() => build.build.mutate()}
-            className="focus-visible:focus-ring text-text-3 hover:text-text-1 shrink-0 text-[12px] transition-colors disabled:opacity-60"
+            onClick={() => (building ? build.cancel() : build.build.mutate())}
+            className="focus-visible:focus-ring text-text-3 hover:text-text-1 shrink-0 text-[12px] transition-colors"
           >
-            {building ? "抽取中…" : "重新抽取"}
+            {building ? "停止" : "重新抽取"}
           </button>
         </div>
         <div className="flex flex-wrap gap-1.5">

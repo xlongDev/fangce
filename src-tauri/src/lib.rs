@@ -253,6 +253,7 @@ pub fn run() -> tauri::Result<()> {
             commands::rag::rag_clear_book,
             commands::graph::graph_status,
             commands::graph::graph_build,
+            commands::graph::graph_cancel,
             commands::summary::chapter_summaries,
             commands::summary::chapter_summary_build,
             commands::summary::chapter_brief,
@@ -356,6 +357,7 @@ pub fn run() -> tauri::Result<()> {
                     library,
                     ai_runs: Default::default(),
                     tts_runs: Default::default(),
+                    graph_runs: Default::default(),
                 });
 
                 // Last, because it is the one piece of the shell that can be
@@ -589,6 +591,7 @@ mod specta_bindings {
                 commands::font::font_delete,
                 commands::graph::graph_status,
                 commands::graph::graph_build,
+                commands::graph::graph_cancel,
                 commands::summary::chapter_summaries,
                 commands::summary::chapter_summary_build,
                 commands::summary::chapter_brief,

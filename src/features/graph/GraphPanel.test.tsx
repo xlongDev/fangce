@@ -18,7 +18,11 @@ const { graph } = vi.hoisted(() => ({
     detail: { isPending: false, data: { entities: [], relations: [] } as GraphView },
     spoilerSafe: false as boolean,
     lastMaxChapter: null as number | null,
-    build: { build: { isPending: false, mutate: vi.fn() }, progress: null as unknown },
+    build: {
+      build: { isPending: false, mutate: vi.fn() },
+      progress: null as unknown,
+      cancel: vi.fn(),
+    },
     bio: { data: null as string | null },
     chat: {
       text: "",
@@ -294,5 +298,59 @@ describe("GraphPanel", () => {
     await user.click(screen.getByRole("button", { name: /林昭/ }));
     expect(screen.getByText(/防剧透已开启，只显示第 1–3 章的关系/)).toBeTruthy();
     graph.spoilerSafe = false;
+  });
+
+  it("shows an immediate preparing state before the first progress event", () => {
+    // The button flips synchronously, but Rust emits nothing until four
+    // concurrent chapter calls have settled. A bare grey line read as stalled.
+    graph.status.data = { entities: 0, relations: 0, model: "m" };
+    graph.build.build.isPending = true;
+    graph.build.progress = null;
+    mount();
+
+    expect(screen.getByText("正在准备抽取…")).toBeTruthy();
+    expect(screen.getByRole("progressbar")).toBeTruthy();
+    expect(screen.queryByText("正在读取章节…")).toBeNull();
+
+    graph.build.build.isPending = false;
+  });
+
+  it("names what the bar counts: chapters, cache hits and token cost", () => {
+    graph.status.data = { entities: 4, relations: 2, model: "m" };
+    graph.view.data = { entities: [], relations: [] };
+    graph.build.build.isPending = true;
+    graph.build.progress = {
+      done: 3,
+      total: 11,
+      chapterIdx: 7,
+      reused: 2,
+      usage: { input: 12000, cached: 0, output: 400 },
+    };
+    mount();
+
+    expect(screen.getByText(/已完成 3\/11 章 · 复用 2 章 · 输入 12,000 token/)).toBeTruthy();
+    expect((screen.getByRole("progressbar") as HTMLProgressElement).value).toBe(27);
+    expect(screen.getByTitle("刚完成第 8 章")).toBeTruthy();
+
+    graph.build.build.isPending = false;
+    graph.build.progress = null;
+  });
+
+  it("offers a working stop button instead of a dead disabled one", async () => {
+    // Stopping used to be impossible: the button went disabled while a build
+    // ran, so the only way out was closing the panel and leaving the calls.
+    const user = userEvent.setup();
+    graph.build.cancel.mockClear();
+    graph.build.build.mutate.mockClear();
+    graph.status.data = { entities: 0, relations: 0, model: "m" };
+    graph.build.build.isPending = true;
+    graph.build.progress = null;
+    mount();
+
+    await user.click(screen.getByRole("button", { name: "停止" }));
+
+    expect(graph.build.cancel).toHaveBeenCalled();
+    expect(graph.build.build.mutate).not.toHaveBeenCalled();
+    graph.build.build.isPending = false;
   });
 });

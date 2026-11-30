@@ -756,6 +756,26 @@ CREATE TABLE metadata_sources (
 );
 "#,
     },
+    Migration {
+        version: 29,
+        name: "graph_extractions",
+        // Per-chapter extraction, so "re-extract" only pays for chapters that
+        // changed or failed. `chars` and `model` are the same cheap invalidation
+        // keys `chapter_summaries` uses: a re-imported chapter has new text, and
+        // a different model would produce a different graph. The payload is the
+        // raw JSON the model replied with, kept whole so merging stays a single
+        // code path whether a chapter came from the cache or the model.
+        sql: r#"
+CREATE TABLE graph_extractions (
+  book_id TEXT NOT NULL REFERENCES books (id) ON DELETE CASCADE,
+  idx     INTEGER NOT NULL,
+  chars   INTEGER NOT NULL,
+  model   TEXT NOT NULL,
+  payload TEXT NOT NULL,
+  PRIMARY KEY (book_id, idx)
+);
+"#,
+    },
 ];
 
 /// Applies every pending migration and returns the resulting schema version.
