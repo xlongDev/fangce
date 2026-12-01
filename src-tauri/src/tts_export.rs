@@ -89,6 +89,9 @@ pub struct AudiobookExportSummary {
     /// The directory that now holds the chapter MP3s and the manifest.
     pub path: String,
     pub chapters: usize,
+    /// Bytes of the chapter MP3s actually on disk, summed from the manifest.
+    /// No directory scan: resume/skip chapters are already counted there.
+    pub bytes: u64,
     pub skipped: usize,
     pub cancelled: bool,
 }
@@ -477,6 +480,7 @@ where
         book_id: book_id.to_string(),
         path: dir.to_string_lossy().into_owned(),
         chapters,
+        bytes: manifest.chapters.iter().map(|entry| entry.bytes as u64).sum(),
         skipped,
         cancelled: stopped,
     })
@@ -675,6 +679,10 @@ mod tests {
             serde_json::from_slice(&std::fs::read(dir.join(MANIFEST)).expect("saved manifest"))
                 .expect("parse");
         assert_eq!(saved.chapters.len(), 2);
+        assert_eq!(
+            result.bytes,
+            saved.chapters.iter().map(|entry| entry.bytes as u64).sum::<u64>()
+        );
         std::fs::remove_dir_all(&dir).ok();
     }
 

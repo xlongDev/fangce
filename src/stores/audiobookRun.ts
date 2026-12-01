@@ -52,6 +52,8 @@ export interface AudiobookRun extends AudiobookRunRequest {
  *  record; this only saves them from hunting Downloads again. */
 export interface AudiobookLastExport extends AudiobookRunRequest {
   chapters: number;
+  /** Chapter MP3 bytes on disk, summed by Rust from the manifest. */
+  bytes: number;
 }
 
 export type AudiobookBatchPhase =
@@ -64,6 +66,7 @@ export interface AudiobookBatchItem extends AudiobookRunRequest {
   requestId?: string;
   reason?: string;
   chapters?: number;
+  bytes?: number;
 }
 
 export interface AudiobookBatch {
@@ -338,7 +341,9 @@ function beginRun(request: AudiobookRunRequest, ctx: RunContext): void {
         paused,
       );
       if (!summary.cancelled) {
-        useAudiobookRun.setState({ lastExport: { ...request, chapters: summary.chapters } });
+        useAudiobookRun.setState({
+          lastExport: { ...request, chapters: summary.chapters, bytes: summary.bytes },
+        });
       }
       if (
         settleBatchItem(
@@ -346,6 +351,7 @@ function beginRun(request: AudiobookRunRequest, ctx: RunContext): void {
           {
             phase: summary.cancelled ? (paused ? "paused" : "cancelled") : "succeeded",
             chapters: summary.cancelled ? undefined : summary.chapters,
+            bytes: summary.bytes,
           },
           paused,
         )

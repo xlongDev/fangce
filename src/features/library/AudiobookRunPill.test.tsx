@@ -96,6 +96,7 @@ function completed() {
         voice: "zh-CN-YunjianNeural",
         path: "/tmp/audiobooks",
         chapters: 3,
+        bytes: 3 * 1024 * 1024,
       },
     });
   });
@@ -128,7 +129,7 @@ function batchFinished() {
       background: true,
       batch: {
         items: [
-          { ...request, bookId: "b1", phase: "succeeded", chapters: 12 },
+          { ...request, bookId: "b1", phase: "succeeded", chapters: 12, bytes: 4 * 1024 * 1024 },
           { ...request, bookId: "b2", phase: "failed", reason: "Edge 语音请求超时" },
         ],
         next: 2,
@@ -246,7 +247,7 @@ describe("有声书导出的常驻胶囊", () => {
     act(() => useAudiobookRun.setState({ collapsed: false }));
     render(<AudiobookRunPill />);
 
-    expect(screen.getByText(/已完成 3 章/)).toBeTruthy();
+    expect(screen.getByText(/已完成 3 章 · 3.0 MB/)).toBeTruthy();
     await userEvent.click(screen.getByRole("button", { name: "打开文件夹" }));
     expect(reveal).toHaveBeenCalledWith("/tmp/audiobooks", "看见");
 
@@ -310,6 +311,7 @@ describe("有声书导出的常驻胶囊", () => {
     expect(screen.getByText("批量结束")).toBeTruthy();
     expect(screen.getByText("2 / 2 本")).toBeTruthy();
     expect(screen.getByText(/成功 1 本 · 失败 1 本/)).toBeTruthy();
+    expect(screen.getByText(/合计 4.0 MB/)).toBeTruthy();
 
     await userEvent.click(screen.getByRole("button", { name: "查看详情" }));
     expect(navigateTo).toHaveBeenCalledWith("/");

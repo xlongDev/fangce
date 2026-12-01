@@ -4,6 +4,7 @@ import { CaretRight, CheckCircle, SpeakerHigh } from "@phosphor-icons/react";
 import { GlassButton } from "@/components/glass/button";
 import { OverlayPortal } from "@/components/glass/overlay";
 import { navigateTo } from "@/features/command/registerCoreCommands";
+import { formatBytes } from "@/features/library/format";
 import { cn } from "@/lib/cn";
 import { ipc, isDesktopRuntime } from "@/lib/ipc";
 import {
@@ -64,12 +65,17 @@ export function AudiobookRunPill() {
     run !== null && completed && lastExport?.bookId === run.bookId && lastExport.path === run.path
       ? lastExport.chapters
       : null;
+  const byteCount =
+    run !== null && completed && lastExport?.bookId === run.bookId && lastExport.path === run.path
+      ? (lastExport.bytes ?? 0)
+      : 0;
 
   const batchSucceeded = batch?.items.filter((item) => item.phase === "succeeded").length ?? 0;
   const batchFailed = batch?.items.filter((item) => item.phase === "failed").length ?? 0;
   const batchCancelled = batch?.items.filter((item) => item.phase === "cancelled").length ?? 0;
   const batchPaused = batch?.items.filter((item) => item.phase === "paused").length ?? 0;
   const batchDoneCount = batchSucceeded + batchFailed + batchCancelled + batchPaused;
+  const batchBytes = batch?.items.reduce((sum, item) => sum + (item.bytes ?? 0), 0) ?? 0;
   const batchDone = batch?.status === "done";
   const batchCanResume =
     batch !== null &&
@@ -97,14 +103,16 @@ export function AudiobookRunPill() {
         : 0;
   const detail = batch
     ? batchDone
-      ? `成功 ${batchSucceeded} 本 · 失败 ${batchFailed} 本 · 暂停 ${batchPaused} 本 · 已停止 ${batchCancelled} 本`
+      ? `成功 ${batchSucceeded} 本 · 失败 ${batchFailed} 本 · 暂停 ${batchPaused} 本 · 已停止 ${batchCancelled} 本${batchBytes > 0 ? ` · 合计 ${formatBytes(batchBytes)}` : ""}`
       : `${run?.label ?? "正在导出"}${run?.chapterTitle ? ` · ${run.chapterTitle}` : ""}`
     : failed
       ? (run?.failed ?? "")
       : completed
         ? chapterCount !== null
-          ? `已完成 ${chapterCount} 章，文件在所选目录`
-          : "文件已写入所选目录"
+          ? `已完成 ${chapterCount} 章${byteCount > 0 ? ` · ${formatBytes(byteCount)}` : ""}，文件在所选目录`
+          : byteCount > 0
+            ? `已导出 ${formatBytes(byteCount)}，文件在所选目录`
+            : "文件已写入所选目录"
         : `${run?.label ?? ""}${run?.chapterTitle ? ` · ${run.chapterTitle}` : ""}`;
 
   // 同 AI 标签的「返回界面」：对话框挂在阅读页，先导航过去再开它。

@@ -286,11 +286,11 @@ describe("ExportAudiobookDialog", () => {
         run: { ...current, status: "done", label: "导出完成", done: 100, total: 100 },
         // The store writes this in `.then`; reproduce it as the resolved
         // summary would, so the dialog reads the same shape as production.
-        lastExport: { ...current, chapters: 8 },
+        lastExport: { ...current, chapters: 8, bytes: 2 * 1024 * 1024 },
       });
     });
 
-    expect(screen.getByText("导出完成 · 8 章")).toBeTruthy();
+    expect(screen.getByText("导出完成 · 8 章 · 2.0 MB")).toBeTruthy();
     expect(screen.getByText("/tmp")).toBeTruthy();
     expect(screen.queryByRole("button", { name: "选择保存位置" })).toBeNull();
 
@@ -310,12 +310,13 @@ describe("ExportAudiobookDialog", () => {
           voice: "zh-CN-YunjianNeural",
           path: "/tmp/books",
           chapters: 8,
+          bytes: 2 * 1024 * 1024,
         },
       });
     });
     setup();
 
-    expect(screen.getByText("上次导出 · 8 章")).toBeTruthy();
+    expect(screen.getByText("上次导出 · 8 章 · 2.0 MB")).toBeTruthy();
     expect(screen.getByText("/tmp/books")).toBeTruthy();
     expect(screen.getByRole("button", { name: "选择保存位置" })).toBeTruthy();
   });

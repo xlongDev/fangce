@@ -1,10 +1,18 @@
 import { useMemo, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { open as openDialog } from "@tauri-apps/plugin-dialog";
-import { ArrowClockwise, CaretDown, CaretUp, SpeakerHigh, Trash } from "@phosphor-icons/react";
+import {
+  ArrowClockwise,
+  CaretDown,
+  CaretUp,
+  FolderOpen,
+  SpeakerHigh,
+  Trash,
+} from "@phosphor-icons/react";
 
 import { GlassButton, GlassIconButton } from "@/components/glass/button";
 import { GlassDialog } from "@/components/glass/overlay";
+import { formatBytes } from "@/features/library/format";
 import { VoicePicker } from "@/features/reader/VoicePicker";
 import { rememberBookExportVoice, useBookExportVoices } from "@/features/reader/useBookExportVoice";
 import { reloadEdgeVoices } from "@/features/reader/edge";
@@ -16,7 +24,9 @@ import {
   voiceZhName,
   type Voice,
 } from "@/features/reader/voice";
+import { ipc } from "@/lib/ipc";
 import { useAudiobookRun, type AudiobookBatchPhase } from "@/stores/audiobookRun";
+import { showToast } from "@/stores/toasts";
 
 /** Titles are frozen when the shelf sheet opens: ticking another book behind
  *  the dialog is not asking to add it to a queue already being described. */
@@ -87,6 +97,7 @@ export function AudiobookBatchDialog({ open, books, onClose }: AudiobookBatchDia
         paused: batch.items.filter((item) => item.phase === "paused").length,
       }
     : null;
+  const totalBytes = batch?.items.reduce((sum, item) => sum + (item.bytes ?? 0), 0) ?? 0;
 
   /** Resolve one book's voice: its own memory wins unless a unified pick was
    *  made. A voice that left the service catalogue falls back to the ordinary
@@ -163,6 +174,7 @@ export function AudiobookBatchDialog({ open, books, onClose }: AudiobookBatchDia
           <p aria-live="polite" className="text-text-2 text-sm">
             共 {batch.items.length} 本 · 成功 {counts?.succeeded ?? 0} · 失败 {counts?.failed ?? 0}{" "}
             · 暂停 {counts?.paused ?? 0} · 已停止 {counts?.cancelled ?? 0}
+            {totalBytes > 0 ? ` · 合计 ${formatBytes(totalBytes)}` : ""}
           </p>
           {liveRun && run && (
             <p className="text-text-3 truncate text-xs">
@@ -188,8 +200,22 @@ export function AudiobookBatchDialog({ open, books, onClose }: AudiobookBatchDia
                   className="border-hairline border-b px-3 py-2 last:border-b-0"
                 >
                   <div className="flex items-center justify-between gap-2">
-                    <span className="text-text-1 min-w-0 flex-1 truncate text-sm">
-                      {item.title}
+                    <span className="flex min-w-0 flex-1 items-center gap-1 text-sm">
+                      <span className="text-text-1 min-w-0 truncate">{item.title}</span>
+                      <button
+                        type="button"
+                        aria-label={`打开《${item.title}》的导出文件夹`}
+                        title={item.phase === "pending" ? "这本书还没开始导出" : "打开导出文件夹"}
+                        disabled={item.phase === "pending"}
+                        onClick={() =>
+                          void ipc.ttsExportReveal(item.path, item.title).catch((err: unknown) => {
+                            showToast("error", `打不开导出目录：${String(err)}`);
+                          })
+                        }
+                        className="focus-visible:focus-ring text-text-3 hover:text-text-1 hover:bg-surface-2 flex size-5 shrink-0 items-center justify-center rounded-full transition-colors disabled:opacity-30 disabled:hover:bg-transparent"
+                      >
+                        <FolderOpen size={12} aria-hidden />
+                      </button>
                     </span>
                     <span
                       className={
@@ -202,6 +228,7 @@ export function AudiobookBatchDialog({ open, books, onClose }: AudiobookBatchDia
                       {item.phase === "succeeded" && item.chapters !== undefined
                         ? ` · ${item.chapters} 章`
                         : ""}
+                      {item.bytes ? ` · ${formatBytes(item.bytes)}` : ""}
                     </span>
                     {(moveUp || moveDown || removable || retryable) && (
                       <span className="flex shrink-0 items-center gap-0.5">

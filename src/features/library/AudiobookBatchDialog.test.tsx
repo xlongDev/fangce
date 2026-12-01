@@ -6,11 +6,12 @@ import { beforeEach, expect, it, vi } from "vitest";
 
 import type { Voice } from "@/features/reader/voice";
 
-const { openDialog, exportBook, exportVoice, cancelBook } = vi.hoisted(() => ({
+const { openDialog, exportBook, exportVoice, cancelBook, revealFolder } = vi.hoisted(() => ({
   openDialog: vi.fn(),
   exportBook: vi.fn(),
   exportVoice: vi.fn(async (_id: string) => null as string | null),
   cancelBook: vi.fn(async () => undefined),
+  revealFolder: vi.fn(async () => null),
 }));
 
 const VOICES: Voice[] = [
@@ -61,6 +62,7 @@ vi.mock("@/lib/ipc", () => ({
     ttsExportBook: exportBook,
     ttsExportVoice: exportVoice,
     ttsExportCancel: cancelBook,
+    ttsExportReveal: revealFolder,
   },
   onAudiobookExportProgress: vi.fn(async () => undefined),
 }));
@@ -90,6 +92,8 @@ beforeEach(() => {
   exportVoice.mockReset();
   exportVoice.mockResolvedValue(null);
   cancelBook.mockClear();
+  revealFolder.mockReset();
+  revealFolder.mockResolvedValue(null);
   exportBook.mockImplementation(() => new Promise(() => {}));
   useAudiobookRun.setState({
     run: null,
@@ -243,6 +247,55 @@ it("reopens the detail sheet from the pill without selection mode", () => {
   expect(screen.getByText("有声书批量导出")).toBeTruthy();
   expect(screen.getByText("看见")).toBeTruthy();
   expect(screen.getByText(/共 1 本/)).toBeTruthy();
+});
+
+it("opens a book's export folder from the detail sheet", async () => {
+  const user = userEvent.setup();
+  useAudiobookRun.setState({
+    batch: {
+      items: [
+        {
+          bookId: "b1",
+          title: "看见",
+          voice: "zh-CN-YunjianNeural",
+          path: "/tmp/audiobooks",
+          phase: "succeeded",
+          chapters: 20,
+          bytes: 3 * 1024 * 1024,
+        },
+        {
+          bookId: "b2",
+          title: "寻路中国",
+          voice: "zh-CN-YunjianNeural",
+          path: "/tmp/audiobooks",
+          phase: "running",
+        },
+        {
+          bookId: "b3",
+          title: "江城",
+          voice: "zh-CN-YunjianNeural",
+          path: "/tmp/audiobooks",
+          phase: "pending",
+        },
+      ],
+      next: 2,
+      status: "running",
+    },
+    batchSheetOpen: true,
+  });
+  renderWithClient(<AudiobookBatchSheet />);
+
+  expect(screen.getByLabelText("打开《看见》的导出文件夹").hasAttribute("disabled")).toBe(false);
+  expect(screen.getByLabelText("打开《寻路中国》的导出文件夹").hasAttribute("disabled")).toBe(
+    false,
+  );
+  expect(screen.getByLabelText("打开《江城》的导出文件夹").hasAttribute("disabled")).toBe(true);
+  expect(screen.getByText(/合计 3.0 MB/)).toBeTruthy();
+  expect(screen.getByText(/20 章 · 3.0 MB/)).toBeTruthy();
+
+  await user.click(screen.getByLabelText("打开《看见》的导出文件夹"));
+  expect(revealFolder).toHaveBeenCalledWith("/tmp/audiobooks", "看见");
+  expect(revealFolder).toHaveBeenCalledTimes(1);
 });
 
 it("reorders and removes only pending books in the detail sheet", async () => {

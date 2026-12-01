@@ -5,6 +5,7 @@ import { CaretDown, SpeakerHigh } from "@phosphor-icons/react";
 
 import { GlassButton } from "@/components/glass/button";
 import { GlassDialog } from "@/components/glass/overlay";
+import { formatBytes } from "@/features/library/format";
 import { ipc } from "@/lib/ipc";
 import { useAudiobookRun } from "@/stores/audiobookRun";
 import { showToast } from "@/stores/toasts";
@@ -224,7 +225,7 @@ export function ExportAudiobookDialog({
                 : stopped
                   ? "已停止导出"
                   : completed
-                    ? `导出完成 · ${completed.chapters} 章`
+                    ? `导出完成 · ${completed.chapters} 章${completed.bytes ? ` · ${formatBytes(completed.bytes)}` : ""}`
                     : "导出完成"}
             </p>
             <p className="text-text-3 mt-1 text-xs break-all">{mine.path}</p>
@@ -248,7 +249,10 @@ export function ExportAudiobookDialog({
 
         {completed && !done && (
           <div className="border-hairline rounded-xl border px-3 py-2.5">
-            <p className="text-text-1 text-sm">上次导出 · {completed.chapters} 章</p>
+            <p className="text-text-1 text-sm">
+              上次导出 · {completed.chapters} 章
+              {completed.bytes ? ` · ${formatBytes(completed.bytes)}` : ""}
+            </p>
             <p className="text-text-3 mt-1 text-xs break-all">{completed.path}</p>
           </div>
         )}

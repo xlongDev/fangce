@@ -58,6 +58,7 @@ function summary(bookId: string, cancelled = false): AudiobookExportSummary {
     bookId,
     path: `/tmp/${bookId}`,
     chapters: cancelled ? 0 : 3,
+    bytes: cancelled ? 512_000 : 3_000_000,
     skipped: 0,
     cancelled,
   };
@@ -128,6 +129,7 @@ it("settles a stop without losing the sentences already written", async () => {
         bookId: string;
         path: string;
         chapters: number;
+        bytes: number;
         skipped: number;
         cancelled: boolean;
       }) => void)
@@ -141,7 +143,14 @@ it("settles a stop without losing the sentences already written", async () => {
   useAudiobookRun.getState().start(request);
   act(() => hook.progress?.(progress("req-1", 3)));
   await act(async () => {
-    finish?.({ bookId: "b1", path: "/tmp/看见", chapters: 1, skipped: 0, cancelled: true });
+    finish?.({
+      bookId: "b1",
+      path: "/tmp/看见",
+      chapters: 1,
+      bytes: 512_000,
+      skipped: 0,
+      cancelled: true,
+    });
   });
 
   expect(run()).toMatchObject({ status: "done", done: 3, label: "已停止", cancelled: true });
@@ -155,6 +164,7 @@ it("announces completion from the store when nobody is watching", async () => {
     bookId: "b1",
     path: "/tmp/看见",
     chapters: 23,
+    bytes: 3_000_000,
     skipped: 4,
     cancelled: false,
   });
@@ -163,7 +173,7 @@ it("announces completion from the store when nobody is watching", async () => {
   expect(run()?.cancelled).toBe(false);
   expect(toast).toHaveBeenCalledWith("success", "导出完成：23 章");
   // Where it went is remembered for the next time the dialog opens.
-  expect(state().lastExport).toMatchObject({ ...request, chapters: 23 });
+  expect(state().lastExport).toMatchObject({ ...request, chapters: 23, bytes: 3_000_000 });
 });
 
 it("keeps the pill hidden until the reader explicitly goes background", async () => {
@@ -193,6 +203,7 @@ it("does not carry the old pill into a later run", async () => {
     bookId: "b1",
     path: "/tmp/看见",
     chapters: 23,
+    bytes: 3_000_000,
     skipped: 0,
     cancelled: false,
   });

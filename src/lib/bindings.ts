@@ -1801,6 +1801,11 @@ export type AudiobookExportSummary = {
   /**  The directory that now holds the chapter MP3s and the manifest. */
   path: string;
   chapters: number;
+  /**
+   *  Bytes of the chapter MP3s actually on disk, summed from the manifest.
+   *  No directory scan: resume/skip chapters are already counted there.
+   */
+  bytes: number;
   skipped: number;
   cancelled: boolean;
 };
