@@ -386,6 +386,13 @@ where
     for (chapter, texts, finger) in planned {
         let index = chapter.idx;
 
+        // 整章跳过也要看暂停标志：全缓存的书一秒跑完，句边界一次都不经过，
+        // 不然读者点了暂停却拿到「导出完成」。
+        if cancelled() {
+            stopped = true;
+            break;
+        }
+
         if let Some(entry) = reusable.get(&index).filter(|entry| entry.fingerprint == finger) {
             manifest.chapters.push(entry.clone());
             skipped += 1;
@@ -449,7 +456,10 @@ where
             done += 1;
             emit(done, index, &chapter.title, "正在合成", false);
         }
-        if stopped {
+        // 最后一句合成完才按暂停：句边界已经过了，写盘前再看一次，
+        // 否则这一章写完就正常收尾，暂停同样被吞掉。
+        if stopped || cancelled() {
+            stopped = true;
             break;
         }
 
@@ -729,6 +739,76 @@ mod tests {
         assert_eq!(calls2.load(Ordering::SeqCst), 0);
         assert!(result2.cancelled);
         assert_eq!(result2.chapters, 0);
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn cancellation_stops_before_a_cached_chapter_is_reused() {
+        let dir = std::env::temp_dir().join(format!("fangce-export-{}", Uuid::new_v4().simple()));
+        std::fs::create_dir_all(&dir).expect("dir");
+        let old = chapter(0, &["旧句。"]);
+        let old_texts = sentences(&old.paragraphs);
+        let file = chapter_file(0, &old.title);
+        std::fs::write(dir.join(&file), b"mp3").expect("old mp3");
+        let manifest = Manifest {
+            format: FORMAT.to_string(),
+            version: VERSION,
+            book_id: "b".into(),
+            book_title: "书".into(),
+            voice: "voice-a".into(),
+            voice_token: "voice-a".into(),
+            chapters: vec![ManifestChapter {
+                index: 0,
+                title: old.title.clone(),
+                file,
+                chars: 2,
+                bytes: 3,
+                fingerprint: fingerprint("voice-a", &old_texts),
+            }],
+        };
+        std::fs::write(dir.join(MANIFEST), serde_json::to_vec(&manifest).expect("json"))
+            .expect("manifest");
+
+        let calls = Arc::new(AtomicUsize::new(0));
+        let seen = calls.clone();
+        let result = tauri::async_runtime::block_on(export_book(
+            &dir,
+            job("r1", vec![old]),
+            move |_text: &str| {
+                seen.fetch_add(1, Ordering::SeqCst);
+                async { Ok(clip()) }
+            },
+            |_| {},
+            || true,
+        ))
+        .expect("export");
+        // 全缓存的章节没有句边界；跳过分支仍须认暂停，否则读者看到「导出完成」。
+        assert_eq!(calls.load(Ordering::SeqCst), 0);
+        assert_eq!(result.skipped, 0);
+        assert!(result.cancelled);
+        assert_eq!(result.chapters, 0);
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn cancellation_after_the_last_sentence_commits_no_chapter() {
+        let dir = std::env::temp_dir().join(format!("fangce-export-{}", Uuid::new_v4().simple()));
+        let stop = Arc::new(AtomicBool::new(false));
+        let flag = stop.clone();
+        let result = tauri::async_runtime::block_on(export_book(
+            &dir,
+            job("r1", vec![chapter(0, &["一句。"])]),
+            move |_text: &str| {
+                flag.store(true, Ordering::Relaxed);
+                async { Ok(clip()) }
+            },
+            |_| {},
+            || stop.load(Ordering::Relaxed),
+        ))
+        .expect("export");
+        assert!(result.cancelled, "最后一句合成完按暂停，也不能按完成收尾");
+        assert_eq!(result.chapters, 0);
+        assert!(!dir.join(chapter_file(0, "第0章")).exists());
         std::fs::remove_dir_all(&dir).ok();
     }
 }
