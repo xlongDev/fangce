@@ -409,7 +409,16 @@ export function AiTagDialog({
               >
                 停在这里并审阅
               </GlassButton>
-              <GlassButton size="sm" variant="subtle" onClick={close}>
+              <GlassButton
+                size="sm"
+                variant="subtle"
+                onClick={() => {
+                  // 生成中的循环已经在 store 里，不用重启；但要点亮后台标记，
+                  // 否则关窗后进度条被 background 开关挡住，只剩一个空通知。
+                  useTagRun.getState().setBackground(true);
+                  close();
+                }}
+              >
                 后台运行
               </GlassButton>
             </div>

@@ -521,6 +521,40 @@ describe("AI 打标签", () => {
     expect(useTagRun.getState().written).toBe(1); // 只剩 store 那批的写入
   });
 
+  /** 审阅生成中点「后台运行」：循环已经在 store 里，不能重启；但必须点亮
+   *  后台标记，否则关窗后通知条被 background 开关挡住，看不见进度。 */
+  it("审阅生成中转后台点亮通知条，不重启循环", async () => {
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    tagSuggest.mockImplementationOnce(() =>
+      gate.then(() => ({
+        suggestions: [{ bookId: "book-1", title: "三体", tags: ["科幻"] }],
+        considered: 1,
+        remaining: 0,
+        failedBatches: 0,
+      })),
+    );
+    const { user, onClose } = open();
+
+    await user.click(screen.getByRole("switch", { name: SWITCH }));
+    await user.click(screen.getByRole("button", { name: /生成全部建议/ }));
+    await waitFor(() => expect(tagSuggest).toHaveBeenCalledTimes(1));
+
+    await user.click(screen.getByRole("button", { name: "后台运行" }));
+    expect(onClose).toHaveBeenCalled();
+    expect(tagSuggest).toHaveBeenCalledTimes(1); // 没重启，在飞的这一批没被重复请求
+    expect(useTagRun.getState().review?.running).toBe(true);
+    expect(useTagRun.getState().background).toBe(true); // 通知条靠它显示
+
+    await act(async () => {
+      release();
+      await gate;
+    });
+    await vi.waitFor(() => expect(useTagRun.getState().review?.running).toBe(false));
+  });
+
   /** 「后台运行」in review mode: the loop lives in the store, so closing the
    *  dialog must not stop it — the pill takes over and the rows survive. */
   it("后台运行启动审阅循环并关窗，建议仍在 store 里", async () => {
