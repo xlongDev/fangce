@@ -217,6 +217,12 @@ export const ipc = {
     return commands.ttsExportBook(bookId, voice, path, requestId);
   },
 
+  /** The voice this book was last exported with; null in the browser build. */
+  ttsExportVoice(bookId: string): Promise<string | null> {
+    if (!isDesktopRuntime) return Promise.resolve(null);
+    return commands.ttsExportVoice(bookId) as Promise<string | null>;
+  },
+
   ttsExportCancel(requestId: string): Promise<void> {
     if (!isDesktopRuntime) return Promise.resolve();
     return commands.ttsExportCancel(requestId);

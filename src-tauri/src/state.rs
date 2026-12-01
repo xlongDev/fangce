@@ -22,6 +22,10 @@ pub struct AppState {
     /// Same flag-based stop as AI turns: in-flight synthesis finishes, the loop
     /// simply does not start another utterance.
     pub tts_runs: AiRuns,
+    /// Process-wide single-flight gate for exports. `tts_runs` allows several
+    /// request ids; synthesis itself must not run twice at once — two books
+    /// would share one Edge connection and one cache directory.
+    pub export_slot: Arc<ExportSlot>,
     /// Whole-book graph extractions, keyed by book id. Its own table rather
     /// than `ai_runs`: stopping a chat turn must never stop an extraction, and
     /// one book only ever has one build in flight.
@@ -87,6 +91,31 @@ impl AiRuns {
     }
 }
 
+/// At most one whole-book export may synthesise at a time. The guard owns an
+/// `Arc` so it can be held across the command's awaits without borrowing the
+/// Tauri `State`; dropping it on every exit path releases the slot.
+#[derive(Default)]
+pub struct ExportSlot {
+    busy: AtomicBool,
+}
+
+/// Owns the slot until dropped. No explicit `end` exists to forget on `?`.
+pub struct ExportGuard {
+    slot: Arc<ExportSlot>,
+}
+
+impl ExportSlot {
+    pub fn try_begin_arc(self: &Arc<Self>) -> Option<ExportGuard> {
+        (!self.busy.swap(true, Ordering::AcqRel)).then(|| ExportGuard { slot: Arc::clone(self) })
+    }
+}
+
+impl Drop for ExportGuard {
+    fn drop(&mut self) {
+        self.slot.busy.store(false, Ordering::Release);
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -132,5 +161,15 @@ mod tests {
 
         let again = runs.begin("r1");
         assert!(!again.load(Ordering::Relaxed), "上一轮的停止不该传给这一轮");
+    }
+
+    #[test]
+    fn only_one_export_holds_the_slot_and_dropping_releases_it() {
+        let slot = Arc::new(ExportSlot::default());
+        let first = slot.try_begin_arc().expect("first export");
+        assert!(slot.try_begin_arc().is_none(), "并发导出必须被挡住");
+
+        drop(first);
+        assert!(slot.try_begin_arc().is_some(), "终态后下一本才能进入");
     }
 }

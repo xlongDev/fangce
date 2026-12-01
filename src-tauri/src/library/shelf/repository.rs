@@ -874,6 +874,26 @@ pub fn set_chapters_pending(conn: &Connection, id: &str, pending: bool) -> AppRe
     Ok(())
 }
 
+/// The voice this book was last exported with, if any. Unknown books answer
+/// `None` just like books that were never exported: neither has a pick to
+/// reuse, and the dialog falls back to the reader's own voice.
+pub fn export_voice(conn: &Connection, id: &str) -> AppResult<Option<String>> {
+    Ok(conn
+        .query_row("SELECT tts_export_voice FROM books WHERE id = ?1", params![id], |row| {
+            row.get(0)
+        })
+        .optional()?
+        .flatten())
+}
+
+/// Records the voice actually sent to the synthesiser. Called when a run is
+/// submitted, not when it finishes: a failed or cancelled export still tells
+/// us which voice the reader chose, so retrying it keeps the same sound.
+pub fn set_export_voice(conn: &Connection, id: &str, voice: &str) -> AppResult<()> {
+    conn.execute("UPDATE books SET tts_export_voice = ?2 WHERE id = ?1", params![id, voice])?;
+    Ok(())
+}
+
 fn attach_authors(conn: &Connection, books: &mut [BookSummary]) -> AppResult<()> {
     let ids: Vec<&str> = books.iter().map(|book| book.id.as_str()).collect();
     if ids.is_empty() {
@@ -1428,6 +1448,27 @@ mod tests {
         assert_eq!(books.len(), 2);
         let first = books.iter().find(|b| b.id == "b2").expect("b2");
         assert_eq!(first.authors, ["刘慈欣", "某人"], "作者顺序必须保留");
+    }
+
+    #[test]
+    fn export_voice_round_trips_without_touching_metadata() {
+        let conn = seed();
+        add(&conn, "b1", "三体", &["刘慈欣"], "h1");
+        assert_eq!(export_voice(&conn, "b1").expect("read"), None);
+        assert_eq!(export_voice(&conn, "missing").expect("read"), None);
+
+        set_export_voice(&conn, "b1", "zh-CN-YunjianNeural").expect("write");
+        assert_eq!(
+            export_voice(&conn, "b1").expect("read").as_deref(),
+            Some("zh-CN-YunjianNeural")
+        );
+        // Updating a preference must not look like an edit to the book itself.
+        let book = get(&conn, "b1").expect("get").expect("b1");
+        let before = book.updated_at;
+        set_export_voice(&conn, "b1", "custom").expect("rewrite");
+        let book = get(&conn, "b1").expect("get").expect("b1");
+        assert_eq!(book.updated_at, before);
+        assert_eq!(export_voice(&conn, "b1").expect("read").as_deref(), Some("custom"));
     }
 
     #[test]

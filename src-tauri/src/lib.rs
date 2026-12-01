@@ -300,6 +300,7 @@ pub fn run() -> tauri::Result<()> {
             commands::tts::tts_edge_voices,
             commands::tts::tts_edge_speak,
             commands::tts::tts_export_book,
+            commands::tts::tts_export_voice,
             commands::tts::tts_export_cancel,
             commands::tts::tts_export_reveal,
             commands::mini_bar::mini_bar_watch,
@@ -357,6 +358,7 @@ pub fn run() -> tauri::Result<()> {
                     library,
                     ai_runs: Default::default(),
                     tts_runs: Default::default(),
+                    export_slot: Default::default(),
                     graph_runs: Default::default(),
                 });
 
@@ -657,6 +659,7 @@ mod specta_bindings {
                 commands::tts::tts_edge_voices,
                 commands::tts::tts_edge_speak,
                 commands::tts::tts_export_book,
+                commands::tts::tts_export_voice,
                 commands::tts::tts_export_cancel,
                 commands::tts::tts_export_reveal,
                 commands::mini_bar::mini_bar_watch,

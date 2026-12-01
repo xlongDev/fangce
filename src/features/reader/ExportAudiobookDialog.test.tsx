@@ -1,3 +1,5 @@
+import type { ReactNode } from "react";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
@@ -7,15 +9,23 @@ import type { AudiobookExportProgress } from "@/lib/bindings";
 import { useAudiobookRun } from "@/stores/audiobookRun";
 import type { Voice } from "./voice";
 
-const { openDialog, ttsExportBook, ttsExportCancel, ttsExportReveal, onProgress, progressHook } =
-  vi.hoisted(() => ({
-    openDialog: vi.fn(),
-    ttsExportBook: vi.fn(),
-    ttsExportCancel: vi.fn(),
-    ttsExportReveal: vi.fn(),
-    onProgress: vi.fn(),
-    progressHook: { current: null as ((event: AudiobookExportProgress) => void) | null },
-  }));
+const {
+  openDialog,
+  ttsExportBook,
+  ttsExportVoice,
+  ttsExportCancel,
+  ttsExportReveal,
+  onProgress,
+  progressHook,
+} = vi.hoisted(() => ({
+  openDialog: vi.fn(),
+  ttsExportBook: vi.fn(),
+  ttsExportVoice: vi.fn(),
+  ttsExportCancel: vi.fn(),
+  ttsExportReveal: vi.fn(),
+  onProgress: vi.fn(),
+  progressHook: { current: null as ((event: AudiobookExportProgress) => void) | null },
+}));
 
 vi.mock("@tauri-apps/plugin-dialog", () => ({ open: openDialog }));
 vi.mock("@/lib/ipc", async (importOriginal) => {
@@ -23,7 +33,14 @@ vi.mock("@/lib/ipc", async (importOriginal) => {
   return {
     ...original,
     isDesktopRuntime: true,
-    ipc: { ...(original.ipc as object), ttsExportBook, ttsExportCancel, ttsExportReveal },
+    desktopQuery: (_offline: unknown, call: () => Promise<unknown>) => () => call(),
+    ipc: {
+      ...(original.ipc as object),
+      ttsExportBook,
+      ttsExportVoice,
+      ttsExportCancel,
+      ttsExportReveal,
+    },
     onAudiobookExportProgress: onProgress.mockImplementation(async (handler) => {
       // The store subscribes when it is imported, before any test runs.
       progressHook.current = handler;
@@ -60,9 +77,14 @@ const VOICES: Voice[] = [
   },
 ];
 
+function renderWithClient(ui: ReactNode) {
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  return render(<QueryClientProvider client={client}>{ui}</QueryClientProvider>);
+}
+
 function setup(voiceId: string | null = "zh-CN-YunjianNeural") {
   const onCancel = vi.fn();
-  render(
+  renderWithClient(
     <ExportAudiobookDialog
       bookId="b1"
       title="看见"
@@ -100,17 +122,21 @@ beforeEach(() => {
   vi.stubGlobal("crypto", { randomUUID: () => "req-1" });
   openDialog.mockReset();
   ttsExportBook.mockReset();
+  ttsExportVoice.mockReset();
   ttsExportCancel.mockReset();
   ttsExportReveal.mockReset();
   onProgress.mockReset();
   onProgress.mockResolvedValue(undefined);
   ttsExportBook.mockImplementation(() => new Promise(() => {}));
+  ttsExportVoice.mockResolvedValue(null);
   ttsExportCancel.mockResolvedValue(undefined);
   ttsExportReveal.mockResolvedValue(null);
   openDialog.mockResolvedValue("/tmp");
   useAudiobookRun.setState({
     run: null,
     lastExport: null,
+    batch: null,
+    batchSheetOpen: false,
     collapsed: false,
     background: false,
     foregroundOpen: false,
@@ -193,6 +219,24 @@ describe("ExportAudiobookDialog", () => {
     );
   });
 
+  it("沿用这本书上次导出的音色，而不是播放器当前音色", async () => {
+    const user = userEvent.setup();
+    ttsExportVoice.mockResolvedValue("zh-CN-XiaoxiaoNeural");
+    setup(); // 播放器当前音色仍是云健
+
+    await waitFor(() => expect(ttsExportVoice).toHaveBeenCalledWith("b1"));
+    await waitFor(() =>
+      expect(screen.getByRole("button", { name: /朗读音色/ })).toHaveTextContent("晓晓"),
+    );
+    expect(screen.getByText("沿用上次导出音色")).toBeTruthy();
+    expect(ttsExportVoice).toHaveBeenCalledWith("b1");
+
+    await user.click(screen.getByRole("button", { name: "选择保存位置" }));
+    await waitFor(() =>
+      expect(ttsExportBook).toHaveBeenCalledWith("b1", "zh-CN-XiaoxiaoNeural", "/tmp", "req-1"),
+    );
+  });
+
   it("cancels with the request id it sent", async () => {
     const user = userEvent.setup();
     setup();
@@ -208,7 +252,7 @@ describe("ExportAudiobookDialog", () => {
     const user = userEvent.setup();
     act(() => useAudiobookRun.setState({ foregroundOpen: true }));
 
-    render(<StoreHost />);
+    renderWithClient(<StoreHost />);
     await user.click(screen.getByRole("button", { name: "选择保存位置" }));
     await waitFor(() => expect(ttsExportBook).toHaveBeenCalled());
 
@@ -298,5 +342,91 @@ describe("ExportAudiobookDialog", () => {
     await user.click(screen.getByRole("button", { name: "重试导出" }));
     await waitFor(() => expect(ttsExportBook).toHaveBeenCalledTimes(2));
     expect(ttsExportBook).toHaveBeenLastCalledWith("b1", "zh-CN-YunjianNeural", "/tmp", "req-1");
+  });
+
+  it("把另一本书加入正在导出的单本队列，不再弹目录或起第二个命令", async () => {
+    const user = userEvent.setup();
+    const { onCancel } = setup();
+    act(() => {
+      useAudiobookRun.setState({
+        run: {
+          bookId: "b2",
+          title: "寻路中国",
+          voice: "zh-CN-XiaoxiaoNeural",
+          path: "/tmp/queue",
+          requestId: "req-live",
+          done: 12,
+          total: 40,
+          chapterTitle: "第二章",
+          label: "正在合成",
+          status: "running",
+          failed: null,
+          cancelled: false,
+          paused: false,
+        },
+      });
+    });
+
+    await user.click(screen.getByRole("button", { name: "加入当前队列" }));
+
+    expect(openDialog).not.toHaveBeenCalled();
+    expect(ttsExportBook).not.toHaveBeenCalled();
+    expect(onCancel).toHaveBeenCalledTimes(1);
+    expect(useAudiobookRun.getState().batch).toMatchObject({
+      next: 1,
+      status: "running",
+      items: [
+        { bookId: "b2", phase: "running", requestId: "req-live" },
+        { bookId: "b1", phase: "pending", voice: "zh-CN-XiaoxiaoNeural", path: "/tmp/queue" },
+      ],
+    });
+  });
+
+  it("停止后重新打开给出继续导出，默认沿用停掉时的音色", async () => {
+    const user = userEvent.setup();
+    setup("zh-CN-XiaoxiaoNeural");
+    await user.click(screen.getByRole("button", { name: "选择保存位置" }));
+    await waitFor(() => expect(ttsExportBook).toHaveBeenCalled());
+
+    act(() => {
+      const current = useAudiobookRun.getState().run;
+      if (!current) throw new Error("run expected");
+      useAudiobookRun.setState({
+        run: {
+          ...current,
+          status: "done",
+          label: "已停止",
+          cancelled: true,
+          paused: false,
+        },
+      });
+    });
+
+    expect(screen.getByText("已停止导出")).toBeTruthy();
+    await user.click(screen.getByRole("button", { name: "继续导出" }));
+    await waitFor(() => expect(ttsExportBook).toHaveBeenCalledTimes(2));
+    // The dialog's default voice would be Yunjian; the stopped run's wins.
+    expect(ttsExportBook).toHaveBeenLastCalledWith("b1", "zh-CN-XiaoxiaoNeural", "/tmp", "req-1");
+  });
+
+  it("暂停后同样能继续，导出中则提供暂停按钮", async () => {
+    const user = userEvent.setup();
+    setup();
+    await user.click(screen.getByRole("button", { name: "选择保存位置" }));
+    await waitFor(() => expect(ttsExportBook).toHaveBeenCalled());
+
+    await user.click(screen.getByRole("button", { name: "暂停导出" }));
+    expect(ttsExportCancel).toHaveBeenCalledWith("req-1");
+    expect(useAudiobookRun.getState().run).toMatchObject({ status: "stopping", label: "正在暂停" });
+
+    act(() => {
+      const current = useAudiobookRun.getState().run;
+      if (!current) throw new Error("run expected");
+      useAudiobookRun.setState({
+        run: { ...current, status: "done", label: "已暂停", cancelled: true, paused: true },
+      });
+    });
+    expect(screen.getByText("已暂停导出")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "继续导出" })).toBeTruthy();
   });
 });

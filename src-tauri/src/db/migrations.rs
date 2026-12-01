@@ -776,6 +776,18 @@ CREATE TABLE graph_extractions (
 );
 "#,
     },
+    Migration {
+        version: 30,
+        name: "book_tts_export_voice",
+        // The voice a book was last exported with. A soft default, not a
+        // binding: the export dialog still lets the reader pick another one,
+        // and a voice that has since disappeared from the service falls back
+        // to the ordinary default. The folder is deliberately NOT remembered
+        // here — it is a batch-level choice, not a property of the book.
+        sql: r#"
+ALTER TABLE books ADD COLUMN tts_export_voice TEXT;
+"#,
+    },
 ];
 
 /// Applies every pending migration and returns the resulting schema version.
@@ -866,6 +878,21 @@ mod tests {
         for expected in ["books", "authors", "book_authors", "tags", "book_tags"] {
             assert!(tables.contains(&expected.to_string()), "缺少表 {expected}: {tables:?}");
         }
+    }
+
+    #[test]
+    fn schema_keeps_each_book_last_export_voice() {
+        let mut conn = fresh();
+        migrate(&mut conn).expect("migrate");
+
+        let columns: Vec<String> = conn
+            .prepare("PRAGMA table_info(books)")
+            .expect("prepare")
+            .query_map([], |row| row.get(1))
+            .expect("query")
+            .collect::<rusqlite::Result<_>>()
+            .expect("rows");
+        assert!(columns.iter().any(|name| name == "tts_export_voice"), "{columns:?}");
     }
 
     /// The rebuild in migration 27, from the shape this machine actually had:

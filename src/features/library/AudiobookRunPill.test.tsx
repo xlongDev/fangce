@@ -51,6 +51,7 @@ function running() {
         status: "running",
         failed: null,
         cancelled: false,
+        paused: false,
       },
     });
   });
@@ -112,10 +113,37 @@ function stopped() {
   });
 }
 
+function batchFinished() {
+  running();
+  act(() => {
+    const current = useAudiobookRun.getState().run;
+    if (!current) throw new Error("a running export is required");
+    const request = {
+      title: "看见",
+      voice: "zh-CN-YunjianNeural",
+      path: "/tmp/audiobooks",
+    };
+    useAudiobookRun.setState({
+      run: { ...current, status: "failed", label: "导出失败", failed: "Edge 语音请求超时" },
+      background: true,
+      batch: {
+        items: [
+          { ...request, bookId: "b1", phase: "succeeded", chapters: 12 },
+          { ...request, bookId: "b2", phase: "failed", reason: "Edge 语音请求超时" },
+        ],
+        next: 2,
+        status: "done",
+      },
+    });
+  });
+}
+
 beforeEach(() => {
   act(() => {
     useAudiobookRun.setState({
       run: null,
+      batch: null,
+      batchSheetOpen: false,
       background: false,
       foregroundOpen: false,
       collapsed: false,
@@ -226,9 +254,80 @@ describe("有声书导出的常驻胶囊", () => {
     expect(useAudiobookRun.getState().background).toBe(false);
   });
 
-  it("手动停止仍是旧行为：不留下常驻胶囊", () => {
+  it("手动停止后胶囊留着「继续」，不再是一个看不见终态", async () => {
     stopped();
     render(<AudiobookRunPill />);
-    expect(document.querySelector("[data-audiobook-run-pill]")).toBeNull();
+    expect(document.querySelector("[data-audiobook-run-pill]")).not.toBeNull();
+    expect(screen.getByText("已停止")).toBeTruthy();
+
+    await userEvent.click(screen.getByRole("button", { name: "继续" }));
+    expect(exportBook).toHaveBeenCalledWith(
+      "b1",
+      "zh-CN-YunjianNeural",
+      "/tmp/audiobooks",
+      expect.any(String),
+    );
+  });
+
+  it("暂停状态显示已暂停并同样给出继续入口", () => {
+    stopped();
+    act(() => {
+      const current = useAudiobookRun.getState().run;
+      if (!current) throw new Error("a stopped run is required");
+      useAudiobookRun.setState({
+        run: { ...current, label: "已暂停", paused: true },
+      });
+    });
+    render(<AudiobookRunPill />);
+    expect(screen.getByText("已暂停")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "继续" })).toBeTruthy();
+  });
+
+  it("批量暂停保留胶囊和继续队列入口", () => {
+    batchFinished();
+    act(() => {
+      const batch = useAudiobookRun.getState().batch;
+      if (!batch) throw new Error("a batch is required");
+      useAudiobookRun.setState({
+        batch: {
+          ...batch,
+          status: "paused",
+          items: batch.items.map((item, i) =>
+            i === 1 ? Object.assign({}, item, { phase: "paused" as const }) : item,
+          ),
+        },
+      });
+    });
+    render(<AudiobookRunPill />);
+    expect(screen.getByRole("button", { name: "继续" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "查看详情" })).toBeTruthy();
+  });
+
+  it("批量结束保留胶囊，显示逐本结果并能回书架查看详情", async () => {
+    batchFinished();
+    render(<AudiobookRunPill />);
+
+    expect(screen.getByText("批量结束")).toBeTruthy();
+    expect(screen.getByText("2 / 2 本")).toBeTruthy();
+    expect(screen.getByText(/成功 1 本 · 失败 1 本/)).toBeTruthy();
+
+    await userEvent.click(screen.getByRole("button", { name: "查看详情" }));
+    expect(navigateTo).toHaveBeenCalledWith("/");
+    expect(useAudiobookRun.getState().batchSheetOpen).toBe(true);
+  });
+
+  it("批量失败后胶囊直接给重试入口", async () => {
+    batchFinished();
+    render(<AudiobookRunPill />);
+
+    await userEvent.click(screen.getByRole("button", { name: "重试失败项" }));
+
+    expect(exportBook).toHaveBeenCalledWith(
+      "b2",
+      "zh-CN-YunjianNeural",
+      "/tmp/audiobooks",
+      expect.any(String),
+    );
+    expect(useAudiobookRun.getState().batch).toMatchObject({ status: "running" });
   });
 });

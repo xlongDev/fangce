@@ -1,4 +1,5 @@
-import { useLayoutEffect, useMemo, useRef, useState, type RefObject } from "react";
+import { lazy, Suspense, useLayoutEffect, useMemo, useRef, useState, type RefObject } from "react";
+
 import { AnimatePresence, motion } from "motion/react";
 import {
   ArrowCounterClockwise,
@@ -34,6 +35,18 @@ import { BatchFillDialog } from "@/features/library/BatchFillDialog";
 import { AiTagDialog } from "@/features/library/AiTagDialog";
 import { KindleSendSummary } from "@/features/library/KindleSendSummary";
 import type { ShelfSelection } from "@/features/library/useShelfSelection";
+
+/** The whole audiobook batch surface — icon, run state, voice picker and
+ *  detail sheet — is only needed on the shelf, and only after the reader asks
+ *  for it. Keeping it lazy leaves the shared shelf chunk alone. */
+const AudiobookBatchLauncher = lazy(async () => {
+  const module = await import("./AudiobookBatchDialog");
+  return { default: module.AudiobookBatchLauncher };
+});
+const AudiobookBatchSheet = lazy(async () => {
+  const module = await import("./AudiobookBatchDialog");
+  return { default: module.AudiobookBatchSheet };
+});
 
 /** What a batch of books can become — the same four choices as one book,
  *  except the three file shapes are wrapped in one ZIP so a batch still has a
@@ -409,6 +422,17 @@ export function ShelfBatchBar({
                       </GlassIconButton>
                     )}
                     {isDesktopRuntime && (
+                      <Suspense fallback={<span aria-hidden className="h-7 w-7 shrink-0" />}>
+                        <AudiobookBatchLauncher
+                          books={selection.selectedBooks.map((book) => ({
+                            id: book.id,
+                            title: book.title,
+                          }))}
+                          disabled={selection.count === 0}
+                        />
+                      </Suspense>
+                    )}
+                    {isDesktopRuntime && (
                       <GlassIconButton
                         size="sm"
                         variant="subtle"
@@ -496,6 +520,14 @@ export function ShelfBatchBar({
           useTagRun.getState().closeReviewSheet();
         }}
       />
+
+      {/* Reopened from the shell pill's 「查看详情」. Mounted at the shelf root —
+          not inside the selection bar — so manage mode need not be active.
+          Stays lazy: the sheet itself returns null until batchSheetOpen, and
+          subscribing here would drag the whole run store into the first paint. */}
+      <Suspense fallback={null}>
+        <AudiobookBatchSheet />
+      </Suspense>
 
       {/* Batch AI guides: confirm (with the token estimate), then hand the run
           to the global store — progress floats as a shell-level pill, and the

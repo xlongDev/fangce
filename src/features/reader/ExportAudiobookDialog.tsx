@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { useQueryClient } from "@tanstack/react-query";
 import { open as openDialog } from "@tauri-apps/plugin-dialog";
 import { CaretDown, SpeakerHigh } from "@phosphor-icons/react";
 
@@ -9,6 +10,7 @@ import { useAudiobookRun } from "@/stores/audiobookRun";
 import { showToast } from "@/stores/toasts";
 
 import { VoicePicker } from "./VoicePicker";
+import { rememberBookExportVoice, useBookExportVoice } from "./useBookExportVoice";
 import { defaultVoice, edgeUri, edgeVoiceId, voiceZhName, type Voice } from "./voice";
 
 interface ExportAudiobookDialogProps {
@@ -49,13 +51,32 @@ export function ExportAudiobookDialog({
   onReloadVoices,
   onCancel,
 }: ExportAudiobookDialogProps) {
+  const queryClient = useQueryClient();
   const run = useAudiobookRun((s) => s.run);
   const lastExport = useAudiobookRun((s) => s.lastExport);
-  // Another book's run must not paint its progress here or let a second export
-  // start silently; the store refuses the start with a toast as well.
+  const savedVoice = useBookExportVoice(bookId);
+  // A pending book already in the live queue must not be appended a second time.
+  const inQueue = useAudiobookRun(
+    (s) =>
+      s.batch?.items.some(
+        (item) => item.bookId === bookId && (item.phase === "running" || item.phase === "pending"),
+      ) ?? false,
+  );
+  // A stopped/paused book may still own a queue slot. 「继续导出」 must resume
+  // that whole queue instead of turning it into a lone single-book run.
+  const stoppedInBatch = useAudiobookRun(
+    (s) =>
+      s.batch?.items.some(
+        (item) => item.bookId === bookId && (item.phase === "paused" || item.phase === "cancelled"),
+      ) ?? false,
+  );
   const mine = run?.bookId === bookId ? run : null;
+  const otherRun = mine === null && run !== null ? run : null;
+  const adding = otherRun?.status === "running" && !inQueue;
+  const blocked = otherRun?.status === "stopping" || (otherRun !== null && inQueue);
   const percent = mine && mine.total > 0 ? (mine.done / mine.total) * 100 : 0;
   const done = mine?.status === "done";
+  const paused = done && mine.paused;
   const stopped = done && mine.cancelled;
   // A completed run stays in the store, but after a restart only the manifest
   // on disk survives. The session memory gives this dialog somewhere to send
@@ -66,19 +87,43 @@ export function ExportAudiobookDialog({
   // System voices have no Rust synthesis path, so they never appear here; the
   // inherited Edge pick is only a starting point the reader can change.
   const exportVoices = voices.filter((voice) => voice.engine === "edge");
-  const [pickedUri, setPickedUri] = useState<string | null>(() => {
-    // A failed run comes back with its own voice, and a finished one with the
-    // voice it actually used — both beat whatever the player is on now when
-    // the dialog is opened again.
-    const inherited = mine?.voice ?? completed?.voice ?? voiceId;
-    return inherited === null ? null : edgeUri(inherited);
-  });
+  // `null` means the reader has not picked one yet: follow the run's voice,
+  // then this book's remembered voice (which survives a restart), then the
+  // live queue's voice, then the reader's own. The first pick overrides all.
+  const [pickedUri, setPickedUri] = useState<string | null>(null);
   const [pickerOpen, setPickerOpen] = useState(false);
-  const active = defaultVoice(exportVoices, pickedUri);
+  const inherited = mine?.voice ?? savedVoice ?? otherRun?.voice ?? voiceId;
+  const active = defaultVoice(
+    exportVoices,
+    pickedUri ?? (inherited === null ? null : edgeUri(inherited)),
+  );
+  const usingSaved =
+    savedVoice !== null &&
+    pickedUri === null &&
+    mine === null &&
+    otherRun === null &&
+    active !== null &&
+    edgeVoiceId(active.uri) === savedVoice;
   const busy = mine?.status === "running" || mine?.status === "stopping";
   const label = active ? (voiceZhName(active.name) ?? active.name) : (voiceLabel ?? "选择在线音色");
 
   const choose = async () => {
+    if (adding && otherRun) {
+      const voice = active ? edgeVoiceId(active.uri) : otherRun.voice;
+      rememberBookExportVoice(queryClient, bookId, voice);
+      useAudiobookRun.getState().enqueueMore([
+        {
+          bookId,
+          title,
+          // The reader may pick a different voice for this book; only the
+          // destination directory stays with the queue.
+          voice,
+          path: otherRun.path,
+        },
+      ]);
+      onCancel();
+      return;
+    }
     if (!active) return;
     const directory = await openDialog({
       directory: true,
@@ -86,9 +131,22 @@ export function ExportAudiobookDialog({
       title: "选择有声书保存位置",
     });
     if (typeof directory !== "string") return;
-    useAudiobookRun
-      .getState()
-      .start({ bookId, title, voice: edgeVoiceId(active.uri), path: directory });
+    const voice = edgeVoiceId(active.uri);
+    rememberBookExportVoice(queryClient, bookId, voice);
+    useAudiobookRun.getState().start({ bookId, title, voice, path: directory });
+  };
+
+  const resume = () => {
+    if (!mine || !done) return;
+    if (stoppedInBatch) {
+      useAudiobookRun.getState().resumeBatch();
+      return;
+    }
+    // `null` = the reader never touched the picker, so carry the exact voice
+    // this book was stopped with into the续导. An explicit pick wins.
+    const voice = pickedUri !== null && active ? edgeVoiceId(active.uri) : mine.voice;
+    rememberBookExportVoice(queryClient, bookId, voice);
+    useAudiobookRun.getState().start({ bookId, title, voice, path: mine.path });
   };
 
   const reveal = () => {
@@ -112,7 +170,11 @@ export function ExportAudiobookDialog({
           导出有声书
         </span>
       }
-      description={`《${title}》按章节导出为 MP3，并附一份 manifest.json。已缓存的音频和已完成的章节会自动跳过；关闭窗口后仍会在后台继续。`}
+      description={
+        otherRun
+          ? `《${title}》会用你选的音色、当前队列的目录追加到末尾，等正在导出的书结束后自动开始。`
+          : `《${title}》按章节导出为 MP3，并附一份 manifest.json。已缓存的音频和已完成的章节会自动跳过；关闭窗口后仍会在后台继续。`
+      }
       widthClass="w-[min(92vw,440px)]"
       contentClassName="max-h-[min(86vh,640px)] overflow-y-auto"
     >
@@ -128,6 +190,9 @@ export function ExportAudiobookDialog({
             <span className="min-w-0">
               <span className="text-text-3 block text-xs">朗读音色</span>
               <span className="text-text-1 mt-0.5 block truncate text-sm">{label}</span>
+              {usingSaved && (
+                <span className="text-accent mt-0.5 block text-[11px]">沿用上次导出音色</span>
+              )}
             </span>
             <CaretDown
               size={14}
@@ -154,11 +219,13 @@ export function ExportAudiobookDialog({
         {done ? (
           <div aria-live="polite" className="border-hairline rounded-xl border px-3 py-2.5">
             <p className="text-text-1 text-sm">
-              {stopped
-                ? "已停止导出"
-                : completed
-                  ? `导出完成 · ${completed.chapters} 章`
-                  : "导出完成"}
+              {paused
+                ? "已暂停导出"
+                : stopped
+                  ? "已停止导出"
+                  : completed
+                    ? `导出完成 · ${completed.chapters} 章`
+                    : "导出完成"}
             </p>
             <p className="text-text-3 mt-1 text-xs break-all">{mine.path}</p>
           </div>
@@ -187,8 +254,14 @@ export function ExportAudiobookDialog({
         )}
 
         {mine?.failed && <p className="text-danger text-xs">{mine.failed}</p>}
-        {run && !mine && run.status !== "done" && run.status !== "failed" && (
-          <p className="text-text-3 text-xs">另一本书的导出正在进行，等它结束再开始。</p>
+        {otherRun && (
+          <p className="text-text-3 text-xs">
+            {inQueue
+              ? "这本书已在当前队列中，等轮到它即可。"
+              : otherRun.status === "stopping"
+                ? "队列正在停止，等它结束再追加。"
+                : `正在导出《${otherRun.title}》；新书会排到队列末尾。`}
+          </p>
         )}
       </div>
 
@@ -201,28 +274,36 @@ export function ExportAudiobookDialog({
               </GlassButton>
               <GlassButton
                 variant="primary"
-                onClick={() =>
-                  useAudiobookRun.getState().start({
-                    bookId,
-                    title,
-                    voice: active ? edgeVoiceId(active.uri) : mine.voice,
-                    path: mine.path,
-                  })
-                }
+                onClick={() => {
+                  const voice = active ? edgeVoiceId(active.uri) : mine.voice;
+                  rememberBookExportVoice(queryClient, bookId, voice);
+                  useAudiobookRun.getState().start({ bookId, title, voice, path: mine.path });
+                }}
               >
                 重试导出
               </GlassButton>
             </>
           ) : done ? (
             <>
-              {!stopped && (
-                <GlassButton variant="subtle" onClick={reveal}>
-                  打开文件夹
+              {(paused || stopped) && (
+                <GlassButton variant="subtle" onClick={onCancel}>
+                  关闭
                 </GlassButton>
               )}
-              <GlassButton variant="primary" onClick={onCancel}>
-                完成
-              </GlassButton>
+              {paused || stopped ? (
+                <GlassButton variant="primary" onClick={resume}>
+                  继续导出
+                </GlassButton>
+              ) : (
+                <>
+                  <GlassButton variant="subtle" onClick={reveal}>
+                    打开文件夹
+                  </GlassButton>
+                  <GlassButton variant="primary" onClick={onCancel}>
+                    完成
+                  </GlassButton>
+                </>
+              )}
             </>
           ) : (
             <>
@@ -237,13 +318,20 @@ export function ExportAudiobookDialog({
               >
                 后台运行
               </GlassButton>
-              <GlassButton
-                variant="subtle"
-                onClick={() => useAudiobookRun.getState().cancel()}
-                disabled={mine.status === "stopping"}
-              >
-                {mine.status === "stopping" ? "正在停止…" : "停止导出"}
-              </GlassButton>
+              {mine.status === "stopping" ? (
+                <GlassButton variant="subtle" disabled>
+                  {mine.label === "正在暂停" ? "正在暂停…" : "正在停止…"}
+                </GlassButton>
+              ) : (
+                <>
+                  <GlassButton variant="subtle" onClick={() => useAudiobookRun.getState().pause()}>
+                    暂停导出
+                  </GlassButton>
+                  <GlassButton variant="subtle" onClick={() => useAudiobookRun.getState().cancel()}>
+                    停止导出
+                  </GlassButton>
+                </>
+              )}
             </>
           )
         ) : (
@@ -259,11 +347,9 @@ export function ExportAudiobookDialog({
             <GlassButton
               variant="primary"
               onClick={() => void choose()}
-              disabled={
-                !active || (run !== null && run.status !== "done" && run.status !== "failed")
-              }
+              disabled={blocked || (!adding && !active)}
             >
-              选择保存位置
+              {adding ? "加入当前队列" : inQueue ? "已在队列中" : "选择保存位置"}
             </GlassButton>
           </>
         )}

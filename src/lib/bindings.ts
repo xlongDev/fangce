@@ -1280,6 +1280,15 @@ export const commands = {
       options,
     ),
   /**
+   *  `tts.exportVoice` — the voice this book was last exported with.
+   *
+   *  A soft default for the export dialog, not a setting page: `null` means the
+   *  book has never been exported and the reader's own voice wins. The folder is
+   *  deliberately not remembered here — that is a batch-level choice.
+   */
+  ttsExportVoice: (bookId: string, options?: InvokeOptions) =>
+    __TAURI_INVOKE<string | null>("tts_export_voice", { bookId }, options),
+  /**
    *  `tts.exportCancel` — asks an export to stop before its next utterance.
    *
    *  An in-flight HTTP request cannot be aborted without changing the shared

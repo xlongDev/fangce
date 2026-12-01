@@ -1,7 +1,7 @@
 import { act, waitFor } from "@testing-library/react";
 import { beforeEach, expect, it, vi } from "vitest";
 
-import type { AudiobookExportProgress } from "@/lib/bindings";
+import type { AudiobookExportProgress, AudiobookExportSummary } from "@/lib/bindings";
 
 /** Captured at module import: the store subscribes at module scope, so the
  *  handler exists without any component being rendered. */
@@ -53,6 +53,31 @@ function progress(requestId: string, done: number, total = 12): AudiobookExportP
   };
 }
 
+function summary(bookId: string, cancelled = false): AudiobookExportSummary {
+  return {
+    bookId,
+    path: `/tmp/${bookId}`,
+    chapters: cancelled ? 0 : 3,
+    skipped: 0,
+    cancelled,
+  };
+}
+
+function deferred<T>() {
+  let resolve!: (value: T) => void;
+  let reject!: (reason: unknown) => void;
+  const promise = new Promise<T>((res, rej) => {
+    resolve = res;
+    reject = rej;
+  });
+  return { promise, resolve, reject };
+}
+
+function sequentialIds() {
+  let n = 0;
+  vi.stubGlobal("crypto", { randomUUID: () => `req-${++n}` });
+}
+
 beforeEach(() => {
   vi.stubGlobal("crypto", { randomUUID: () => "req-1" });
   startExport.mockReset();
@@ -60,6 +85,8 @@ beforeEach(() => {
   toast.mockClear();
   useAudiobookRun.setState({
     run: null,
+    batch: null,
+    batchSheetOpen: false,
     collapsed: false,
     background: false,
     foregroundOpen: false,
@@ -177,14 +204,15 @@ it("does not carry the old pill into a later run", async () => {
   expect(useAudiobookRun.getState().background).toBe(false);
 });
 
-it("does not let another book steal the mounted foreground dialog", async () => {
+it("opens another book's dialog without hiding the live run's pill", async () => {
   startExport.mockImplementation(() => new Promise(() => {}));
   useAudiobookRun.getState().start(request);
   useAudiobookRun.getState().setBackground(true);
 
   useAudiobookRun.getState().openForeground("b2");
-  expect(useAudiobookRun.getState()).toMatchObject({ foregroundOpen: false, background: true });
-  expect(toast).toHaveBeenCalledWith("error", expect.stringContaining("另一本书"));
+  expect(useAudiobookRun.getState()).toMatchObject({ foregroundOpen: true, background: true });
+  // The add dialog is a normal flow now, not an error toast.
+  expect(toast).not.toHaveBeenCalled();
 });
 
 it("surfaces a command rejection as a failed terminal state, not a completed run", async () => {
@@ -206,4 +234,362 @@ it("lets a new run replace a failed one, keeping the pill out of the way", async
   expect(startExport).toHaveBeenCalledTimes(2);
   expect(run()).toMatchObject({ bookId: "b2", status: "running", failed: null });
   expect(state().background).toBe(false);
+});
+
+it("clears a finished batch before a later single export takes the pill", async () => {
+  sequentialIds();
+  startExport.mockResolvedValueOnce(summary("b1")).mockImplementation(() => new Promise(() => {}));
+
+  state().enqueueBatch([request]);
+  await waitFor(() => expect(state().batch?.status).toBe("done"));
+
+  state().start({ ...request, bookId: "b2" });
+  expect(state().batch).toBeNull();
+  expect(state().batchSheetOpen).toBe(false);
+  expect(startExport).toHaveBeenLastCalledWith("b2", request.voice, request.path, "req-2");
+});
+
+it("starts the next queued book only after the current command settles", async () => {
+  sequentialIds();
+  const first = deferred<AudiobookExportSummary>();
+  const second = deferred<AudiobookExportSummary>();
+  startExport.mockReturnValueOnce(first.promise).mockReturnValueOnce(second.promise);
+
+  state().enqueueBatch([request, { ...request, bookId: "b2" }]);
+  expect(startExport).toHaveBeenCalledTimes(1);
+  expect(startExport).toHaveBeenCalledWith("b1", request.voice, request.path, "req-1");
+  expect(state().batch?.items.map((item) => item.phase)).toEqual(["running", "pending"]);
+
+  await act(async () => {
+    first.resolve(summary("b1"));
+    await first.promise;
+  });
+  expect(startExport).toHaveBeenCalledTimes(2);
+  expect(startExport).toHaveBeenCalledWith("b2", request.voice, request.path, "req-2");
+
+  await act(async () => {
+    second.resolve(summary("b2"));
+    await second.promise;
+  });
+  expect(state().batch).toMatchObject({ status: "done", next: 2 });
+  expect(state().batch?.items.map((item) => item.phase)).toEqual(["succeeded", "succeeded"]);
+});
+
+it("promotes a live single run into a batch and advances when it settles", async () => {
+  sequentialIds();
+  const first = deferred<AudiobookExportSummary>();
+  startExport.mockReturnValueOnce(first.promise).mockImplementation(() => new Promise(() => {}));
+
+  state().start(request);
+  state().enqueueMore([{ ...request, bookId: "b2" }]);
+
+  expect(startExport).toHaveBeenCalledTimes(1);
+  expect(state().batch).toMatchObject({ next: 1, status: "running" });
+  expect(state().batch?.items.map((item) => item.phase)).toEqual(["running", "pending"]);
+
+  await act(async () => {
+    first.resolve(summary("b1"));
+    await first.promise;
+  });
+  expect(startExport).toHaveBeenCalledTimes(2);
+  expect(startExport).toHaveBeenLastCalledWith("b2", request.voice, request.path, "req-2");
+  expect(state().batch?.items.map((item) => item.phase)).toEqual(["succeeded", "running"]);
+});
+
+it("appends to a live batch without launching another command", async () => {
+  sequentialIds();
+  const first = deferred<AudiobookExportSummary>();
+  startExport.mockReturnValueOnce(first.promise).mockImplementation(() => new Promise(() => {}));
+
+  state().enqueueBatch([request]);
+  state().enqueueMore([{ ...request, bookId: "b2" }]);
+
+  expect(startExport).toHaveBeenCalledTimes(1);
+  expect(state().batch?.items.map((item) => item.bookId)).toEqual(["b1", "b2"]);
+  expect(state().batch?.items[1]).toMatchObject({
+    phase: "pending",
+    voice: request.voice,
+    path: request.path,
+  });
+
+  await act(async () => {
+    first.resolve(summary("b1"));
+    await first.promise;
+  });
+  expect(startExport).toHaveBeenCalledTimes(2);
+  expect(startExport).toHaveBeenLastCalledWith("b2", request.voice, request.path, "req-2");
+});
+
+it("keeps each appended book's own voice but the queue's directory", async () => {
+  sequentialIds();
+  const first = deferred<AudiobookExportSummary>();
+  startExport.mockReturnValueOnce(first.promise).mockImplementation(() => new Promise(() => {}));
+
+  state().enqueueBatch([request]);
+  const otherVoice = "zh-CN-XiaoxiaoNeural";
+  state().enqueueMore([{ ...request, bookId: "b2", voice: otherVoice, path: "/tmp/other" }]);
+
+  expect(state().batch?.items[1]).toMatchObject({
+    voice: otherVoice,
+    path: request.path,
+    phase: "pending",
+  });
+
+  await act(async () => {
+    first.resolve(summary("b1"));
+    await first.promise;
+  });
+  // The voice reaches the actual export, not just the list; the directory
+  // stays with the first book's.
+  expect(startExport).toHaveBeenLastCalledWith("b2", otherVoice, request.path, "req-2");
+});
+
+it("removes a pending book without skipping the next one", async () => {
+  sequentialIds();
+  const first = deferred<AudiobookExportSummary>();
+  startExport.mockReturnValueOnce(first.promise).mockImplementation(() => new Promise(() => {}));
+
+  state().enqueueBatch([request, { ...request, bookId: "b2" }, { ...request, bookId: "b3" }]);
+  // Drop the first pending item; the running slot and cursor stay put.
+  state().removeFromBatch(1);
+  expect(state().batch?.items.map((item) => item.bookId)).toEqual(["b1", "b3"]);
+  expect(state().batch).toMatchObject({ next: 1, status: "running" });
+
+  await act(async () => {
+    first.resolve(summary("b1"));
+    await first.promise;
+  });
+  expect(startExport).toHaveBeenLastCalledWith("b3", request.voice, request.path, "req-2");
+});
+
+it("shrinks the cursor when a settled book is removed so nothing is skipped", async () => {
+  sequentialIds();
+  const first = deferred<AudiobookExportSummary>();
+  startExport.mockReturnValueOnce(first.promise).mockImplementation(() => new Promise(() => {}));
+
+  state().enqueueBatch([request, { ...request, bookId: "b2" }, { ...request, bookId: "b3" }]);
+  await act(async () => {
+    first.resolve(summary("b1"));
+    await first.promise;
+  });
+  // b1 succeeded, b2 is running, b3 pending. Removing b1 must not make b3
+  // look like the second item and get handed out twice.
+  state().removeFromBatch(0);
+  expect(state().batch?.items.map((item) => item.bookId)).toEqual(["b2", "b3"]);
+  expect(state().batch).toMatchObject({ next: 1, status: "running" });
+  expect(state().batch?.items[0]?.phase).toBe("running");
+});
+
+it("never removes the running book", () => {
+  sequentialIds();
+  startExport.mockImplementation(() => new Promise(() => {}));
+  state().enqueueBatch([request, { ...request, bookId: "b2" }]);
+
+  state().removeFromBatch(0);
+  expect(state().batch?.items.map((item) => item.bookId)).toEqual(["b1", "b2"]);
+  expect(state().batch).toMatchObject({ next: 1 });
+});
+
+it("reorders only the pending tail and never moves the running book", async () => {
+  sequentialIds();
+  const first = deferred<AudiobookExportSummary>();
+  startExport.mockReturnValueOnce(first.promise).mockImplementation(() => new Promise(() => {}));
+
+  state().enqueueBatch([request, { ...request, bookId: "b2" }, { ...request, bookId: "b3" }]);
+  state().moveInBatch(1, 1);
+  expect(state().batch?.items.map((item) => item.bookId)).toEqual(["b1", "b3", "b2"]);
+  expect(state().batch).toMatchObject({ next: 1 });
+
+  // The first slot is in flight, so dragging a pending book above it is a no-op.
+  state().moveInBatch(1, -1);
+  expect(state().batch?.items.map((item) => item.bookId)).toEqual(["b1", "b3", "b2"]);
+  expect(state().moveInBatch(0, 1)).toBeUndefined();
+
+  await act(async () => {
+    first.resolve(summary("b1"));
+    await first.promise;
+  });
+  expect(startExport).toHaveBeenLastCalledWith("b3", request.voice, request.path, "req-2");
+});
+
+it("continues the queue when one book fails", async () => {
+  sequentialIds();
+  startExport
+    .mockRejectedValueOnce("Edge 语音请求超时")
+    .mockImplementation(() => new Promise(() => {}));
+
+  state().enqueueBatch([request, { ...request, bookId: "b2" }]);
+  await waitFor(() => expect(startExport).toHaveBeenCalledTimes(2));
+  expect(state().batch?.items[0]).toMatchObject({
+    phase: "failed",
+    reason: "Edge 语音请求超时",
+  });
+  expect(state().batch?.items.at(1)?.phase).toBe("running");
+});
+
+it("cancels the current book and never starts the pending ones", async () => {
+  sequentialIds();
+  const first = deferred<AudiobookExportSummary>();
+  startExport.mockReturnValueOnce(first.promise);
+
+  state().enqueueBatch([request, { ...request, bookId: "b2" }]);
+  state().cancelBatch();
+  expect(cancelExport).toHaveBeenCalledWith("req-1");
+  expect(state().batch?.items.at(1)?.phase).toBe("cancelled");
+
+  await act(async () => {
+    first.resolve(summary("b1", true));
+    await first.promise;
+  });
+  expect(startExport).toHaveBeenCalledTimes(1);
+  expect(state().batch).toMatchObject({ status: "done" });
+  expect(state().batch?.items.map((item) => item.phase)).toEqual(["cancelled", "cancelled"]);
+});
+
+it("pauses without starting pending books and keeps them for resume", async () => {
+  sequentialIds();
+  const first = deferred<AudiobookExportSummary>();
+  startExport.mockReturnValueOnce(first.promise).mockImplementation(() => new Promise(() => {}));
+
+  state().enqueueBatch([request, { ...request, bookId: "b2" }]);
+  state().pause();
+  expect(cancelExport).toHaveBeenCalledWith("req-1");
+  expect(run()).toMatchObject({ status: "stopping", label: "正在暂停" });
+  // Unlike 停止整批, the tail is untouched.
+  expect(state().batch?.items.at(1)?.phase).toBe("pending");
+
+  await act(async () => {
+    first.resolve(summary("b1", true));
+    await first.promise;
+  });
+  expect(startExport).toHaveBeenCalledTimes(1);
+  expect(state().batch).toMatchObject({ status: "paused", next: 1 });
+  expect(state().batch?.items.map((item) => item.phase)).toEqual(["paused", "pending"]);
+  expect(run()).toMatchObject({
+    status: "done",
+    label: "已暂停",
+    cancelled: true,
+    paused: true,
+  });
+});
+
+it("resumes a paused queue from the paused book with that book's voice", async () => {
+  sequentialIds();
+  const first = deferred<AudiobookExportSummary>();
+  const second = deferred<AudiobookExportSummary>();
+  const otherVoice = "zh-CN-XiaoxiaoNeural";
+  startExport
+    .mockReturnValueOnce(first.promise)
+    .mockReturnValueOnce(second.promise)
+    .mockImplementation(() => new Promise(() => {}));
+
+  state().enqueueBatch([request, { ...request, bookId: "b2", voice: otherVoice }]);
+  await act(async () => {
+    first.resolve(summary("b1"));
+    await first.promise;
+  });
+  // b2 is now in flight with its own voice, and gets paused mid-book.
+  state().pause();
+  await act(async () => {
+    second.resolve(summary("b2", true));
+    await second.promise;
+  });
+  expect(state().batch).toMatchObject({ status: "paused", next: 2 });
+
+  state().resume();
+  expect(startExport).toHaveBeenCalledTimes(3);
+  expect(startExport).toHaveBeenLastCalledWith("b2", otherVoice, request.path, "req-3");
+  expect(state().batch).toMatchObject({ status: "running", next: 2 });
+});
+
+it("resumes a stopped single run with the voice it was stopped with", async () => {
+  sequentialIds();
+  const first = deferred<AudiobookExportSummary>();
+  startExport.mockReturnValueOnce(first.promise).mockImplementation(() => new Promise(() => {}));
+
+  state().start(request);
+  state().pause();
+  await act(async () => {
+    first.resolve(summary("b1", true));
+    await first.promise;
+  });
+  expect(run()).toMatchObject({ status: "done", paused: true, voice: request.voice });
+
+  state().resume();
+  expect(startExport).toHaveBeenCalledTimes(2);
+  expect(startExport).toHaveBeenLastCalledWith("b1", request.voice, request.path, "req-2");
+  expect(run()).toMatchObject({ status: "running", paused: false });
+});
+
+it("can resume a stopped batch from its cancelled head", async () => {
+  sequentialIds();
+  const first = deferred<AudiobookExportSummary>();
+  startExport.mockReturnValueOnce(first.promise).mockImplementation(() => new Promise(() => {}));
+
+  state().enqueueBatch([request, { ...request, bookId: "b2" }]);
+  state().cancelBatch();
+  await act(async () => {
+    first.resolve(summary("b1", true));
+    await first.promise;
+  });
+  expect(state().batch?.items.map((item) => item.phase)).toEqual(["cancelled", "cancelled"]);
+
+  state().resume();
+  expect(startExport).toHaveBeenCalledTimes(2);
+  expect(state().batch?.items[0]?.phase).toBe("running");
+  expect(state().batch).toMatchObject({ status: "running", next: 1 });
+});
+
+it("retries only failed items with the original directory and voice, keeping the results", async () => {
+  sequentialIds();
+  startExport.mockRejectedValueOnce("Edge 语音请求超时").mockResolvedValueOnce(summary("b2"));
+
+  state().enqueueBatch([request, { ...request, bookId: "b2" }]);
+  await waitFor(() => expect(state().batch?.status).toBe("done"));
+  expect(state().batch?.items.map((item) => item.phase)).toEqual(["failed", "succeeded"]);
+
+  startExport.mockImplementation(() => new Promise(() => {}));
+  state().retryFailed();
+  expect(startExport).toHaveBeenLastCalledWith("b1", request.voice, request.path, "req-3");
+  expect(state().batch?.items.map((item) => item.bookId)).toEqual(["b2", "b1"]);
+  expect(state().batch?.items.map((item) => item.phase)).toEqual(["succeeded", "running"]);
+});
+
+it("requeues a failed book from a running batch without a second export", async () => {
+  sequentialIds();
+  const second = deferred<AudiobookExportSummary>();
+  const third = deferred<AudiobookExportSummary>();
+  startExport
+    .mockRejectedValueOnce("Edge 语音请求超时")
+    .mockReturnValueOnce(second.promise)
+    .mockReturnValueOnce(third.promise)
+    .mockImplementation(() => new Promise(() => {}));
+
+  state().enqueueBatch([request, { ...request, bookId: "b2" }, { ...request, bookId: "b3" }]);
+  await waitFor(() => expect(startExport).toHaveBeenCalledTimes(2));
+  expect(state().batch?.items.map((item) => item.phase)).toEqual(["failed", "running", "pending"]);
+
+  state().retryFailed(0);
+  expect(startExport).toHaveBeenCalledTimes(2);
+  expect(state().batch).toMatchObject({ status: "running", next: 1 });
+  expect(state().batch?.items.map((item) => item.bookId)).toEqual(["b2", "b3", "b1"]);
+  expect(state().batch?.items.at(-1)).toMatchObject({
+    phase: "pending",
+    voice: request.voice,
+    path: request.path,
+  });
+  expect(state().batch?.items.at(-1)?.reason).toBeUndefined();
+
+  // The retry waits its turn: the pending books ahead of it still go first.
+  await act(async () => {
+    second.resolve(summary("b2"));
+    await second.promise;
+  });
+  expect(startExport).toHaveBeenLastCalledWith("b3", request.voice, request.path, "req-3");
+  await act(async () => {
+    third.resolve(summary("b3"));
+    await third.promise;
+  });
+  expect(startExport).toHaveBeenLastCalledWith("b1", request.voice, request.path, "req-4");
+  expect(state().batch?.items.at(-1)?.phase).toBe("running");
 });

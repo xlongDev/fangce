@@ -95,13 +95,25 @@ pub async fn tts_export_book(
         return Err(AppError::InvalidArgument("请选择保存位置".into()));
     }
 
+    // Held to the end of this command by the guard's `Drop`: every early
+    // `?` releases the slot, so a failed or cancelled book does not block the
+    // next one. The renderer's queue is convenience; this is the real gate.
+    let _export = state
+        .export_slot
+        .try_begin_arc()
+        .ok_or_else(|| AppError::Message("已有有声书导出正在进行，等它结束再开始".into()))?;
+
     let library = state.library.clone();
     let id = book_id.clone();
+    // Remember the voice the reader actually submitted, even if synthesis
+    // later fails: a retry should sound like the attempt it is retrying.
+    let voice_for_db = voice.clone();
     let (title, contents) = tauri::async_runtime::spawn_blocking(move || -> AppResult<_> {
         let metas = chapters::ensure_text(&library, &id)?;
         library.with(|conn| {
             let book =
                 repository::get(conn, &id)?.ok_or_else(|| AppError::NotFound("这本书".into()))?;
+            repository::set_export_voice(conn, &id, &voice_for_db)?;
             // The extracted chapters already follow the EPUB outline (see
             // `document::read_chapters`), so export shares one numbering with
             // the reader instead of re-reading the source file its own way.
@@ -193,6 +205,17 @@ pub fn tts_export_reveal(app: AppHandle, path: String, title: String) -> AppResu
     app.opener()
         .open_path(dir.to_string_lossy().into_owned(), None::<&str>)
         .map_err(|err| AppError::Message(format!("打不开导出目录：{err}")))
+}
+
+/// `tts.exportVoice` — the voice this book was last exported with.
+///
+/// A soft default for the export dialog, not a setting page: `null` means the
+/// book has never been exported and the reader's own voice wins. The folder is
+/// deliberately not remembered here — that is a batch-level choice.
+#[tauri::command]
+#[specta::specta]
+pub fn tts_export_voice(state: State<'_, AppState>, book_id: String) -> AppResult<Option<String>> {
+    state.library.with(|conn| repository::export_voice(conn, &book_id))
 }
 
 /// `tts.exportCancel` — asks an export to stop before its next utterance.
