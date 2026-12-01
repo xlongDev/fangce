@@ -14,6 +14,9 @@ import { expect, test, type Page } from "@playwright/test";
  *  wash is a setting, and `::highlight` has no element to hang one on. */
 const TTS_RULE = "#pdf-tts-wash";
 
+/** Line inks are darkened to 4.5:1 on the day paper; the band keeps the raw hex. */
+const LEGIBLE_YELLOW_ON_PAPER = "#806917";
+
 const ruleText = (page: Page) =>
   page
     .locator(TTS_RULE)
@@ -120,7 +123,9 @@ test("the PDF wash is installed as a rule, and it follows the setting", async ({
   await expect.poll(() => ruleText(page)).toContain("text-decoration-thickness: 2px;");
 
   await page.getByRole("button", { name: "高亮颜色 #ffd12e" }).click();
-  await expect.poll(() => ruleText(page)).toContain("text-decoration-color: #ffd12e;");
+  await expect
+    .poll(() => ruleText(page))
+    .toContain(`text-decoration-color: ${LEGIBLE_YELLOW_ON_PAPER};`);
 
   // A marker band, in the alphas the annotation highlights use — 0.36 on the
   // day paper this run defaults to, 0.26 on the night one.
@@ -131,7 +136,9 @@ test("the PDF wash is installed as a rule, and it follows the setting", async ({
   // 轮廓 is drawn around the letters rather than as a box: an `outline` on a
   // run of text that wraps is a rectangle spanning every line it touches.
   await page.getByRole("combobox", { name: "高亮样式" }).selectOption("outline");
-  await expect.poll(() => ruleText(page)).toContain("text-shadow: 1px 0 0 #ffd12e");
+  await expect
+    .poll(() => ruleText(page))
+    .toContain(`text-shadow: 1px 0 0 ${LEGIBLE_YELLOW_ON_PAPER}`);
 
   // The picker writes through to the same rule — and none of it goes through
   // `<input type="color">`, which is what used to hand the choice to the OS and
