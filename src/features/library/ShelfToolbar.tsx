@@ -94,7 +94,13 @@ export function ShelfToolbar({
     // beside it — without wrapping they overflowed the shelf by 127px, which
     // is what `e2e/shelf-reflow.spec.ts` measures. The search still takes the
     // slack on a wide one, so nothing about the roomy case changed.
-    <div className="mb-4 flex flex-wrap items-center gap-2">
+    //
+    // No backdrop on the row itself. Every control carries its own `glass`
+    // surface (the count included, below), so covers passing behind the
+    // toolbar have something to sit under without a full-width opaque band —
+    // the band read as a pasted rectangle against the wallpaper, and a sticky
+    // element cannot hide its own bottom edge.
+    <div data-shelf-toolbar className="sticky top-0 z-1 mb-4 flex flex-wrap items-center gap-2">
       <div className="relative w-full max-w-64 min-w-40 flex-1">
         <MagnifyingGlass
           size={14}
@@ -326,9 +332,18 @@ export function ShelfToolbar({
 
       {/* Kept mounted and made invisible while selecting, rather than dropped:
           it is `ml-auto`, so removing it slid the button above 100px to the
-          right at the exact moment the reader pressed it. */}
+          right at the exact moment the reader pressed it.
+
+          Its own glass surface matters more than it looks: this is the one
+          bare run of text in the row. With no full-width backdrop, covers
+          scrolling under it would otherwise show straight through the words. */}
       {stats && (trash ? stats.trashed > 0 : stats.total > 0) && (
-        <p className={cn("text-text-3 ml-auto text-xs", managing && "invisible")}>
+        <p
+          className={cn(
+            "glass text-text-3 ml-auto inline-flex h-9 items-center rounded-md px-3 text-xs",
+            managing && "invisible",
+          )}
+        >
           {trash ? (
             <>共 {stats.trashed} 本</>
           ) : (

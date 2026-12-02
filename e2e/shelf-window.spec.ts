@@ -144,3 +144,58 @@ test("favouriting a book leaves the rest of the shelf opaque", async ({ page }) 
   });
   expect(palest, "no card dims while one book is favourited").toBe(1);
 });
+
+/**
+ * The toolbar sticks from the first frame, but the row itself never grows a
+ * backdrop — a full-width band read as a pasted rectangle against the
+ * wallpaper. Every control carries its own glass surface instead, including
+ * the count, so covers can pass behind the row without a solid strip. What is
+ * asserted here is the pair of properties that make that trade work: the row
+ * stays transparent at both scroll positions, while it docks to the scroller's
+ * top edge once covers are behind it.
+ */
+test("the toolbar docks without ever growing a backdrop", async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await page.goto("/?demo=1&books=84");
+  const shelf = page.locator("[data-shelf-scroller]");
+  const toolbar = page.locator("[data-shelf-toolbar]");
+  await expect(shelf).toBeVisible();
+  await expect(toolbar).toBeVisible();
+  await expect(page.locator("[data-book-cover]").first()).toBeVisible();
+
+  const read = () =>
+    page.evaluate(() => {
+      const bar = document.querySelector("[data-shelf-toolbar]") as HTMLElement;
+      const scroller = document.querySelector("[data-shelf-scroller]") as HTMLElement;
+      return {
+        // No background on the row at any scroll position: the chips carry
+        // their own surfaces, so a non-transparent row would be a regression.
+        filled: getComputedStyle(bar).backgroundColor !== "rgba(0, 0, 0, 0)",
+        gap: bar.getBoundingClientRect().top - scroller.getBoundingClientRect().top,
+        atTop: scroller.scrollTop < 8,
+      };
+    });
+
+  // At rest: no fill, still part of the flow above the covers.
+  await expect
+    .poll(read, { message: "at the top the toolbar has no fill" })
+    .toMatchObject({ atTop: true, filled: false });
+
+  await shelf.evaluate((el) => {
+    el.scrollTop = 600;
+  });
+  // Stuck to the scroller's top edge, still no fill behind the chips. The gap
+  // is compared to the scroller rather than to a pixel constant so a different
+  // header height cannot make this fail while the bar is still docked.
+  await expect
+    .poll(read, { message: "scrolled: docked but still transparent" })
+    .toMatchObject({ atTop: false, filled: false });
+  expect(Math.abs((await read()).gap)).toBeLessThanOrEqual(2);
+
+  await shelf.evaluate((el) => {
+    el.scrollTop = 0;
+  });
+  await expect
+    .poll(read, { message: "back at the top still no fill" })
+    .toMatchObject({ atTop: true, filled: false });
+});
