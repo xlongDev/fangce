@@ -100,7 +100,15 @@ export function ShelfToolbar({
     // toolbar have something to sit under without a full-width opaque band —
     // the band read as a pasted rectangle against the wallpaper, and a sticky
     // element cannot hide its own bottom edge.
-    <div data-shelf-toolbar className="sticky top-0 z-1 mb-4 flex flex-wrap items-center gap-2">
+    //
+    // It is also transparent all the way across, so the row itself must not
+    // swallow clicks: a cover scrolled up under the empty part of the band is
+    // still the thing the reader is aiming at. Only the controls take pointer
+    // events; the gaps between them belong to the shelf underneath.
+    <div
+      data-shelf-toolbar
+      className="pointer-events-none sticky top-0 z-1 mb-4 flex flex-wrap items-center gap-2 [&>*]:pointer-events-auto"
+    >
       <div className="relative w-full max-w-64 min-w-40 flex-1">
         <MagnifyingGlass
           size={14}
