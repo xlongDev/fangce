@@ -48,9 +48,12 @@ BARS = [
 
 N = SIZE * SS
 CENTER = N / 2.0
-RADIUS = N / 2.0
+# The artwork leaves padding inside the canvas: at desktop/DMG-volume size the
+# squircle then matches other apps' icons instead of looking 20% oversized.
+ICON_SCALE = 0.82
+RADIUS = N / 2.0 * ICON_SCALE
 SQUIRCLE_N = 5.0
-INNER_RADIUS = RADIUS - 4.0 * SS  # inner highlight ring width
+INNER_RADIUS = RADIUS - 4.0 * SS * ICON_SCALE  # inner highlight ring width
 
 
 def build_pixel_arrays() -> tuple[list[float], list[float]]:
@@ -67,12 +70,12 @@ def build_pixel_arrays() -> tuple[list[float], list[float]]:
 def render() -> bytearray:
     outer, inner = build_pixel_arrays()
 
-    bar_h = 0.082 * N
-    bar_gap = 0.052 * N
+    bar_h = 0.082 * N * ICON_SCALE
+    bar_gap = 0.052 * N * ICON_SCALE
     glyph_h = len(BARS) * bar_h + (len(BARS) - 1) * bar_gap
     top = CENTER - glyph_h / 2.0
-    full_w = 0.60 * N
-    short_w = 0.34 * N
+    full_w = 0.60 * N * ICON_SCALE
+    short_w = 0.34 * N * ICON_SCALE
     left = CENTER - full_w / 2.0
 
     bars = []

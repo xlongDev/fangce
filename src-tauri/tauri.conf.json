@@ -50,6 +50,14 @@
     "targets": ["dmg", "app", "nsis", "deb", "appimage"],
     "createUpdaterArtifacts": true,
     "resources": ["Credits.rtfd"],
+    "macOS": {
+      "dmg": {
+        "background": "./dmg-background.png",
+        "windowSize": { "width": 760, "height": 440 },
+        "appPosition": { "x": 185, "y": 170 },
+        "applicationFolderPosition": { "x": 545, "y": 170 }
+      }
+    },
     "icon": [
       "icons/32x32.png",
       "icons/128x128.png",
