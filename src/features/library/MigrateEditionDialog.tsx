@@ -44,8 +44,8 @@ export function MigrateEditionDialog({
       onOpenChange={(next) => {
         if (!next) onKeepBoth(edition);
       }}
-      title="这本书已经在书架上了"
-      description="文件内容变了，所以它是作为新的一本进来的 —— 标注、书签和阅读进度还留在原来那本上。"
+      title="书架上存在同名书籍"
+      description="新导入的文件与其中一本同名同作者，但内容不同，已作为独立书籍入库。原书的标注、书签与阅读进度保留在旧版本中；若二者为同一作品的不同版本，可迁移至新导入的版本。"
     >
       <div className="mt-1 space-y-4">
         <div className="glass rounded-2xl p-3">
@@ -55,13 +55,13 @@ export function MigrateEditionDialog({
         <div className="flex items-center gap-2">
           <ArrowsLeftRight size={16} className="text-text-3 shrink-0" />
           <p className="text-text-2 text-xs">
-            迁移会把{count > 0 ? ` ${count} 条标注` : "标注"}
+            迁移会将{count > 0 ? ` ${count} 条标注` : "标注"}
             {pins > 0 ? ` 与 ${pins} 个书签` : ""}
-            按原文重新定位到新版本上，然后移除旧的那一本。新版本里改过的段落会找不到原文，迁移完会报出来。
+            按原文重新定位至新版本，随后移除旧书。新版本中已被改动的段落无法匹配原文，迁移完成后会列出这些条目。
           </p>
         </div>
         <p className="text-text-3 text-xs">
-          跳过会撤销这次导入、删掉刚导入的这一本，保留原来的，标注和进度都不动。
+          跳过将撤销本次导入并移除新导入的书籍，原有书籍及其标注、阅读进度保持不变。
         </p>
         {error && <p className="text-danger text-xs">{error}</p>}
         <div className="flex justify-end gap-2">
