@@ -785,8 +785,13 @@ fn write_update(
 ) -> AppResult<bool> {
     library.with_tx(|tx| {
         // Read first: the before-image is what makes the change undoable, and
-        // after the write there is nothing left to read it from.
+        // after the write there is nothing left to read it from. This is the
+        // one path that renames a book, so its before-image carries the old
+        // title — a snapshot on its own deliberately does not.
         let mut before = ops::snapshot_of(tx, id)?;
+        if let Some(image) = before.as_mut() {
+            image.title = crate::library::repository::get(tx, id)?.map(|book| book.title);
+        }
         crate::library::repository::update_metadata(tx, id, patch)?;
 
         let mut saved = false;
@@ -978,6 +983,73 @@ mod tests {
         let book = book.expect("get").expect("b1");
         assert_eq!(book.publisher.as_deref(), Some("重庆出版社"));
         assert!(book.cover_url.is_some());
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    /// 🔴 A save from the metadata sheet rewrites the whole row, title included.
+    /// Undo used to report success while putting the *new* title back — the
+    /// before-image had no `title` key, so `restore` carried the current value
+    /// through. The reader's long title never came back.
+    #[test]
+    fn undo_puts_back_the_title_a_save_changed() {
+        let dir = crate::document::fixture::temp_dir("book-title-undo");
+        let library = crate::db::Library::open(&dir).expect("open");
+        let covers = dir.join("covers");
+
+        library
+            .with_tx(|tx| {
+                crate::library::repository::insert(
+                    tx,
+                    &crate::library::repository::NewBook {
+                        id: "b1",
+                        title: "安乐死现场【上海译文出品！】",
+                        subtitle: None,
+                        description: None,
+                        language: Some("zh"),
+                        publisher: None,
+                        identifier: None,
+                        format: crate::document::BookFormat::Epub,
+                        content_hash: "h1",
+                        file_path: "/books/x.epub",
+                        file_size: 1,
+                        cover_path: None,
+                        authors: &[],
+                    },
+                )
+            })
+            .expect("seed");
+
+        let patch = crate::library::repository::BookMetadataPatch {
+            title: "安乐死现场".into(),
+            subtitle: None,
+            publisher: None,
+            language: Some("zh".into()),
+            isbn: Some("9787532786633".into()),
+            published_year: Some(2021),
+            description: Some("什么才是幸福的死亡？".into()),
+            rating: None,
+            rating_count: None,
+            rating_source: None,
+            douban_url: None,
+            authors: Vec::new(),
+        };
+        write_update(&library, &covers, "b1", &patch, None, "改了书籍信息").expect("save");
+
+        let call_id = library.with(|conn| crate::library::ops::list(conn, 10)).expect("list")[0]
+            .call_id
+            .clone();
+        let outcome =
+            library.with_tx(|tx| crate::library::ops::undo(tx, &call_id, &covers)).expect("undo");
+        assert_eq!(outcome, crate::library::ops::Undo { undone: 1, skipped: 0 });
+
+        let book = library
+            .with(|conn| crate::library::repository::get(conn, "b1"))
+            .expect("get")
+            .expect("b1");
+        assert_eq!(book.title, "安乐死现场【上海译文出品！】", "旧书名回来了");
+        assert_eq!(book.isbn, None, "同一份 before-image 里的其他字段也回来了");
+        assert_eq!(book.description, None);
+        assert_eq!(book.published_year, None);
         std::fs::remove_dir_all(&dir).ok();
     }
 

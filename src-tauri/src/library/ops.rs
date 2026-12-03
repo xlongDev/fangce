@@ -53,6 +53,10 @@ impl Source {
 /// than no button.
 pub struct Before {
     pub book_id: String,
+    /// Only the metadata sheet writes the title. `snapshot` leaves this `None`:
+    /// a fill that does not touch the title must not put back an old one over a
+    /// title the reader edited afterwards. `book_update` fills it in.
+    pub title: Option<String>,
     /// `update_metadata` replaces the author list wholesale. A Calibre fill
     /// writes it when the imported file had none, so the before-image has to
     /// remember it too — otherwise undo restores nine fields and reports
@@ -158,6 +162,7 @@ pub fn snapshot(
         .map(|path| path.to_string_lossy().into_owned());
     Ok(Before {
         book_id: book.id.clone(),
+        title: None,
         authors: book.authors.clone(),
         subtitle: book.subtitle.clone(),
         publisher: book.publisher.clone(),
@@ -254,6 +259,9 @@ pub fn record_before(
             let detail = json!({
                 "v": 3,
                 "before": {
+                    // `None` on a fill means "this write did not rename the
+                    // book"; `restore` then carries the current title through.
+                    "title": before.title,
                     "authors": before.authors,
                     "subtitle": before.subtitle,
                     "publisher": before.publisher,
@@ -921,6 +929,7 @@ mod tests {
     fn undo_puts_back_every_field_a_fill_writes() {
         let (dir, library) = harness("ops-undo-all");
         let before = library.with(|conn| snapshot_of(conn, "b1")).expect("snapshot").expect("b1");
+        assert_eq!(before.title, None, "补全不改书名：撤销它不能覆盖读者之后的改名");
         library
             .with_tx(|tx| {
                 repository::update_metadata(
