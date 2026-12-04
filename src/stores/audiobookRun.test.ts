@@ -60,6 +60,7 @@ function summary(bookId: string, cancelled = false): AudiobookExportSummary {
     chapters: cancelled ? 0 : 3,
     bytes: cancelled ? 512_000 : 3_000_000,
     skipped: 0,
+    skippedSentences: [],
     cancelled,
   };
 }
@@ -126,16 +127,7 @@ it("cancels with the live request id and shows the stop before Rust settles", as
 });
 
 it("settles a stop without losing the sentences already written", async () => {
-  let finish:
-    | ((value: {
-        bookId: string;
-        path: string;
-        chapters: number;
-        bytes: number;
-        skipped: number;
-        cancelled: boolean;
-      }) => void)
-    | null = null;
+  let finish: ((value: AudiobookExportSummary) => void) | null = null;
   startExport.mockImplementation(
     () =>
       new Promise((resolve) => {
@@ -151,6 +143,7 @@ it("settles a stop without losing the sentences already written", async () => {
       chapters: 1,
       bytes: 512_000,
       skipped: 0,
+      skippedSentences: [],
       cancelled: true,
     });
   });
@@ -168,6 +161,7 @@ it("announces completion from the store when nobody is watching", async () => {
     chapters: 23,
     bytes: 3_000_000,
     skipped: 4,
+    skippedSentences: [],
     cancelled: false,
   });
   useAudiobookRun.getState().start(request);
@@ -176,6 +170,26 @@ it("announces completion from the store when nobody is watching", async () => {
   expect(toast).toHaveBeenCalledWith("success", "导出完成：23 章");
   // Where it went is remembered for the next time the dialog opens.
   expect(state().lastExport).toMatchObject({ ...request, chapters: 23, bytes: 3_000_000 });
+});
+
+it("reports skipped sentences in the toast and keeps them for the dialog", async () => {
+  const skippedSentences = [
+    { chapter: 17, sentence: 194, text: "С.О." },
+    { chapter: 35, sentence: 75, text: "[«С предъявленными…" },
+  ];
+  startExport.mockResolvedValue({
+    bookId: "b1",
+    path: "/tmp/看见",
+    chapters: 23,
+    bytes: 3_000_000,
+    skipped: 0,
+    skippedSentences,
+    cancelled: false,
+  });
+  useAudiobookRun.getState().start(request);
+  await waitFor(() => expect(run()?.status).toBe("done"));
+  expect(toast).toHaveBeenCalledWith("success", "导出完成：23 章，跳过 2 句无法朗读");
+  expect(state().lastExport?.skippedSentences).toEqual(skippedSentences);
 });
 
 it("keeps the pill hidden until the reader explicitly goes background", async () => {
@@ -207,6 +221,7 @@ it("does not carry the old pill into a later run", async () => {
     chapters: 23,
     bytes: 3_000_000,
     skipped: 0,
+    skippedSentences: [],
     cancelled: false,
   });
   useAudiobookRun.getState().start(request);

@@ -97,6 +97,7 @@ function completed() {
         path: "/tmp/audiobooks",
         chapters: 3,
         bytes: 3 * 1024 * 1024,
+        skippedSentences: [],
       },
     });
   });

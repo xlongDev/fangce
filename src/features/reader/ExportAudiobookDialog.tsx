@@ -235,6 +235,23 @@ export function ExportAudiobookDialog({
                 上次退出前未完成，已恢复为暂停；点「继续导出」会回到原目录，已写章节自动跳过。
               </p>
             )}
+            {completed && completed.skippedSentences.length > 0 && (
+              <div aria-live="polite" className="text-text-3 mt-2 text-xs">
+                <p className="text-text-2">
+                  {completed.skippedSentences.length} 句当前音色无法朗读，已在音频中留白：
+                </p>
+                <ul className="mt-1 max-h-24 space-y-0.5 overflow-y-auto">
+                  {completed.skippedSentences.slice(0, 20).map((item) => (
+                    <li key={`${item.chapter}-${item.sentence}`} className="truncate">
+                      第 {item.chapter} 章第 {item.sentence} 句：{item.text}
+                    </li>
+                  ))}
+                  {completed.skippedSentences.length > 20 && (
+                    <li>……还有 {completed.skippedSentences.length - 20} 句</li>
+                  )}
+                </ul>
+              </div>
+            )}
           </div>
         ) : (
           mine && (
@@ -260,6 +277,11 @@ export function ExportAudiobookDialog({
               {completed.bytes ? ` · ${formatBytes(completed.bytes)}` : ""}
             </p>
             <p className="text-text-3 mt-1 text-xs break-all">{completed.path}</p>
+            {completed.skippedSentences.length > 0 && (
+              <p className="text-text-3 mt-1 text-xs">
+                有 {completed.skippedSentences.length} 句当前音色无法朗读
+              </p>
+            )}
           </div>
         )}
 

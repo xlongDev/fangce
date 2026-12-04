@@ -291,6 +291,7 @@ describe("ExportAudiobookDialog", () => {
           ...current,
           chapters: 8,
           bytes: 2 * 1024 * 1024,
+          skippedSentences: [],
         },
       });
     });
@@ -306,6 +307,45 @@ describe("ExportAudiobookDialog", () => {
     expect(onCancel).toHaveBeenCalledTimes(1);
   });
 
+  it("列出当前音色无法朗读的句子，而不是静默丢掉", () => {
+    const book = {
+      bookId: "b1",
+      title: "看见",
+      voice: "zh-CN-YunjianNeural",
+      path: "/tmp",
+    };
+    act(() => {
+      useAudiobookRun.setState({
+        run: {
+          ...book,
+          requestId: "req-1",
+          done: 3,
+          total: 3,
+          chapterTitle: "",
+          label: "导出完成",
+          status: "done",
+          failed: null,
+          cancelled: false,
+          paused: false,
+        },
+        lastExport: {
+          ...book,
+          chapters: 1,
+          bytes: 1024,
+          skippedSentences: [
+            { chapter: 17, sentence: 194, text: "С.О." },
+            { chapter: 35, sentence: 75, text: "[«С предъявленными…" },
+          ],
+        },
+      });
+    });
+    setup();
+
+    expect(screen.getByText("2 句当前音色无法朗读，已在音频中留白：")).toBeTruthy();
+    expect(screen.getByText("第 17 章第 194 句：С.О.")).toBeTruthy();
+    expect(screen.getByText("第 35 章第 75 句：[«С предъявленными…")).toBeTruthy();
+  });
+
   it("再打开对话框时显示上次导出，而不是退回空白起点", () => {
     act(() => {
       useAudiobookRun.setState({
@@ -316,6 +356,7 @@ describe("ExportAudiobookDialog", () => {
           path: "/tmp/books",
           chapters: 8,
           bytes: 2 * 1024 * 1024,
+          skippedSentences: [],
         },
       });
     });

@@ -82,6 +82,18 @@ pub struct ExportJob {
     pub chapters: Vec<ChapterContent>,
 }
 
+/// An utterance the provider finished without audio. Kept in the summary so
+/// the reader can see which sentences are missing instead of silently losing
+/// them; the text is clipped so one long utterance cannot flood the IPC.
+#[derive(specta::Type, Serialize, Deserialize, Clone, Debug)]
+#[serde(rename_all = "camelCase")]
+pub struct SkippedUtterance {
+    pub chapter: usize,
+    /// 1-based, matching the position reported in a synthesis error.
+    pub sentence: usize,
+    pub text: String,
+}
+
 #[derive(specta::Type, Serialize, Deserialize, Clone, Debug)]
 #[serde(rename_all = "camelCase")]
 pub struct AudiobookExportSummary {
@@ -93,6 +105,8 @@ pub struct AudiobookExportSummary {
     /// No directory scan: resume/skip chapters are already counted there.
     pub bytes: u64,
     pub skipped: usize,
+    /// Sentences the voice could not pronounce; the chapter MP3 has a gap there.
+    pub skipped_sentences: Vec<SkippedUtterance>,
     pub cancelled: bool,
 }
 
@@ -189,6 +203,16 @@ fn fingerprint(voice_token: &str, texts: &[String]) -> String {
 /// finished book as the gap between two spoken sentences.
 fn pronounceable(text: &str) -> bool {
     text.chars().any(char::is_alphanumeric)
+}
+
+/// A skipped sentence is shown to the reader, not logged: keep enough of it to
+/// identify the passage without shipping a 900-character utterance over IPC.
+fn clip_text(text: &str, limit: usize) -> String {
+    let mut out: String = text.chars().take(limit).collect();
+    if text.chars().count() > limit {
+        out.push('…');
+    }
+    out
 }
 
 fn accept_utterance(out: &mut Vec<String>, raw: &str) {
@@ -368,7 +392,9 @@ where
         chapters: Vec::new(),
     };
     let mut done = 0usize;
+    // Chapters reused from the previous manifest, not individual sentences.
     let mut skipped = 0usize;
+    let mut skipped_sentences: Vec<SkippedUtterance> = Vec::new();
     let mut stopped = false;
     let emit = |done: usize, chapter: usize, chapter_title: &str, label: &str, cancelled: bool| {
         progress(AudiobookExportProgress {
@@ -402,6 +428,7 @@ where
         }
 
         let mut audio = Vec::new();
+        let mut chapter_skips = 0usize;
         for (sentence, text) in texts.iter().enumerate() {
             if cancelled() {
                 stopped = true;
@@ -409,6 +436,7 @@ where
             }
             let mut clip = None;
             let mut last_error = None;
+            let mut empty_audio = false;
             for attempt in 0..SYNTH_ATTEMPTS {
                 match synthesize(text).await {
                     Ok(got) => {
@@ -416,6 +444,14 @@ where
                         break;
                     }
                     Err(err) => {
+                        // A clean `turn.end` with zero frames is deterministic
+                        // for this text+voice pair. Three retries only spend
+                        // three sockets; leave the sentence for the summary.
+                        if matches!(err, AppError::EmptyAudio(_)) {
+                            empty_audio = true;
+                            last_error = Some(err);
+                            break;
+                        }
                         let wait = retry_wait(attempt, err.is_transient());
                         last_error = Some(err);
                         if let Some(wait) = wait {
@@ -440,6 +476,17 @@ where
             }
             let clip = match clip {
                 Some(clip) => clip,
+                None if empty_audio => {
+                    skipped_sentences.push(SkippedUtterance {
+                        chapter: index + 1,
+                        sentence: sentence + 1,
+                        text: clip_text(text, 120),
+                    });
+                    chapter_skips += 1;
+                    done += 1;
+                    emit(done, index, &chapter.title, "跳过无法朗读的句子", false);
+                    continue;
+                }
                 None => {
                     // Keep the provider's own message ("Edge 语音请求超时…")
                     // and say where it happened, so a retry-exhausted run is
@@ -455,6 +502,17 @@ where
             append_audio(&mut audio, &clip)?;
             done += 1;
             emit(done, index, &chapter.title, "正在合成", false);
+        }
+        // A couple of foreign quotes are a gap in an otherwise good chapter;
+        // a chapter that is mostly unpronounceable is a wrong voice. Fail it
+        // instead of shipping a near-empty MP3 that looks like a successful one.
+        if chapter_skips * 2 >= texts.len() {
+            return Err(AppError::Message(format!(
+                "第 {} 章有 {}/{} 句无法用当前音色朗读，请切换音色后重新导出",
+                index + 1,
+                chapter_skips,
+                texts.len()
+            )));
         }
         // 最后一句合成完才按暂停：句边界已经过了，写盘前再看一次，
         // 否则这一章写完就正常收尾，暂停同样被吞掉。
@@ -492,6 +550,7 @@ where
         chapters,
         bytes: manifest.chapters.iter().map(|entry| entry.bytes as u64).sum(),
         skipped,
+        skipped_sentences,
         cancelled: stopped,
     })
 }
@@ -590,6 +649,64 @@ mod tests {
         assert!(err.to_string().contains("第 3 章第 1 句"));
         assert!(err.to_string().contains("Edge 语音请求超时"));
         assert!(!dir.join(MANIFEST).exists(), "半章不进 manifest");
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn an_unpronounceable_sentence_is_skipped_and_reported() {
+        let dir = std::env::temp_dir().join(format!("fangce-export-{}", Uuid::new_v4().simple()));
+        let calls = Arc::new(AtomicUsize::new(0));
+        let seen = calls.clone();
+        let result = tauri::async_runtime::block_on(export_book(
+            &dir,
+            job("r1", vec![chapter(0, &["一句。二句。三句。"])]),
+            move |text: &str| {
+                seen.fetch_add(1, Ordering::SeqCst);
+                let unusable = text == "二句。";
+                async move {
+                    if unusable {
+                        Err(AppError::EmptyAudio("该句没有音频".into()))
+                    } else {
+                        Ok(clip())
+                    }
+                }
+            },
+            |_| {},
+            || false,
+        ))
+        .expect("one bad sentence must not fail the chapter");
+        // No retry: an empty answer after a clean turn.end is deterministic.
+        assert_eq!(calls.load(Ordering::SeqCst), 3);
+        assert_eq!(result.chapters, 1);
+        assert_eq!(result.skipped_sentences.len(), 1);
+        assert_eq!(result.skipped_sentences[0].chapter, 1);
+        assert_eq!(result.skipped_sentences[0].sentence, 2);
+        assert_eq!(result.skipped_sentences[0].text, "二句。");
+        assert!(dir.join(chapter_file(0, "第0章")).exists());
+        assert!(dir.join(MANIFEST).exists());
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn a_mostly_unpronounceable_chapter_fails_instead_of_shipping_silence() {
+        let dir = std::env::temp_dir().join(format!("fangce-export-{}", Uuid::new_v4().simple()));
+        let calls = Arc::new(AtomicUsize::new(0));
+        let seen = calls.clone();
+        let err = tauri::async_runtime::block_on(export_book(
+            &dir,
+            job("r1", vec![chapter(0, &["С.О.。Предъявленными。"])]),
+            move |_text: &str| {
+                seen.fetch_add(1, Ordering::SeqCst);
+                async { Err(AppError::EmptyAudio("该句没有音频".into())) }
+            },
+            |_| {},
+            || false,
+        ))
+        .expect_err("a near-empty chapter must not look like a successful export");
+        assert_eq!(calls.load(Ordering::SeqCst), 2);
+        assert!(err.to_string().contains("2/2 句"));
+        assert!(err.to_string().contains("请切换音色"));
+        assert!(!dir.join(MANIFEST).exists(), "失败的章节不进 manifest");
         std::fs::remove_dir_all(&dir).ok();
     }
 

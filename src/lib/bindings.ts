@@ -1807,6 +1807,8 @@ export type AudiobookExportSummary = {
    */
   bytes: number;
   skipped: number;
+  /**  Sentences the voice could not pronounce; the chapter MP3 has a gap there. */
+  skippedSentences: SkippedUtterance[];
   cancelled: boolean;
 };
 
@@ -4212,6 +4214,18 @@ export type SecretsStatus_Serialize = {
   available: boolean;
   /**  Why not, as a sentence to show as-is. */
   detail: string | null;
+};
+
+/**
+ *  An utterance the provider finished without audio. Kept in the summary so
+ *  the reader can see which sentences are missing instead of silently losing
+ *  them; the text is clipped so one long utterance cannot flood the IPC.
+ */
+export type SkippedUtterance = {
+  chapter: number;
+  /**  1-based, matching the position reported in a synthesis error. */
+  sentence: number;
+  text: string;
 };
 
 /**  A book as a search result or detail response describes it. */

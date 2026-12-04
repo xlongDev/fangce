@@ -56,6 +56,12 @@ pub enum AppError {
     #[error("{0}")]
     Message(String),
 
+    /// The provider finished the turn normally but produced no audio. Distinct
+    /// from a transport failure because retrying a voice that cannot pronounce
+    /// this text cannot help: a long export skips the utterance instead.
+    #[error("{0}")]
+    EmptyAudio(String),
+
     /// A provider answered with a failure that waiting can fix. The message is
     /// still the one the reader sees; the variant only tells a long job (audio
     /// export) to cool down instead of hammering a service that just refused it.

@@ -1,6 +1,7 @@
 import { create, type StateCreator } from "zustand";
 import { createJSONStorage, persist } from "zustand/middleware";
 
+import type { SkippedUtterance } from "@/lib/bindings";
 import { ipc, onAudiobookExportProgress } from "@/lib/ipc";
 import { showToast } from "@/stores/toasts";
 
@@ -56,6 +57,8 @@ export interface AudiobookLastExport extends AudiobookRunRequest {
   chapters: number;
   /** Chapter MP3 bytes on disk, summed by Rust from the manifest. */
   bytes: number;
+  /** Sentences the voice returned no audio for; the MP3 has a gap there. */
+  skippedSentences: SkippedUtterance[];
 }
 
 export type AudiobookBatchPhase =
@@ -347,7 +350,12 @@ function beginRun(request: AudiobookRunRequest, ctx: RunContext): void {
       );
       if (!summary.cancelled) {
         useAudiobookRun.setState({
-          lastExport: { ...request, chapters: summary.chapters, bytes: summary.bytes },
+          lastExport: {
+            ...request,
+            chapters: summary.chapters,
+            bytes: summary.bytes,
+            skippedSentences: summary.skippedSentences,
+          },
         });
       }
       if (
@@ -363,13 +371,17 @@ function beginRun(request: AudiobookRunRequest, ctx: RunContext): void {
       ) {
         return;
       }
+      const skippedNote =
+        summary.skippedSentences.length > 0
+          ? `，跳过 ${summary.skippedSentences.length} 句无法朗读`
+          : "";
       showToast(
         "success",
         summary.cancelled
           ? paused
             ? `已暂停，已完成 ${summary.chapters} 章，继续会跳过`
             : `已停止，已完成 ${summary.chapters} 章，下次继续会跳过`
-          : `导出完成：${summary.chapters} 章`,
+          : `导出完成：${summary.chapters} 章${skippedNote}`,
       );
     })
     .catch((err: unknown) => {

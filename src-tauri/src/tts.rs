@@ -1050,8 +1050,11 @@ async fn exchange(socket: &mut WsStream, text: &str, voice: &str) -> Result<Edge
         )));
     }
     if audio.is_empty() {
-        return Err(Attempt::Failed(AppError::Message(
-            "Edge 语音没有返回音频，请重试或切换语音".into(),
+        // A `turn.end` with zero frames is deterministic for this text+voice
+        // pair (e.g. Cyrillic under a Chinese voice). Calling it "retry" wastes
+        // three sockets; the export loop skips these instead.
+        return Err(Attempt::Failed(AppError::EmptyAudio(
+            "Edge 语音没有返回音频：该句可能含当前音色不支持的文字，请切换音色".into(),
         )));
     }
     Ok(EdgeClip { audio: STANDARD.encode(&audio), words })
