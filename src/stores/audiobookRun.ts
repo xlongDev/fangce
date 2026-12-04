@@ -1,4 +1,5 @@
-import { create } from "zustand";
+import { create, type StateCreator } from "zustand";
+import { createJSONStorage, persist } from "zustand/middleware";
 
 import { ipc, onAudiobookExportProgress } from "@/lib/ipc";
 import { showToast } from "@/stores/toasts";
@@ -17,8 +18,9 @@ import { showToast } from "@/stores/toasts";
  * path. `run` is still the one live request; `batch` only decides which book
  * is handed to it once the current command has settled.
  *
- * Nothing is persisted across restarts: `manifest.json` and the sentence cache
- * are the resume state, and re-running the export skips what is already there.
+ * The unfinished queue alone is persisted locally. `manifest.json` and the
+ * sentence cache stay the source of truth for completed chapters, so a
+ * restarted queue resumes as 暂停 and skips whatever is already on disk.
  */
 export interface AudiobookRunRequest {
   bookId: string;
@@ -84,6 +86,9 @@ interface AudiobookRunState {
   lastExport: AudiobookLastExport | null;
   /** Queue of whole-book exports. `null` means the ordinary single-book run. */
   batch: AudiobookBatch | null;
+  /** True only for a queue restored from the previous session, until the
+   *  reader resumes or discards it. Drives the one-line recovery hint. */
+  recovered: boolean;
   /** The batch detail sheet is mounted on the shelf, so its open flag lives
    *  here just like the reader dialog's `foregroundOpen`. */
   batchSheetOpen: boolean;
@@ -441,10 +446,138 @@ void onAudiobookExportProgress((event) => {
   });
 });
 
-export const useAudiobookRun = create<AudiobookRunState>()((set, get) => ({
+/** Only the queue intent crosses a restart. Progress, request ids and tokens
+ *  are process-local; the disk manifest decides which chapters are skipped.
+ *  `single` carries the same intent for a one-book export: without its path a
+ *  resumed run would write to a fresh directory and re-synthesise everything. */
+type PersistedAudiobookRun = {
+  batch: AudiobookBatch | null;
+  single: AudiobookRunRequest | null;
+};
+
+function isRunRequest(value: unknown): value is AudiobookRunRequest {
+  if (typeof value !== "object" || value === null) return false;
+  const req = value as Record<string, unknown>;
+  return (
+    typeof req.bookId === "string" &&
+    req.bookId.length > 0 &&
+    typeof req.title === "string" &&
+    typeof req.voice === "string" &&
+    req.voice.length > 0 &&
+    typeof req.path === "string" &&
+    req.path.length > 0
+  );
+}
+
+function hasUnfinishedBatch(batch: AudiobookBatch | null): batch is AudiobookBatch {
+  if (!batch || !Array.isArray(batch.items)) return false;
+  if (batch.status !== "done") return true;
+  return batch.items.some(
+    (item) =>
+      item.phase === "pending" ||
+      item.phase === "failed" ||
+      item.phase === "paused" ||
+      item.phase === "cancelled",
+  );
+}
+
+function persistableBatch(batch: AudiobookBatch | null): AudiobookBatch | null {
+  if (!hasUnfinishedBatch(batch)) return null;
+  return {
+    status: batch.status,
+    next: batch.next,
+    items: batch.items.map((item) => ({
+      bookId: item.bookId,
+      title: item.title,
+      voice: item.voice,
+      path: item.path,
+      phase: item.phase,
+      reason: item.reason,
+      chapters: item.chapters,
+      bytes: item.bytes,
+    })),
+  };
+}
+
+function restoredStatus(batch: AudiobookBatch): AudiobookBatch["status"] {
+  if (batch.status === "running") return "paused";
+  // 停止整批 already pushed `next` past the tail. A crash before its
+  // cooperative settle must not revive books the reader deliberately stopped.
+  return batch.status === "stopping" && batch.next >= batch.items.length ? "done" : batch.status;
+}
+
+function restoreBatch(batch: AudiobookBatch): AudiobookBatch {
+  const status = restoredStatus(batch);
+  return {
+    status,
+    next: batch.next,
+    items: batch.items.map((item) => ({
+      bookId: item.bookId,
+      title: item.title,
+      voice: item.voice,
+      path: item.path,
+      // The command died with the process; its book goes back to the head of
+      // the queue unless the reader had pressed 停止整批.
+      phase:
+        item.phase === "running"
+          ? status === "done"
+            ? ("cancelled" as const)
+            : ("paused" as const)
+          : item.phase,
+      reason: item.reason,
+      chapters: item.chapters,
+      bytes: item.bytes,
+    })),
+  };
+}
+
+function firstRestoredItem(batch: AudiobookBatch): AudiobookBatchItem | undefined {
+  return (
+    batch.items.find(
+      (item) => item.phase === "paused" || item.phase === "pending" || item.phase === "cancelled",
+    ) ?? batch.items.find((item) => item.phase === "failed")
+  );
+}
+
+/** A live or deliberately paused single run needs cross-restart intent: its
+ *  directory is the thing that makes a resume skip what is already on disk.
+ *  A success has its manifest, a stop was final, and a failed run keeps its
+ *  error in the session it happened in. A batch owns its head run, so `single`
+ *  stays null there. The restored placeholder is `paused` too, so it survives
+ *  another restart if the reader never got around to clicking 继续. */
+function persistableSingle(
+  run: AudiobookRun | null,
+  batch: AudiobookBatch | null,
+): AudiobookRunRequest | null {
+  if (batch !== null || run === null) return null;
+  const unfinished =
+    run.status === "running" || run.status === "stopping" || (run.status === "done" && run.paused);
+  if (!unfinished) return null;
+  return { bookId: run.bookId, title: run.title, voice: run.voice, path: run.path };
+}
+
+/** The dialog's `resume()` and the pill's `继续` both need a terminal run to
+ *  hold the original request; no command is issued until the reader clicks. */
+function restoredRun(request: AudiobookRunRequest): AudiobookRun {
+  return {
+    ...request,
+    requestId: "restored",
+    done: 0,
+    total: 0,
+    chapterTitle: "",
+    label: "等待继续",
+    status: "done",
+    failed: null,
+    cancelled: true,
+    paused: true,
+  };
+}
+
+const createAudiobookRun: StateCreator<AudiobookRunState> = (set, get) => ({
   run: null,
   lastExport: null,
   batch: null,
+  recovered: false,
   batchSheetOpen: false,
   background: false,
   foregroundOpen: false,
@@ -466,10 +599,14 @@ export const useAudiobookRun = create<AudiobookRunState>()((set, get) => ({
   openBatchSheet: () => set({ batchSheetOpen: true }),
   closeBatchSheet: () => set({ batchSheetOpen: false }),
 
-  start: (request) => beginRun(request, { batchId: null, index: null }),
+  start: (request) => {
+    set({ recovered: false });
+    beginRun(request, { batchId: null, index: null });
+  },
 
   enqueueBatch: (requests) => {
     if (requests.length === 0) return;
+    set({ recovered: false });
     if (isLive(get().run)) {
       get().enqueueMore(requests);
       return;
@@ -489,6 +626,7 @@ export const useAudiobookRun = create<AudiobookRunState>()((set, get) => ({
 
   enqueueMore: (requests) => {
     if (requests.length === 0) return;
+    set({ recovered: false });
     const current = get().run;
     if (!isLive(current)) {
       get().enqueueBatch(requests);
@@ -593,6 +731,7 @@ export const useAudiobookRun = create<AudiobookRunState>()((set, get) => ({
     const batch = get().batch;
     if (!batch || batch.status !== "running") return;
     set({
+      recovered: false,
       batch: {
         ...batch,
         status: "stopping",
@@ -612,7 +751,7 @@ export const useAudiobookRun = create<AudiobookRunState>()((set, get) => ({
     if (!batch || batch.status !== "running") return;
     // Unlike 停止整批, the tail stays `pending` and `next` stays put: the
     // paused book keeps its slot at `next - 1` for the settle callback.
-    set({ batch: { ...batch, status: "stopping" } });
+    set({ recovered: false, batch: { ...batch, status: "stopping" } });
     stopActiveRequest(true);
   },
 
@@ -632,6 +771,7 @@ export const useAudiobookRun = create<AudiobookRunState>()((set, get) => ({
         : item,
     );
     set({
+      recovered: false,
       batch: { ...batch, items, next: index, status: "running" },
       background: true,
       collapsed: false,
@@ -674,7 +814,7 @@ export const useAudiobookRun = create<AudiobookRunState>()((set, get) => ({
     if (!requeued) return;
 
     if (batch.status === "running" || batch.status === "paused") {
-      set({ batch: requeued });
+      set({ recovered: false, batch: requeued });
       showToast(
         "success",
         batch.status === "paused"
@@ -686,7 +826,7 @@ export const useAudiobookRun = create<AudiobookRunState>()((set, get) => ({
 
     // A finished batch has no in-flight command; starting the retry here is
     // the same terminal-callback-only path the FIFO uses for every other book.
-    set({ batch: { ...requeued, status: "running" } });
+    set({ recovered: false, batch: { ...requeued, status: "running" } });
     advanceBatch(batchToken);
     showToast("success", `已重新导出 ${indices.length} 本失败的书`);
   },
@@ -710,4 +850,48 @@ export const useAudiobookRun = create<AudiobookRunState>()((set, get) => ({
     }
     stopActiveRequest(true);
   },
-}));
+});
+
+export const useAudiobookRun = create<AudiobookRunState>()(
+  persist(createAudiobookRun, {
+    name: "fangce.audiobook-run",
+    version: 1,
+    storage: createJSONStorage(() => ({
+      getItem: (name) => localStorage.getItem(name),
+      setItem: (name, value) => {
+        // 进度事件每次 setState 都会走到 persist；队列没变就不重复写盘。
+        if (localStorage.getItem(name) !== value) localStorage.setItem(name, value);
+      },
+      removeItem: (name) => localStorage.removeItem(name),
+    })),
+    partialize: (state): PersistedAudiobookRun => ({
+      batch: persistableBatch(state.batch),
+      single: persistableSingle(state.run, state.batch),
+    }),
+    merge: (persisted, current) => {
+      const stored = (persisted ?? {}) as Partial<PersistedAudiobookRun>;
+      const storedBatch = stored.batch ?? null;
+      if (hasUnfinishedBatch(storedBatch)) {
+        const batch = restoreBatch(storedBatch);
+        const first = firstRestoredItem(batch);
+        return {
+          ...current,
+          batch,
+          // 胶囊固定读 `run` 拿标题和本数；这里只放占位，不会发任何请求。
+          run: first ? restoredRun(first) : null,
+          background: true,
+          recovered: true,
+        };
+      }
+      // 单本导出与队列互斥：活着的单本 run 不会同时有 batch。恢复成暂停占位，
+      // 让对话框的「继续导出」和胶囊的「继续」都拿到原目录与原音色。
+      if (!isRunRequest(stored.single)) return current;
+      return {
+        ...current,
+        run: restoredRun(stored.single),
+        background: true,
+        recovered: true,
+      };
+    },
+  }),
+);

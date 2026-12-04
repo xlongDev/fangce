@@ -136,6 +136,7 @@ beforeEach(() => {
     run: null,
     lastExport: null,
     batch: null,
+    recovered: false,
     batchSheetOpen: false,
     collapsed: false,
     background: false,
@@ -286,7 +287,11 @@ describe("ExportAudiobookDialog", () => {
         run: { ...current, status: "done", label: "导出完成", done: 100, total: 100 },
         // The store writes this in `.then`; reproduce it as the resolved
         // summary would, so the dialog reads the same shape as production.
-        lastExport: { ...current, chapters: 8, bytes: 2 * 1024 * 1024 },
+        lastExport: {
+          ...current,
+          chapters: 8,
+          bytes: 2 * 1024 * 1024,
+        },
       });
     });
 
@@ -408,6 +413,42 @@ describe("ExportAudiobookDialog", () => {
     await waitFor(() => expect(ttsExportBook).toHaveBeenCalledTimes(2));
     // The dialog's default voice would be Yunjian; the stopped run's wins.
     expect(ttsExportBook).toHaveBeenLastCalledWith("b1", "zh-CN-XiaoxiaoNeural", "/tmp", "req-1");
+  });
+
+  it("恢复的单本导出给出提示，并沿用原目录继续", async () => {
+    const user = userEvent.setup();
+    setup();
+    act(() => {
+      useAudiobookRun.setState({
+        recovered: true,
+        run: {
+          bookId: "b1",
+          title: "看见",
+          voice: "zh-CN-XiaoxiaoNeural",
+          path: "/tmp/restored",
+          requestId: "restored",
+          done: 0,
+          total: 0,
+          chapterTitle: "",
+          label: "等待继续",
+          status: "done",
+          failed: null,
+          cancelled: true,
+          paused: true,
+        },
+      });
+    });
+
+    expect(screen.getByText(/上次退出前未完成，已恢复为暂停/)).toBeTruthy();
+    expect(screen.getByText("/tmp/restored")).toBeTruthy();
+    await user.click(screen.getByRole("button", { name: "继续导出" }));
+    await waitFor(() => expect(ttsExportBook).toHaveBeenCalledTimes(1));
+    expect(ttsExportBook).toHaveBeenLastCalledWith(
+      "b1",
+      "zh-CN-XiaoxiaoNeural",
+      "/tmp/restored",
+      "req-1",
+    );
   });
 
   it("暂停后同样能继续，导出中则提供暂停按钮", async () => {

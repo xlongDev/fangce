@@ -80,6 +80,7 @@ function sequentialIds() {
 }
 
 beforeEach(() => {
+  localStorage.clear();
   vi.stubGlobal("crypto", { randomUUID: () => "req-1" });
   startExport.mockReset();
   cancelExport.mockClear();
@@ -87,6 +88,7 @@ beforeEach(() => {
   useAudiobookRun.setState({
     run: null,
     batch: null,
+    recovered: false,
     batchSheetOpen: false,
     collapsed: false,
     background: false,
@@ -603,4 +605,185 @@ it("requeues a failed book from a running batch without a second export", async 
   });
   expect(startExport).toHaveBeenLastCalledWith("b1", request.voice, request.path, "req-4");
   expect(state().batch?.items.at(-1)?.phase).toBe("running");
+});
+
+function storeQueue(batch: {
+  items: Array<Record<string, unknown>>;
+  next: number;
+  status: string;
+}) {
+  localStorage.setItem("fangce.audiobook-run", JSON.stringify({ state: { batch }, version: 1 }));
+}
+
+it("restores an interrupted batch as paused and resumes its first unfinished book", async () => {
+  sequentialIds();
+  startExport.mockImplementation(() => new Promise(() => {}));
+  storeQueue({
+    items: [
+      { ...request, phase: "running", requestId: "old-request", chapters: 5 },
+      { ...request, bookId: "b2", phase: "pending" },
+    ],
+    next: 1,
+    status: "running",
+  });
+
+  await act(async () => {
+    await useAudiobookRun.persist.rehydrate();
+  });
+
+  expect(state()).toMatchObject({
+    background: true,
+    recovered: true,
+    batch: { status: "paused", next: 1 },
+    run: { bookId: "b1", requestId: "restored", paused: true, cancelled: true },
+  });
+  expect(state().batch?.items[0]).toMatchObject({ phase: "paused", chapters: 5 });
+  expect(state().batch?.items[0]).not.toHaveProperty("requestId");
+
+  state().resumeBatch();
+  expect(startExport).toHaveBeenCalledWith("b1", request.voice, request.path, "req-1");
+  expect(state()).toMatchObject({ recovered: false, batch: { status: "running", next: 1 } });
+});
+
+it("does not revive books the reader stopped before quitting", async () => {
+  storeQueue({
+    items: [
+      { ...request, phase: "running", requestId: "old-request" },
+      { ...request, bookId: "b2", phase: "cancelled" },
+    ],
+    next: 2,
+    status: "stopping",
+  });
+
+  await act(async () => {
+    await useAudiobookRun.persist.rehydrate();
+  });
+
+  expect(state().batch).toMatchObject({ status: "done", next: 2 });
+  expect(state().batch?.items.map((item) => item.phase)).toEqual(["cancelled", "cancelled"]);
+});
+
+it("does not rewrite the queue on every progress event", () => {
+  sequentialIds();
+  startExport.mockImplementation(() => new Promise(() => {}));
+  state().enqueueBatch([request]);
+  const writes = vi.spyOn(Storage.prototype, "setItem");
+
+  act(() => hook.progress?.(progress("req-1", 3)));
+
+  expect(writes).not.toHaveBeenCalled();
+  writes.mockRestore();
+});
+
+it("drops a fully succeeded batch from storage", () => {
+  useAudiobookRun.setState({
+    batch: {
+      items: [{ ...request, phase: "succeeded", chapters: 3, bytes: 1024 }],
+      next: 1,
+      status: "done",
+    },
+  });
+
+  const stored = JSON.parse(localStorage.getItem("fangce.audiobook-run") ?? "{}") as {
+    state?: { batch?: unknown };
+  };
+  expect(stored.state?.batch).toBeNull();
+});
+
+function storeSingle(single: Record<string, unknown>) {
+  localStorage.setItem(
+    "fangce.audiobook-run",
+    JSON.stringify({ state: { batch: null, single }, version: 1 }),
+  );
+}
+
+it("restores an interrupted single export as paused with its original directory", async () => {
+  sequentialIds();
+  startExport.mockImplementation(() => new Promise(() => {}));
+  storeSingle({ ...request, voice: "zh-CN-XiaoxiaoNeural" });
+
+  await act(async () => {
+    await useAudiobookRun.persist.rehydrate();
+  });
+
+  expect(state()).toMatchObject({
+    background: true,
+    recovered: true,
+    run: {
+      ...request,
+      voice: "zh-CN-XiaoxiaoNeural",
+      requestId: "restored",
+      status: "done",
+      cancelled: true,
+      paused: true,
+    },
+  });
+  expect(state().batch).toBeNull();
+
+  state().resume();
+  // The directory survives; Rust re-reads the manifest and skips written chapters.
+  expect(startExport).toHaveBeenCalledWith("b1", "zh-CN-XiaoxiaoNeural", request.path, "req-1");
+  expect(state()).toMatchObject({ recovered: false, run: { status: "running", paused: false } });
+});
+
+it("drops a finished or stopped single run from storage", () => {
+  startExport.mockImplementation(() => new Promise(() => {}));
+  state().start(request);
+  act(() => {
+    const current = run();
+    if (!current) throw new Error("run expected");
+    useAudiobookRun.setState({
+      run: { ...current, status: "done", cancelled: false, paused: false },
+    });
+  });
+  let stored = JSON.parse(localStorage.getItem("fangce.audiobook-run") ?? "{}") as {
+    state?: { single?: unknown };
+  };
+  expect(stored.state?.single).toBeNull();
+
+  act(() => {
+    const current = run();
+    if (!current) throw new Error("run expected");
+    useAudiobookRun.setState({
+      run: { ...current, status: "done", cancelled: true, paused: false },
+    });
+  });
+  stored = JSON.parse(localStorage.getItem("fangce.audiobook-run") ?? "{}") as {
+    state?: { single?: unknown };
+  };
+  expect(stored.state?.single).toBeNull();
+});
+
+it("keeps a deliberately paused single run restorable across another restart", async () => {
+  startExport.mockImplementation(() => new Promise(() => {}));
+  state().start(request);
+  act(() => {
+    const current = run();
+    if (!current) throw new Error("run expected");
+    useAudiobookRun.setState({
+      run: { ...current, status: "done", cancelled: true, paused: true },
+    });
+  });
+
+  const stored = JSON.parse(localStorage.getItem("fangce.audiobook-run") ?? "{}") as {
+    state?: { single?: unknown };
+  };
+  expect(stored.state?.single).toEqual(request);
+
+  await act(async () => {
+    await useAudiobookRun.persist.rehydrate();
+  });
+  expect(run()).toMatchObject({ ...request, paused: true, status: "done" });
+});
+
+it("does not rewrite the single request on every progress event", () => {
+  sequentialIds();
+  startExport.mockImplementation(() => new Promise(() => {}));
+  state().start(request);
+  const writes = vi.spyOn(Storage.prototype, "setItem");
+
+  act(() => hook.progress?.(progress("req-1", 3)));
+
+  expect(writes).not.toHaveBeenCalled();
+  writes.mockRestore();
 });

@@ -48,6 +48,7 @@ export function AudiobookRunPill() {
   const run = useAudiobookRun((s) => s.run);
   const lastExport = useAudiobookRun((s) => s.lastExport);
   const batch = useAudiobookRun((s) => s.batch);
+  const recovered = useAudiobookRun((s) => s.recovered);
   const batchSheetOpen = useAudiobookRun((s) => s.batchSheetOpen);
   const cancel = useAudiobookRun((s) => s.cancel);
   const background = useAudiobookRun((s) => s.background);
@@ -93,7 +94,7 @@ export function AudiobookRunPill() {
   const slot = useRunPillSlot("audiobook", visible);
   const hasNews =
     batch !== null
-      ? batchDone && batchFailed > 0
+      ? recovered || (batchDone && batchFailed > 0)
       : run !== null && (run.failed !== null || run.status === "stopping" || completed || stopped);
   const percent =
     batch !== null && batch.items.length > 0
@@ -104,16 +105,20 @@ export function AudiobookRunPill() {
   const detail = batch
     ? batchDone
       ? `成功 ${batchSucceeded} 本 · 失败 ${batchFailed} 本 · 暂停 ${batchPaused} 本 · 已停止 ${batchCancelled} 本${batchBytes > 0 ? ` · 合计 ${formatBytes(batchBytes)}` : ""}`
-      : `${run?.label ?? "正在导出"}${run?.chapterTitle ? ` · ${run.chapterTitle}` : ""}`
+      : recovered
+        ? "上次退出前未完成，已恢复为暂停"
+        : `${run?.label ?? "正在导出"}${run?.chapterTitle ? ` · ${run.chapterTitle}` : ""}`
     : failed
       ? (run?.failed ?? "")
-      : completed
-        ? chapterCount !== null
-          ? `已完成 ${chapterCount} 章${byteCount > 0 ? ` · ${formatBytes(byteCount)}` : ""}，文件在所选目录`
-          : byteCount > 0
-            ? `已导出 ${formatBytes(byteCount)}，文件在所选目录`
-            : "文件已写入所选目录"
-        : `${run?.label ?? ""}${run?.chapterTitle ? ` · ${run.chapterTitle}` : ""}`;
+      : recovered
+        ? "上次退出前未完成，已恢复为暂停"
+        : completed
+          ? chapterCount !== null
+            ? `已完成 ${chapterCount} 章${byteCount > 0 ? ` · ${formatBytes(byteCount)}` : ""}，文件在所选目录`
+            : byteCount > 0
+              ? `已导出 ${formatBytes(byteCount)}，文件在所选目录`
+              : "文件已写入所选目录"
+          : `${run?.label ?? ""}${run?.chapterTitle ? ` · ${run.chapterTitle}` : ""}`;
 
   // 同 AI 标签的「返回界面」：对话框挂在阅读页，先导航过去再开它。
   // openForeground 顺手撤掉胶囊标志，回前台就不会两份进度同时挂着。
@@ -228,7 +233,9 @@ export function AudiobookRunPill() {
                             ? batchFailed > 0 || batchCancelled > 0
                               ? "批量结束"
                               : "批量完成"
-                            : "正在导出"
+                            : recovered
+                              ? "已恢复"
+                              : "正在导出"
                           : failed
                             ? "导出失败"
                             : completed

@@ -54,6 +54,7 @@ export function ExportAudiobookDialog({
 }: ExportAudiobookDialogProps) {
   const queryClient = useQueryClient();
   const run = useAudiobookRun((s) => s.run);
+  const recovered = useAudiobookRun((s) => s.recovered);
   const lastExport = useAudiobookRun((s) => s.lastExport);
   const savedVoice = useBookExportVoice(bookId);
   // A pending book already in the live queue must not be appended a second time.
@@ -229,6 +230,11 @@ export function ExportAudiobookDialog({
                     : "导出完成"}
             </p>
             <p className="text-text-3 mt-1 text-xs break-all">{mine.path}</p>
+            {recovered && !stoppedInBatch && (
+              <p aria-live="polite" className="text-text-3 mt-1 text-xs">
+                上次退出前未完成，已恢复为暂停；点「继续导出」会回到原目录，已写章节自动跳过。
+              </p>
+            )}
           </div>
         ) : (
           mine && (

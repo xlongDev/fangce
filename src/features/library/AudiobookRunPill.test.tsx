@@ -139,12 +139,46 @@ function batchFinished() {
   });
 }
 
+function restoredBatch() {
+  running();
+  act(() => {
+    const current = useAudiobookRun.getState().run;
+    if (!current) throw new Error("a running export is required");
+    const request = {
+      bookId: "b1",
+      title: "看见",
+      voice: "zh-CN-YunjianNeural",
+      path: "/tmp/audiobooks",
+    };
+    useAudiobookRun.setState({
+      run: {
+        ...current,
+        status: "done",
+        label: "等待继续",
+        cancelled: true,
+        paused: true,
+      },
+      batch: {
+        items: [
+          { ...request, phase: "paused", chapters: 5 },
+          { ...request, bookId: "b2", phase: "pending" },
+        ],
+        next: 1,
+        status: "paused",
+      },
+      recovered: true,
+      background: true,
+    });
+  });
+}
+
 beforeEach(() => {
   act(() => {
     useAudiobookRun.setState({
       run: null,
       batch: null,
       batchSheetOpen: false,
+      recovered: false,
       background: false,
       foregroundOpen: false,
       collapsed: false,
@@ -302,6 +336,16 @@ describe("有声书导出的常驻胶囊", () => {
     render(<AudiobookRunPill />);
     expect(screen.getByRole("button", { name: "继续" })).toBeTruthy();
     expect(screen.getByRole("button", { name: "查看详情" })).toBeTruthy();
+  });
+
+  it("恢复的队列在胶囊上标明暂停并保留继续入口", () => {
+    restoredBatch();
+    render(<AudiobookRunPill />);
+
+    expect(screen.getByText("已恢复")).toBeTruthy();
+    expect(screen.getByText("上次退出前未完成，已恢复为暂停")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "查看详情" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "继续" })).toBeTruthy();
   });
 
   it("批量结束保留胶囊，显示逐本结果并能回书架查看详情", async () => {

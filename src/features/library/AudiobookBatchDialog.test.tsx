@@ -99,6 +99,7 @@ beforeEach(() => {
     run: null,
     batch: null,
     batchSheetOpen: false,
+    recovered: false,
     background: false,
     foregroundOpen: false,
     collapsed: false,
@@ -511,4 +512,40 @@ it("lets the detail sheet resume a paused queue with its pending items intact", 
 
   expect(exportBook).toHaveBeenCalledWith("b1", "zh-CN-YunjianNeural", "/tmp/audiobooks", "req-1");
   expect(useAudiobookRun.getState().batch).toMatchObject({ status: "running", next: 1 });
+});
+
+it("explains a restored queue before offering the same 继续队列 action", async () => {
+  const user = userEvent.setup();
+  useAudiobookRun.setState({
+    batch: {
+      items: [
+        {
+          bookId: "b1",
+          title: "看见",
+          voice: "zh-CN-YunjianNeural",
+          path: "/tmp/audiobooks",
+          phase: "paused",
+          chapters: 5,
+        },
+        {
+          bookId: "b2",
+          title: "寻路中国",
+          voice: "zh-CN-XiaoxiaoNeural",
+          path: "/tmp/audiobooks",
+          phase: "pending",
+        },
+      ],
+      next: 1,
+      status: "paused",
+    },
+    recovered: true,
+    batchSheetOpen: true,
+  });
+  renderWithClient(<AudiobookBatchSheet />);
+
+  expect(screen.getByText(/上次退出前未完成，已恢复为暂停/)).toBeTruthy();
+  await user.click(screen.getByRole("button", { name: "继续队列" }));
+
+  expect(exportBook).toHaveBeenCalledWith("b1", "zh-CN-YunjianNeural", "/tmp/audiobooks", "req-1");
+  expect(useAudiobookRun.getState().recovered).toBe(false);
 });

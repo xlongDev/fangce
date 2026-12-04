@@ -61,6 +61,7 @@ const PHASE_LABEL: Record<AudiobookBatchPhase, string> = {
 export function AudiobookBatchDialog({ open, books, onClose }: AudiobookBatchDialogProps) {
   const queryClient = useQueryClient();
   const batch = useAudiobookRun((s) => s.batch);
+  const recovered = useAudiobookRun((s) => s.recovered);
   const run = useAudiobookRun((s) => s.run);
   const { voices, edgeError } = useSpeechVoices();
   const bookIds = useMemo(() => books.map((book) => book.id), [books]);
@@ -176,6 +177,11 @@ export function AudiobookBatchDialog({ open, books, onClose }: AudiobookBatchDia
             · 暂停 {counts?.paused ?? 0} · 已停止 {counts?.cancelled ?? 0}
             {totalBytes > 0 ? ` · 合计 ${formatBytes(totalBytes)}` : ""}
           </p>
+          {recovered && (
+            <p aria-live="polite" className="text-text-3 text-xs">
+              上次退出前未完成，已恢复为暂停；点「继续队列」会从第一本未完成的书接着导出，已写章节自动跳过。文件仍写入原目录。
+            </p>
+          )}
           {liveRun && run && (
             <p className="text-text-3 truncate text-xs">
               正在导出《{run.title}》{run.total > 0 ? ` · ${run.done} / ${run.total}` : " · 准备中"}
