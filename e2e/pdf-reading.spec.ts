@@ -561,49 +561,58 @@ test("a spread turns only its outer page across the spine", async ({ page }) => 
 /**
  * Push is one strip of paper: the snapshot slides out while the live page
  * slides in. WAAPI assigns `startTime` on the next render frame, so if the two
- * `animate()` calls land in different tasks — e.g. the live one deferred to a
- * `setTimeout` so pdf.js can repaint — they keep a frame apart for the whole
- * turn. The snapshot is already gone from where the live page is arriving,
- * which reads as a stutter. Sample the two clocks once both are running.
+ * animations are *played* in different tasks — e.g. the live one deferred to
+ * a timer so pdf.js can repaint — they keep a frame apart for the whole turn.
+ * The snapshot is already gone from where the live page is arriving, which
+ * reads as a stutter.
+ *
+ * Record the document timeline when each animation is played rather than
+ * sampling `startTime` on rAF: WAAPI resolves that start time from the same
+ * clock on the next frame, so two plays in one task share this value too. On a
+ * loaded CI runner WebKit can spend the entire 380 ms turn between two frames,
+ * and the old probe then polled `NaN` forever — the sheet was already removed,
+ * and the live animation had been cancelled, so no later sample could recover.
  */
 test("push moves the live page and the snapshot on the same clock", async ({ page }) => {
   await openPdf(page, "单页");
   await letPrefetchSettle(page);
 
   await page.evaluate(() => {
-    const w = window as unknown as { pushClockDiff: number };
-    w.pushClockDiff = Number.NaN;
-    const tick = () => {
-      const sheet = document.querySelector("[data-pdf-turn] > div");
-      const canvas = document.querySelector("[data-pdf-page] canvas");
-      if (sheet && canvas) {
-        const sheetAnim = sheet.getAnimations()[0];
-        const live = canvas
-          .getAnimations()
-          .find((animation) =>
-            (animation.effect as KeyframeEffect | null)
-              ?.getKeyframes()
-              .some((frame) => typeof frame.transform === "string"),
-          );
-        const start = sheetAnim?.startTime as number | null | undefined;
-        const liveStart = live?.startTime as number | null | undefined;
-        if (start != null && liveStart != null) {
-          w.pushClockDiff = liveStart - start;
-          return;
+    const w = window as unknown as {
+      pushPlayTimes: { sheet: number | null; live: number | null };
+    };
+    w.pushPlayTimes = { sheet: null, live: null };
+    const play = Animation.prototype.play;
+    Animation.prototype.play = function () {
+      const target = (this.effect as KeyframeEffect | null)?.target;
+      if (target instanceof Element) {
+        const slot = target.parentElement?.hasAttribute("data-pdf-turn")
+          ? "sheet"
+          : target.matches("[data-pdf-page] canvas")
+            ? "live"
+            : null;
+        const now = document.timeline.currentTime;
+        if (slot && w.pushPlayTimes[slot] === null && typeof now === "number") {
+          w.pushPlayTimes[slot] = now;
         }
       }
-      requestAnimationFrame(tick);
+      play.call(this);
     };
-    requestAnimationFrame(tick);
   });
 
   await page.keyboard.press("ArrowRight");
   await expect
     .poll(
-      () => page.evaluate(() => (window as unknown as { pushClockDiff: number }).pushClockDiff),
-      {
-        timeout: 5_000,
-      },
+      () =>
+        page.evaluate(() => {
+          const times = (
+            window as unknown as {
+              pushPlayTimes: { sheet: number | null; live: number | null };
+            }
+          ).pushPlayTimes;
+          return times.sheet !== null && times.live !== null ? times.live - times.sheet : null;
+        }),
+      { timeout: 5_000 },
     )
     .toBe(0);
   await expect(page.locator("[data-pdf-turn]")).toHaveCount(0);
