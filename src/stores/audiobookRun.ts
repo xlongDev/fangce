@@ -59,6 +59,8 @@ export interface AudiobookLastExport extends AudiobookRunRequest {
   bytes: number;
   /** Sentences the voice returned no audio for; the MP3 has a gap there. */
   skippedSentences: SkippedUtterance[];
+  /** Sentences read by an automatically chosen voice for a foreign-language book. */
+  voiceSwitches: number;
 }
 
 export type AudiobookBatchPhase =
@@ -355,6 +357,7 @@ function beginRun(request: AudiobookRunRequest, ctx: RunContext): void {
             chapters: summary.chapters,
             bytes: summary.bytes,
             skippedSentences: summary.skippedSentences,
+            voiceSwitches: summary.voiceSwitches,
           },
         });
       }
@@ -375,13 +378,15 @@ function beginRun(request: AudiobookRunRequest, ctx: RunContext): void {
         summary.skippedSentences.length > 0
           ? `，跳过 ${summary.skippedSentences.length} 句无法朗读`
           : "";
+      const voiceNote =
+        summary.voiceSwitches > 0 ? `，${summary.voiceSwitches} 句已自动切换音色` : "";
       showToast(
         "success",
         summary.cancelled
           ? paused
             ? `已暂停，已完成 ${summary.chapters} 章，继续会跳过`
             : `已停止，已完成 ${summary.chapters} 章，下次继续会跳过`
-          : `导出完成：${summary.chapters} 章${skippedNote}`,
+          : `导出完成：${summary.chapters} 章${voiceNote}${skippedNote}`,
       );
     })
     .catch((err: unknown) => {

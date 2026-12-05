@@ -30,7 +30,7 @@ use uuid::Uuid;
 use crate::document::IMAGE_PARAGRAPH_PREFIX;
 use crate::error::{AppError, AppResult};
 use crate::library::chapters::ChapterContent;
-use crate::tts::EdgeClip;
+use crate::tts::{CUSTOM_VOICE_ID, EdgeClip};
 
 /// Event carrying export progress. All fields are primitives so the payload
 /// can cross the process boundary without a second translation.
@@ -107,6 +107,9 @@ pub struct AudiobookExportSummary {
     pub skipped: usize,
     /// Sentences the voice could not pronounce; the chapter MP3 has a gap there.
     pub skipped_sentences: Vec<SkippedUtterance>,
+    /// Sentences read with an automatically chosen voice because the book is
+    /// foreign-language and the selected voice does not cover that script.
+    pub voice_switches: usize,
     pub cancelled: bool,
 }
 
@@ -184,14 +187,26 @@ fn feed(hasher: &mut Sha256, part: &str) {
     hasher.update(part.as_bytes());
 }
 
-/// One hash per chapter over everything that changes the audio. The voice
-/// token covers the custom endpoint/model/voice triple; the key is absent on
-/// purpose, exactly as it is in the utterance cache.
-fn fingerprint(voice_token: &str, texts: &[String]) -> String {
+struct PlannedChapter {
+    chapter: ChapterContent,
+    texts: Vec<String>,
+    /// Voice ids actually handed to the synthesizer, one per utterance.
+    voice_ids: Vec<String>,
+    /// Identity of each voice, one per utterance: a custom voice hashes its
+    /// endpoint/model/name here; the API key stays absent as in the cache.
+    voice_tokens: Vec<String>,
+    fingerprint: String,
+}
+
+/// One hash per chapter over everything that changes the audio. The token is
+/// per utterance because a foreign-language book can use several voices; the
+/// key is absent on purpose, exactly as it is in the utterance cache.
+fn fingerprint(voice_tokens: &[String], texts: &[String]) -> String {
+    debug_assert_eq!(voice_tokens.len(), texts.len());
     let mut hasher = Sha256::new();
-    feed(&mut hasher, "fangce-audiobook-chapter-v1");
-    feed(&mut hasher, voice_token);
-    for text in texts {
+    feed(&mut hasher, "fangce-audiobook-chapter-v2");
+    for (token, text) in voice_tokens.iter().zip(texts) {
+        feed(&mut hasher, token);
         feed(&mut hasher, text);
     }
     hasher.finalize().iter().map(|byte| format!("{byte:02x}")).collect()
@@ -203,6 +218,227 @@ fn fingerprint(voice_token: &str, texts: &[String]) -> String {
 /// finished book as the gap between two spoken sentences.
 fn pronounceable(text: &str) -> bool {
     text.chars().any(char::is_alphanumeric)
+}
+
+/// Writing system of one character. Edge chooses pronunciation by voice locale,
+/// so a Cyrillic sentence in a Chinese book is not "hard to read" — it asks a
+/// voice that cannot pronounce Cyrillic at all.
+#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
+enum Script {
+    Han,
+    Kana,
+    Japanese,
+    Hangul,
+    Korean,
+    Cyrillic,
+    Greek,
+    Arabic,
+    Hebrew,
+    Devanagari,
+    Thai,
+    Latin,
+    Other,
+}
+
+fn char_script(ch: char) -> Script {
+    if matches!(ch, '\u{3040}'..='\u{30ff}' | '\u{31f0}'..='\u{31ff}') {
+        Script::Kana
+    } else if matches!(ch, '\u{1100}'..='\u{11ff}' | '\u{3130}'..='\u{318f}' | '\u{ac00}'..='\u{d7af}')
+    {
+        Script::Hangul
+    } else if matches!(
+        ch,
+        '\u{0400}'..='\u{052f}' | '\u{2de0}'..='\u{2dff}' | '\u{a640}'..='\u{a69f}'
+    ) {
+        Script::Cyrillic
+    } else if matches!(ch, '\u{0370}'..='\u{03ff}' | '\u{1f00}'..='\u{1fff}') {
+        Script::Greek
+    } else if matches!(
+        ch,
+        '\u{0590}'..='\u{05ff}' | '\u{fb1d}'..='\u{fb4f}'
+    ) {
+        Script::Hebrew
+    } else if matches!(
+        ch,
+        '\u{0600}'..='\u{06ff}' | '\u{0750}'..='\u{077f}' | '\u{08a0}'..='\u{08ff}'
+            | '\u{fb50}'..='\u{fdff}' | '\u{fe70}'..='\u{feff}'
+    ) {
+        Script::Arabic
+    } else if matches!(ch, '\u{0900}'..='\u{097f}' | '\u{a8e0}'..='\u{a8ff}') {
+        Script::Devanagari
+    } else if matches!(ch, '\u{0e00}'..='\u{0e7f}') {
+        Script::Thai
+    } else if matches!(
+        ch,
+        '\u{3400}'..='\u{4dbf}' | '\u{4e00}'..='\u{9fff}' | '\u{f900}'..='\u{faff}'
+            | '\u{20000}'..='\u{2ffff}'
+    ) {
+        Script::Han
+    } else if ch.is_ascii_alphabetic()
+        || matches!(ch, '\u{00c0}'..='\u{024f}' | '\u{1e00}'..='\u{1eff}')
+    {
+        Script::Latin
+    } else {
+        Script::Other
+    }
+}
+
+fn script_counts(text: &str) -> HashMap<Script, usize> {
+    let mut counts = HashMap::new();
+    for ch in text.chars().filter(|ch| ch.is_alphabetic()) {
+        *counts.entry(char_script(ch)).or_insert(0) += 1;
+    }
+    counts
+}
+
+/// The book's dominant script, used as the tie-breaker for Han sentences: a
+/// Japanese novel has plenty of kanji-only lines, a Chinese one should never
+/// be read by a Japanese voice.
+fn book_script(texts: &[String]) -> Option<Script> {
+    let mut counts: HashMap<Script, usize> = HashMap::new();
+    for text in texts {
+        for (script, count) in script_counts(text) {
+            *counts.entry(script).or_insert(0) += count;
+        }
+    }
+    let best = counts.iter().max_by_key(|(_, count)| **count).map(|(script, _)| *script)?;
+    let kana = counts.get(&Script::Kana).copied().unwrap_or(0);
+    let han = counts.get(&Script::Han).copied().unwrap_or(0);
+    if kana > 0 && (best == Script::Han || best == Script::Kana || kana * 2 >= han) {
+        Some(Script::Japanese)
+    } else if best == Script::Hangul {
+        Some(Script::Korean)
+    } else {
+        Some(best)
+    }
+}
+
+fn sentence_script(text: &str, book: Option<Script>) -> Script {
+    let counts = script_counts(text);
+    let total: usize = counts.values().sum();
+    if total == 0 {
+        return book.unwrap_or(Script::Other);
+    }
+    let count = |script| counts.get(&script).copied().unwrap_or(0);
+    if book == Some(Script::Japanese) && count(Script::Han) + count(Script::Kana) > 0 {
+        return Script::Japanese;
+    }
+    if book == Some(Script::Korean) && (count(Script::Hangul) + count(Script::Han)) * 2 >= total {
+        return Script::Korean;
+    }
+    if count(Script::Kana) > 0 && (count(Script::Kana) + count(Script::Han)) * 2 >= total {
+        return Script::Japanese;
+    }
+    // More than half of the letters decide the sentence. A mixed Latin +
+    // Cyrillic bibliography stays with the selected voice when Latin wins.
+    for script in [
+        Script::Cyrillic,
+        Script::Greek,
+        Script::Arabic,
+        Script::Hebrew,
+        Script::Devanagari,
+        Script::Thai,
+        Script::Hangul,
+        Script::Latin,
+        Script::Han,
+    ] {
+        if count(script) * 2 >= total {
+            return script;
+        }
+    }
+    Script::Other
+}
+
+/// Stable Edge voices for the scripts a Chinese or English voice cannot say.
+/// All ids were checked against the service's voice list; if one disappears
+/// later, the normal retry/error path reports it instead of silently shipping
+/// a chapter read by the wrong voice.
+fn fallback_voice(script: Script) -> Option<&'static str> {
+    match script {
+        Script::Han => Some("zh-CN-YunjianNeural"),
+        Script::Kana | Script::Japanese => Some("ja-JP-NanamiNeural"),
+        Script::Hangul | Script::Korean => Some("ko-KR-SunHiNeural"),
+        Script::Cyrillic => Some("ru-RU-SvetlanaNeural"),
+        Script::Greek => Some("el-GR-AthinaNeural"),
+        Script::Hebrew => Some("he-IL-HilaNeural"),
+        Script::Arabic => Some("ar-SA-ZariyahNeural"),
+        Script::Devanagari => Some("hi-IN-SwaraNeural"),
+        Script::Thai => Some("th-TH-PremwadeeNeural"),
+        Script::Latin => Some("en-US-AriaNeural"),
+        Script::Other => None,
+    }
+}
+
+fn voice_supports_script(voice: &str, script: Script) -> bool {
+    if voice == CUSTOM_VOICE_ID {
+        return true;
+    }
+    let locale = voice.split('-').next().unwrap_or("").to_ascii_lowercase();
+    match script {
+        Script::Han => matches!(locale.as_str(), "zh" | "ja" | "ko"),
+        Script::Kana | Script::Japanese => locale == "ja",
+        Script::Hangul | Script::Korean => locale == "ko",
+        Script::Cyrillic => matches!(locale.as_str(), "ru" | "uk" | "be" | "kk" | "sr" | "bg"),
+        Script::Greek => locale == "el",
+        Script::Hebrew => locale == "he",
+        Script::Arabic => locale.starts_with("ar"),
+        Script::Devanagari => locale == "hi" || locale == "mr",
+        Script::Thai => locale == "th",
+        Script::Latin => matches!(
+            locale.as_str(),
+            "en" | "de"
+                | "fr"
+                | "es"
+                | "it"
+                | "pt"
+                | "nl"
+                | "pl"
+                | "sv"
+                | "da"
+                | "no"
+                | "fi"
+                | "cs"
+                | "ro"
+                | "hu"
+                | "tr"
+                | "id"
+                | "vi"
+                | "sk"
+                | "hr"
+                | "sr"
+                | "et"
+                | "lv"
+                | "lt"
+        ),
+        Script::Other => true,
+    }
+}
+
+/// Only a whole foreign-language book gets automatic switching. A Chinese
+/// novel with two Russian quotations keeps one voice and reports the gaps —
+/// one line of another language is not a reason to change narrator mid-book.
+fn should_switch_voices(voice: &str, book: Option<Script>) -> bool {
+    if voice == CUSTOM_VOICE_ID {
+        return false;
+    }
+    let Some(script) = book else { return false };
+    match fallback_voice(script) {
+        Some(fallback) => fallback != voice && !voice_supports_script(voice, script),
+        None => false,
+    }
+}
+
+fn utterance_voice(text: &str, primary: &str, book: Option<Script>, auto: bool) -> String {
+    if !auto {
+        return primary.to_string();
+    }
+    let script = sentence_script(text, book);
+    let Some(fallback) = fallback_voice(script) else { return primary.to_string() };
+    if fallback == primary || voice_supports_script(primary, script) {
+        primary.to_string()
+    } else {
+        fallback.to_string()
+    }
 }
 
 /// A skipped sentence is shown to the reader, not logged: keep enough of it to
@@ -346,24 +582,42 @@ pub async fn export_book<F, Fut, P, C>(
     cancelled: C,
 ) -> AppResult<AudiobookExportSummary>
 where
-    F: Fn(&str) -> Fut + Send,
+    F: Fn(&str, &str) -> Fut + Send,
     Fut: Future<Output = AppResult<EdgeClip>> + Send,
     P: Fn(AudiobookExportProgress) + Send,
     C: Fn() -> bool + Send,
 {
     let ExportJob { book_id, request_id, title, voice, voice_token, chapters } = job;
-    let planned: Vec<(ChapterContent, Vec<String>, String)> = chapters
+    let mut planned: Vec<PlannedChapter> = chapters
         .into_iter()
         .filter_map(|chapter| {
             let texts = sentences(&chapter.paragraphs);
             if texts.is_empty() {
                 return None;
             }
-            let finger = fingerprint(&voice_token, &texts);
-            Some((chapter, texts, finger))
+            Some(PlannedChapter {
+                chapter,
+                texts,
+                voice_ids: Vec::new(),
+                voice_tokens: Vec::new(),
+                fingerprint: String::new(),
+            })
         })
         .collect();
-    let total: usize = planned.iter().map(|(_, texts, _)| texts.len()).sum();
+    let all_texts: Vec<String> =
+        planned.iter().flat_map(|part| part.texts.iter().cloned()).collect();
+    let book = book_script(&all_texts);
+    let auto = should_switch_voices(&voice, book);
+    for part in &mut planned {
+        for text in &part.texts {
+            let id = utterance_voice(text, &voice, book, auto);
+            let token = if id == voice { voice_token.clone() } else { id.clone() };
+            part.voice_ids.push(id);
+            part.voice_tokens.push(token);
+        }
+        part.fingerprint = fingerprint(&part.voice_tokens, &part.texts);
+    }
+    let total: usize = planned.iter().map(|part| part.texts.len()).sum();
     if total == 0 {
         return Err(AppError::Message("这本书没有可朗读的文字".into()));
     }
@@ -395,6 +649,7 @@ where
     // Chapters reused from the previous manifest, not individual sentences.
     let mut skipped = 0usize;
     let mut skipped_sentences: Vec<SkippedUtterance> = Vec::new();
+    let mut voice_switches = 0usize;
     let mut stopped = false;
     let emit = |done: usize, chapter: usize, chapter_title: &str, label: &str, cancelled: bool| {
         progress(AudiobookExportProgress {
@@ -409,7 +664,9 @@ where
         });
     };
 
-    for (chapter, texts, finger) in planned {
+    for part in planned {
+        let PlannedChapter { chapter, texts, voice_ids, voice_tokens: _, fingerprint: finger } =
+            part;
         let index = chapter.idx;
 
         // 整章跳过也要看暂停标志：全缓存的书一秒跑完，句边界一次都不经过，
@@ -422,6 +679,7 @@ where
         if let Some(entry) = reusable.get(&index).filter(|entry| entry.fingerprint == finger) {
             manifest.chapters.push(entry.clone());
             skipped += 1;
+            voice_switches += voice_ids.iter().filter(|id| id.as_str() != voice).count();
             done += texts.len();
             emit(done, index, &chapter.title, "已导出，跳过", false);
             continue;
@@ -434,11 +692,15 @@ where
                 stopped = true;
                 break;
             }
+            let id = &voice_ids[sentence];
+            if id != &voice {
+                voice_switches += 1;
+            }
             let mut clip = None;
             let mut last_error = None;
             let mut empty_audio = false;
             for attempt in 0..SYNTH_ATTEMPTS {
-                match synthesize(text).await {
+                match synthesize(text, id).await {
                     Ok(got) => {
                         clip = Some(got);
                         break;
@@ -551,6 +813,7 @@ where
         bytes: manifest.chapters.iter().map(|entry| entry.bytes as u64).sum(),
         skipped,
         skipped_sentences,
+        voice_switches,
         cancelled: stopped,
     })
 }
@@ -559,8 +822,8 @@ where
 mod tests {
     use super::*;
     use crate::tts::EdgeWord;
-    use std::sync::Arc;
     use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+    use std::sync::{Arc, Mutex};
 
     fn clip() -> EdgeClip {
         EdgeClip {
@@ -582,10 +845,14 @@ mod tests {
             book_id: "b".into(),
             request_id: request_id.into(),
             title: "书".into(),
-            voice: "voice-a".into(),
-            voice_token: "voice-a".into(),
+            voice: "zh-CN-YunjianNeural".into(),
+            voice_token: "zh-CN-YunjianNeural".into(),
             chapters,
         }
+    }
+
+    fn tokens(voice: &str, texts: &[String]) -> Vec<String> {
+        vec![voice.to_string(); texts.len()]
     }
 
     #[test]
@@ -607,7 +874,7 @@ mod tests {
         let result = tauri::async_runtime::block_on(export_book(
             &dir,
             job("r1", vec![chapter(0, &["一句。"])]),
-            move |_text: &str| {
+            move |_text: &str, _voice: &str| {
                 let attempt = seen.fetch_add(1, Ordering::SeqCst);
                 async move {
                     if attempt + 1 < SYNTH_ATTEMPTS {
@@ -635,7 +902,7 @@ mod tests {
         let err = tauri::async_runtime::block_on(export_book(
             &dir,
             job("r1", vec![chapter(2, &["一句。", "二句。"])]),
-            move |_text: &str| {
+            move |_text: &str, _voice: &str| {
                 seen.fetch_add(1, Ordering::SeqCst);
                 async {
                     Err(AppError::Message("Edge 语音请求超时，请检查网络后重试".into()))
@@ -660,7 +927,7 @@ mod tests {
         let result = tauri::async_runtime::block_on(export_book(
             &dir,
             job("r1", vec![chapter(0, &["一句。二句。三句。"])]),
-            move |text: &str| {
+            move |text: &str, _voice: &str| {
                 seen.fetch_add(1, Ordering::SeqCst);
                 let unusable = text == "二句。";
                 async move {
@@ -695,7 +962,7 @@ mod tests {
         let err = tauri::async_runtime::block_on(export_book(
             &dir,
             job("r1", vec![chapter(0, &["С.О.。Предъявленными。"])]),
-            move |_text: &str| {
+            move |_text: &str, _voice: &str| {
                 seen.fetch_add(1, Ordering::SeqCst);
                 async { Err(AppError::EmptyAudio("该句没有音频".into())) }
             },
@@ -761,7 +1028,7 @@ mod tests {
         std::fs::create_dir_all(&dir).expect("dir");
         let old = chapter(0, &["旧句。"]);
         let old_texts = sentences(&old.paragraphs);
-        let old_finger = fingerprint("voice-a", &old_texts);
+        let old_finger = fingerprint(&tokens("zh-CN-YunjianNeural", &old_texts), &old_texts);
         let old_file = chapter_file(0, &old.title);
         std::fs::write(dir.join(&old_file), b"mp3").expect("old mp3");
         let manifest = Manifest {
@@ -769,8 +1036,8 @@ mod tests {
             version: VERSION,
             book_id: "b".into(),
             book_title: "书".into(),
-            voice: "voice-a".into(),
-            voice_token: "voice-a".into(),
+            voice: "zh-CN-YunjianNeural".into(),
+            voice_token: "zh-CN-YunjianNeural".into(),
             chapters: vec![ManifestChapter {
                 index: 0,
                 title: old.title.clone(),
@@ -785,7 +1052,7 @@ mod tests {
 
         let calls = Arc::new(AtomicUsize::new(0));
         let seen = calls.clone();
-        let synthesize = move |_text: &str| {
+        let synthesize = move |_text: &str, _voice: &str| {
             seen.fetch_add(1, Ordering::SeqCst);
             async { Ok(clip()) }
         };
@@ -820,7 +1087,7 @@ mod tests {
         let stop = Arc::new(AtomicBool::new(false));
         let seen = calls.clone();
         let flag = stop.clone();
-        let synthesize = move |_text: &str| {
+        let synthesize = move |_text: &str, _voice: &str| {
             seen.fetch_add(1, Ordering::SeqCst);
             flag.store(true, Ordering::Relaxed);
             async { Ok(clip()) }
@@ -845,7 +1112,7 @@ mod tests {
         let result2 = tauri::async_runtime::block_on(export_book(
             &dir,
             job("r2", vec![chapter(0, &["一句。", "二句。"])]),
-            move |_text: &str| {
+            move |_text: &str, _voice: &str| {
                 seen2.fetch_add(1, Ordering::SeqCst);
                 async { Ok(clip()) }
             },
@@ -872,15 +1139,15 @@ mod tests {
             version: VERSION,
             book_id: "b".into(),
             book_title: "书".into(),
-            voice: "voice-a".into(),
-            voice_token: "voice-a".into(),
+            voice: "zh-CN-YunjianNeural".into(),
+            voice_token: "zh-CN-YunjianNeural".into(),
             chapters: vec![ManifestChapter {
                 index: 0,
                 title: old.title.clone(),
                 file,
                 chars: 2,
                 bytes: 3,
-                fingerprint: fingerprint("voice-a", &old_texts),
+                fingerprint: fingerprint(&tokens("zh-CN-YunjianNeural", &old_texts), &old_texts),
             }],
         };
         std::fs::write(dir.join(MANIFEST), serde_json::to_vec(&manifest).expect("json"))
@@ -891,7 +1158,7 @@ mod tests {
         let result = tauri::async_runtime::block_on(export_book(
             &dir,
             job("r1", vec![old]),
-            move |_text: &str| {
+            move |_text: &str, _voice: &str| {
                 seen.fetch_add(1, Ordering::SeqCst);
                 async { Ok(clip()) }
             },
@@ -908,6 +1175,75 @@ mod tests {
     }
 
     #[test]
+    fn a_foreign_book_uses_one_voice_per_script() {
+        let primary = "zh-CN-YunjianNeural";
+        let russian = vec![
+            "С предъявленными мне обвинениями не согласен.".to_string(),
+            "永别了！".to_string(),
+            "Hello.".to_string(),
+        ];
+        let book = book_script(&russian);
+        assert_eq!(book, Some(Script::Cyrillic));
+        assert!(should_switch_voices(primary, book));
+        assert_eq!(utterance_voice(&russian[0], primary, book, true), "ru-RU-SvetlanaNeural");
+        assert_eq!(utterance_voice(&russian[1], primary, book, true), primary);
+        assert_eq!(utterance_voice(&russian[2], primary, book, true), "en-US-AriaNeural");
+
+        let chinese = vec![
+            "他说：“你好。”".to_string(),
+            "С.О.".to_string(),
+            "还有一句很长的中文正文".to_string(),
+        ];
+        let book = book_script(&chinese);
+        assert_eq!(book, Some(Script::Han));
+        assert!(!should_switch_voices(primary, book));
+        assert_eq!(utterance_voice(&chinese[1], primary, book, false), primary);
+
+        let japanese = vec!["これは日本語の小説です。".to_string(), "漢字だけの行".to_string()];
+        assert_eq!(book_script(&japanese), Some(Script::Japanese));
+        assert!(!should_switch_voices("custom", Some(Script::Cyrillic)));
+    }
+
+    #[test]
+    fn a_foreign_book_synthesises_each_sentence_with_its_own_voice() {
+        let dir = std::env::temp_dir().join(format!("fangce-export-{}", Uuid::new_v4().simple()));
+        let voices = Arc::new(Mutex::new(Vec::new()));
+        let seen = voices.clone();
+        let mut foreign = job("r1", vec![chapter(0, &["С.О.。Предъявленными。"])]);
+        foreign.voice = "zh-CN-YunjianNeural".into();
+        foreign.voice_token = foreign.voice.clone();
+        let result = tauri::async_runtime::block_on(export_book(
+            &dir,
+            foreign,
+            move |_text: &str, voice: &str| {
+                seen.lock().expect("voice log").push(voice.to_string());
+                async { Ok(clip()) }
+            },
+            |_| {},
+            || false,
+        ))
+        .expect("a Russian book must not fail just because the chosen voice is Chinese");
+        assert_eq!(
+            voices.lock().expect("voice log").as_slice(),
+            ["ru-RU-SvetlanaNeural", "ru-RU-SvetlanaNeural"]
+        );
+        assert_eq!(result.voice_switches, 2);
+        assert!(result.skipped_sentences.is_empty());
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn a_fingerprint_changes_when_one_sentence_changes_voice() {
+        let texts = vec!["С.О.".to_string(), "永别了！".to_string()];
+        let chinese = fingerprint(&tokens("zh-CN-YunjianNeural", &texts), &texts);
+        let mixed = fingerprint(
+            &["ru-RU-SvetlanaNeural".to_string(), "zh-CN-YunjianNeural".to_string()],
+            &texts,
+        );
+        assert_ne!(chinese, mixed, "章级缓存必须认得每句用了哪个音色");
+    }
+
+    #[test]
     fn cancellation_after_the_last_sentence_commits_no_chapter() {
         let dir = std::env::temp_dir().join(format!("fangce-export-{}", Uuid::new_v4().simple()));
         let stop = Arc::new(AtomicBool::new(false));
@@ -915,7 +1251,7 @@ mod tests {
         let result = tauri::async_runtime::block_on(export_book(
             &dir,
             job("r1", vec![chapter(0, &["一句。"])]),
-            move |_text: &str| {
+            move |_text: &str, _voice: &str| {
                 flag.store(true, Ordering::Relaxed);
                 async { Ok(clip()) }
             },

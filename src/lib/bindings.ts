@@ -1809,6 +1809,11 @@ export type AudiobookExportSummary = {
   skipped: number;
   /**  Sentences the voice could not pronounce; the chapter MP3 has a gap there. */
   skippedSentences: SkippedUtterance[];
+  /**
+   *  Sentences read with an automatically chosen voice because the book is
+   *  foreign-language and the selected voice does not cover that script.
+   */
+  voiceSwitches: number;
   cancelled: boolean;
 };
 

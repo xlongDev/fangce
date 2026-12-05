@@ -235,6 +235,11 @@ export function ExportAudiobookDialog({
                 上次退出前未完成，已恢复为暂停；点「继续导出」会回到原目录，已写章节自动跳过。
               </p>
             )}
+            {completed && completed.voiceSwitches > 0 && (
+              <p aria-live="polite" className="text-text-3 mt-1 text-xs">
+                {completed.voiceSwitches} 句按正文语言自动切换了音色
+              </p>
+            )}
             {completed && completed.skippedSentences.length > 0 && (
               <div aria-live="polite" className="text-text-3 mt-2 text-xs">
                 <p className="text-text-2">
@@ -277,6 +282,11 @@ export function ExportAudiobookDialog({
               {completed.bytes ? ` · ${formatBytes(completed.bytes)}` : ""}
             </p>
             <p className="text-text-3 mt-1 text-xs break-all">{completed.path}</p>
+            {completed.voiceSwitches > 0 && (
+              <p className="text-text-3 mt-1 text-xs">
+                有 {completed.voiceSwitches} 句自动切换了音色
+              </p>
+            )}
             {completed.skippedSentences.length > 0 && (
               <p className="text-text-3 mt-1 text-xs">
                 有 {completed.skippedSentences.length} 句当前音色无法朗读

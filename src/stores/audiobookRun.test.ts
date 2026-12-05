@@ -61,6 +61,7 @@ function summary(bookId: string, cancelled = false): AudiobookExportSummary {
     bytes: cancelled ? 512_000 : 3_000_000,
     skipped: 0,
     skippedSentences: [],
+    voiceSwitches: 0,
     cancelled,
   };
 }
@@ -144,6 +145,7 @@ it("settles a stop without losing the sentences already written", async () => {
       bytes: 512_000,
       skipped: 0,
       skippedSentences: [],
+      voiceSwitches: 0,
       cancelled: true,
     });
   });
@@ -162,6 +164,7 @@ it("announces completion from the store when nobody is watching", async () => {
     bytes: 3_000_000,
     skipped: 4,
     skippedSentences: [],
+    voiceSwitches: 0,
     cancelled: false,
   });
   useAudiobookRun.getState().start(request);
@@ -184,12 +187,30 @@ it("reports skipped sentences in the toast and keeps them for the dialog", async
     bytes: 3_000_000,
     skipped: 0,
     skippedSentences,
+    voiceSwitches: 0,
     cancelled: false,
   });
   useAudiobookRun.getState().start(request);
   await waitFor(() => expect(run()?.status).toBe("done"));
   expect(toast).toHaveBeenCalledWith("success", "导出完成：23 章，跳过 2 句无法朗读");
   expect(state().lastExport?.skippedSentences).toEqual(skippedSentences);
+});
+
+it("reports automatic voice switches in the toast and last export", async () => {
+  startExport.mockResolvedValue({
+    bookId: "b1",
+    path: "/tmp/看见",
+    chapters: 23,
+    bytes: 3_000_000,
+    skipped: 0,
+    skippedSentences: [],
+    voiceSwitches: 5,
+    cancelled: false,
+  });
+  useAudiobookRun.getState().start(request);
+  await waitFor(() => expect(run()?.status).toBe("done"));
+  expect(toast).toHaveBeenCalledWith("success", "导出完成：23 章，5 句已自动切换音色");
+  expect(state().lastExport?.voiceSwitches).toBe(5);
 });
 
 it("keeps the pill hidden until the reader explicitly goes background", async () => {
@@ -222,6 +243,7 @@ it("does not carry the old pill into a later run", async () => {
     bytes: 3_000_000,
     skipped: 0,
     skippedSentences: [],
+    voiceSwitches: 0,
     cancelled: false,
   });
   useAudiobookRun.getState().start(request);

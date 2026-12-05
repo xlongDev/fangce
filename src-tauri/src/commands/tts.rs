@@ -156,12 +156,11 @@ pub async fn tts_export_book(
 
     let synthesize_config = config.clone();
     let synthesize_cache = cache.clone();
-    let synthesize_voice = voice.clone();
-    let synthesize = move |text: &str| {
+    let synthesize = move |text: &str, voice: &str| {
         let text = text.to_string();
+        let voice = voice.to_string();
         let config = synthesize_config.clone();
         let cache = synthesize_cache.clone();
-        let voice = synthesize_voice.clone();
         async move {
             if voice == CUSTOM_VOICE_ID {
                 let key = tts_cache::custom_key(&config, &text);

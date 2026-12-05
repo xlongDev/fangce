@@ -98,6 +98,7 @@ function completed() {
         chapters: 3,
         bytes: 3 * 1024 * 1024,
         skippedSentences: [],
+        voiceSwitches: 0,
       },
     });
   });
