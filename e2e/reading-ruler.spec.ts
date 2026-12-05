@@ -2293,66 +2293,82 @@ test("dragging the band sideways in 竖排 follows the hand, not the axis", asyn
   // Ask for one evaluation that returns both, and accept it only after three
   // agreeing reads — the same standard rulerDrawn uses — so the baseline and
   // the press point are cut from the same settled frame.
-  type Pair = { band: Box; grip: Box };
-  let seen: Pair | null = null;
-  let still = 0;
-  let baseline = 0;
-  let gx = 0;
-  let gy = 0;
-  let settled = false;
-  for (let i = 0; i < 64; i += 1) {
-    const pair = (await page.evaluate(BAND_AND_GRIP)) as Pair | null;
-    if (!pair) {
-      seen = null;
-      still = 0;
+  // 🔴 Even three agreeing reads cannot prove the band will still be there
+  // when the press lands: on a loaded CI WebKit the mouse.move alone takes
+  // ~270ms, and a late re-measure moved the band 65px up in that gap. The
+  // pointer then landed in the prose, no drag ever started, and polling the
+  // band only watched it sit at its new place (5.5px from the old baseline).
+  // Prove the drag started; if it did not, release and re-measure for a new
+  // press point rather than waiting on coordinates already known to be stale.
+  let followed = false;
+  for (let attempt = 0; attempt < 3 && !followed; attempt += 1) {
+    type Pair = { band: Box; grip: Box };
+    let seen: Pair | null = null;
+    let still = 0;
+    let baseline = 0;
+    let gx = 0;
+    let gy = 0;
+    let settled = false;
+    for (let i = 0; i < 64; i += 1) {
+      const pair = (await page.evaluate(BAND_AND_GRIP)) as Pair | null;
+      if (!pair) {
+        seen = null;
+        still = 0;
+        await page.waitForTimeout(SETTLE_STEP);
+        continue;
+      }
+      const { band, grip } = pair;
+      const cx = (grip.left + grip.right) / 2;
+      const cy = (grip.top + grip.bottom) / 2;
+      const vertical = band.bottom - band.top > band.right - band.left;
+      // The grip spans the band's height and is a few px wide in 竖排.
+      const shaped =
+        grip.bottom - grip.top > 40 && grip.right - grip.left > 0 && grip.right - grip.left < 40;
+      const over =
+        vertical &&
+        shaped &&
+        (await page.evaluate(
+          ([px, py]) =>
+            !!document
+              .elementFromPoint(px as number, py as number)
+              ?.closest('[data-ruler-edge="leading"]'),
+          [cx, cy],
+        ));
+      const same =
+        seen !== null &&
+        Math.abs(seen.band.left - band.left) < 0.5 &&
+        Math.abs(seen.band.right - band.right) < 0.5 &&
+        Math.abs(seen.grip.left - grip.left) < 0.5 &&
+        Math.abs(seen.grip.right - grip.right) < 0.5;
+      still = same ? still + 1 : 0;
+      seen = pair;
+      if (still >= 2 && over) {
+        baseline = band.left;
+        gx = cx;
+        gy = cy;
+        settled = true;
+        break;
+      }
       await page.waitForTimeout(SETTLE_STEP);
-      continue;
     }
-    const { band, grip } = pair;
-    const cx = (grip.left + grip.right) / 2;
-    const cy = (grip.top + grip.bottom) / 2;
-    const vertical = band.bottom - band.top > band.right - band.left;
-    // The grip spans the band's height and is a few px wide in 竖排.
-    const shaped =
-      grip.bottom - grip.top > 40 && grip.right - grip.left > 0 && grip.right - grip.left < 40;
-    const over =
-      vertical &&
-      shaped &&
-      (await page.evaluate(
-        ([px, py]) =>
-          !!document
-            .elementFromPoint(px as number, py as number)
-            ?.closest('[data-ruler-edge="leading"]'),
-        [cx, cy],
-      ));
-    const same =
-      seen !== null &&
-      Math.abs(seen.band.left - band.left) < 0.5 &&
-      Math.abs(seen.band.right - band.right) < 0.5 &&
-      Math.abs(seen.grip.left - grip.left) < 0.5 &&
-      Math.abs(seen.grip.right - grip.right) < 0.5;
-    still = same ? still + 1 : 0;
-    seen = pair;
-    if (still >= 2 && over) {
-      baseline = band.left;
-      gx = cx;
-      gy = cy;
-      settled = true;
-      break;
+    if (!settled) continue;
+    await page.mouse.move(gx, gy);
+    await page.mouse.down();
+    await page.mouse.move(gx - 120, gy, { steps: 12 });
+    try {
+      await expect
+        .poll(async () => baseline - (await rulerDrawn(page)).band.left, {
+          message: "竖排下向左拖，带子没有跟着手往左走",
+          timeout: 1500,
+        })
+        .toBeGreaterThan(80);
+      followed = true;
+    } catch {
+      await page.mouse.up();
+      await page.waitForTimeout(SETTLE_STEP);
     }
-    await page.waitForTimeout(SETTLE_STEP);
   }
-  expect(settled, "标尺没有切成竖排并稳定下来").toBe(true);
-  await page.mouse.move(gx, gy);
-  await page.mouse.down();
-  await page.mouse.move(gx - 120, gy, { steps: 12 });
-  // 拖拽的落位由 React state + 重绘跟进，CI WebKit 上读得太早就是按住那一帧
-  // 的 5.5px（旧注释里的 0 / 5.5 就是这个）。等它真的跟上，别读单次快照。
-  await expect
-    .poll(async () => baseline - (await rulerDrawn(page)).band.left, {
-      message: "竖排下向左拖，带子没有跟着手往左走",
-    })
-    .toBeGreaterThan(80);
+  expect(followed, "标尺没能切成竖排并抓住带子：拖拽后带子没有跟着手往左走").toBe(true);
   await page.mouse.up();
 });
 
