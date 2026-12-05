@@ -1,6 +1,8 @@
-# 方册
+# Fangce
 
-> AI Native · Local First · High Performance 的跨平台电子书阅读器。
+> **English** · [简体中文](./README.zh-CN.md)
+
+> An AI-native, local-first, high-performance ebook reader for macOS, Windows and Linux.
 
 [![CI](https://github.com/xlongDev/fangce/actions/workflows/ci.yml/badge.svg)](https://github.com/xlongDev/fangce/actions/workflows/ci.yml)
 ![license](https://img.shields.io/badge/license-AGPL--3.0--or--later-blue)
@@ -10,257 +12,274 @@
 ![React](https://img.shields.io/badge/React-19-087EA4?logo=react&logoColor=white)
 ![TypeScript](https://img.shields.io/badge/TypeScript-7-3178C6?logo=typescript&logoColor=white)
 
-桌面应用。**Rust 负责文本引擎、解析、索引与存储，React 负责交互与呈现，两者之间只走一层类型化的 Tauri IPC**——命令签名由 Rust 生成 TypeScript 绑定，漏掉一处接线 `tsc` 就报错，不会静默漂移。
+A desktop app. **Rust owns the text engine, parsing, indexing and storage; React owns interaction and presentation, with one typed Tauri IPC layer in between** — command signatures generate TypeScript bindings from Rust, so a missing wire-up fails `tsc` instead of drifting silently.
 
-三条贯穿全局的取舍：
+Three trade-offs that run through the whole project:
 
-- **Local First** —— 书、标注、进度、词典、字体都在本机。联网能力（AI、翻译、WebDAV 同步、自动更新）全部可选，一个都不配也照样读。
-- **不打包任何数据集** —— 查词先问系统词典，再问读者自己导入的 StarDict / MDict，都不收录才交给 AI。所以「离线查词」不等于「附带几百 MB 词典」。
-- **整本书不进 React** —— 阅读器只持有当前 viewport 与相邻 buffer，正文提取、切章与索引留在 Rust。
-
----
-
-## 目录
-
-- [能力](#能力) · [支持的格式](#支持的格式) · [技术栈](#技术栈)
-- [快速开始](#快速开始) · [常用脚本](#常用脚本) · [质量门禁](#质量门禁) · [发布与部署](#发布与部署)
-- [目录结构](#目录结构) · [文档](#文档) · [许可](#许可)
+- **Local first** — books, annotations, reading progress, dictionaries and fonts stay on your machine. Network features (AI, translation, WebDAV sync, auto-update) are all optional; none of them are needed to read.
+- **No bundled datasets** — word lookup asks the system dictionary first, then StarDict / MDict files you imported yourself, and only falls back to AI. "Offline lookup" does not mean shipping hundreds of MB of dictionaries.
+- **The whole book never enters React** — the reader holds only the current viewport and adjacent buffers; extraction, chapter splitting and indexing stay in Rust.
 
 ---
 
-## 能力
+## Contents
 
-### 阅读
-
-| 能力                                  | 说明                                                                                                                                                                   |
-| ------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| 七种格式导入（SHA-256 去重）          | EPUB / PDF / MOBI / AZW / AZW3 / PRC / FB2 / CBZ / Markdown / TXT，拖进窗口或走选择器；同一份文件重复导入只留一本                                                      |
-| 阅读器（paged / scroll 双模式）       | 分页与滚动可切换，字号、行距、段距、缩进、页边距均可调；进度按字数定位，续读不加载整本书                                                                               |
-| 简繁转换                              | 简 ↔ 繁九档（含台湾 / 香港用词与习惯用语），readest 同款词典；**只改显示不改书源**（检索与朗读语料仍是原文），工具栏一键切换、图标可隐藏                               |
-| 自定义字体                            | 导入 .ttf / .otf / .ttc / .woff / .woff2，经 `/font/{id}` 资源协议加载。**不内置字体**（体积与许可各自独立）                                                           |
-| 主题（浅色 / 深色 / 跟随系统）        | 外加「减少透明度」；所有动效统一尊重 `prefers-reduced-motion`                                                                                                          |
-| 划词标注 + 笔记                       | 高亮以 UTF-16 字符区间锚定在不可变的章节文本上（EPUB 走 CFI），可加笔记、侧栏按章列出、批量删除                                                                        |
-| 书签                                  | 独立于标注的阅读位置标记                                                                                                                                               |
-| 朗读（双引擎）                        | 系统 `speechSynthesis`（离线）与 **Edge TTS**（默认音色 Yunjian）；逐段高亮跟随、读完自动翻章；**倍速在播放侧施加**（合成恒为 1.0×，改速不重新合成、不卡，下一句生效） |
-| 划词查词                              | 平台词典 → 导入的本地词典 → AI 兜底，前两级全离线免 Key；StarDict 的 `.syn` 变形词也查（划 `ran` 能落到 `run`）                                                        |
-| 划词翻译 / 维基百科                   | DeepL 与 Wikipedia REST；没配 Key 时翻译与词典共用同一个 AI 流式回答                                                                                                   |
-| 朗读越过窗口之后                      | 第二个窗口上的**悬浮播放条** + 菜单栏图标。主窗口最小化或隐藏后会话继续，可从桌面控制播放 / 暂停 / 下一句 / 回到正在读的那一句；卡片里也有一个「最小化到悬浮条」       |
-| 深链 `fangce://book/<id>?annotation=` | 三种位置模型（CFI / 章+偏移 / 页码）通解；Windows / Linux 由 single-instance 把第二进程的 argv 交给先到实例                                                            |
-
-### 书库
-
-| 能力                            | 说明                                                                                                                                                                                                                            |
-| ------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| 书库 UI                         | 网格 / 搜索 / 排序（七档 × 升序降序）/ 分组（阅读状态 / 作者 / 格式，分节头可折叠）/ 收藏 / 标签 / 多选批量操作；**四个书架各自记住**自己的搜索、排序、方向、分组与标签（「最近」默认按最近阅读），连同滚动位置跨路由与重启保留 |
-| 元数据与封面                    | Rust 侧解析并提取，封面走 `fangce://` 协议；导入后仍可**手动纠正**书名 / 作者 / 出版社 / 语言 / 简介                                                                                                                            |
-| 命令面板（⌘K）                  | 按书名 / 作者 / 标签搜书并打开，「继续阅读」跳到最近在读的那本                                                                                                                                                                  |
-| 书源插件（在线找书）            | 一份用户可编辑的 JSON 规则（迷你 JSONPath 子集）描述一个网站接口的搜索 / 详情 / 章节 / 正文取法；下载后走既有导入管线                                                                                                           |
-| Kindle 标注导入（My Clippings） | 按高亮文本在已入库正文里锚定 UTF-16 区间并回填标注                                                                                                                                                                              |
-| 阅读统计                        | 时长 / 进度 / 标注数与连续天数                                                                                                                                                                                                  |
-
-### 检索与 AI
-
-| 能力             | 说明                                                                                                                  |
-| ---------------- | --------------------------------------------------------------------------------------------------------------------- |
-| 全文检索         | 章节表子串扫描（中文子串也能命中），全库 8300 万字约 150 ms；结果按书摊开而不是被一本书包圆；书库侧与书内抽屉两处入口 |
-| AI 阅读助手      | 任意 OpenAI 兼容端点（托管 API 或本地 Ollama / LM Studio），SSE 流式；划词问答、章节导读                              |
-| RAG 全书库问答   | 段落边界切块 + 向量暴力点积 Top-6，附编号引用，点引用直接跳到对应书的对应位置                                         |
-| 检索重排（可选） | Cohere 兼容 `/rerank`：先放宽召回再精排。**失败直接报错**而非静默降级                                                 |
-| 知识图谱         | 由 AI 逐章抽实体与关系（附原文证据句），点实体看关系、点关系跳证据所在章节                                            |
-
-### 数据
-
-| 能力                 | 说明                                                                                                                                 |
-| -------------------- | ------------------------------------------------------------------------------------------------------------------------------------ |
-| Book Pack `.ctz`     | 一本书连同进度、收藏与全部标注导出成单个文件；只装原文件与阅读状态，章节与封面由既有管线重新提取，所以不存在两份数据对不上的可能     |
-| 加密书档 `.ctzx`     | Argon2id 派生密钥 + AES-256-GCM，KDF 参数与 salt 作为 GCM 的附加数据参与校验                                                         |
-| 笔记导出（md / csv） | 带回本应用深链                                                                                                                       |
-| WebDAV 同步          | 进度 / 标注 / 书签同步到云端单个 `state.json`；进度按 `content_hash` 对齐，冲突 LWW + 墓碑传播，云端解析失败**直接中止**而不覆盖本地 |
-| 全库备份 / 恢复      | 数据目录原样打包 zip（含书文件、词典、字体与阅读记录）；恢复在**重启时**替换，被替换的书库留在 `-previous` 目录                      |
-
-### 平台
-
-| 能力              | 说明                                                                                                           |
-| ----------------- | -------------------------------------------------------------------------------------------------------------- |
-| 自动更新          | Tauri updater + process，读 GitHub Releases 的 `latest.json`；签名用**自生成**的 minisign 密钥，不需要平台证书 |
-| 单实例 + 深链合流 | 第二个进程把 argv 交给先到实例                                                                                 |
+- [Features](#features) · [Supported formats](#supported-formats) · [Tech stack](#tech-stack)
+- [Quick start](#quick-start) · [Scripts](#scripts) · [Quality gates](#quality-gates) · [Release and deployment](#release-and-deployment)
+- [Project structure](#project-structure) · [Documentation](#documentation) · [License](#license)
 
 ---
 
-## 支持的格式
+## Features
 
-| 格式                    | 扩展名                        | 正文来源                                       | 元数据               | 内嵌图片 |
-| ----------------------- | ----------------------------- | ---------------------------------------------- | -------------------- | -------- |
-| EPUB                    | `.epub`                       | OPF spine 顺序                                 | Dublin Core / OPF    | ✅       |
-| PDF                     | `.pdf`                        | pdf.js 固定版式渲染 + 逐页文本（检索/朗读/AI） | Info 字典 + 书签目录 | ✅       |
-| MOBI / AZW / AZW3 / PRC | `.mobi` `.azw` `.azw3` `.prc` | 单篇 HTML，按标题切章                          | EXTH（含 KF8 回退）  | 封面     |
-| FB2                     | `.fb2` `.fb2.zip`             | `<body>` 的 `<section>`                        | `<title-info>`       | ✅       |
-| CBZ 漫画                | `.cbz`                        | 每页一张图                                     | 文件名               | ✅       |
-| Markdown                | `.md` `.markdown`             | ATX 标题切分                                   | 首个标题             | ❌       |
-| TXT                     | `.txt`                        | `第N章` 标记切分                               | 文件名               | ❌       |
+### Reading
 
-EPUB 与四种 Kindle 容器（MOBI / AZW / AZW3 / PRC）走 vendored [foliate-js](./THIRD-PARTY-NOTICES.md) 渲染，其余由 Rust 纯文本管线处理，两侧共用同一份章节语料。PDF 按固定版式渲染（每一页所见即所得），封面取第 1 页，提取出的逐页文本供检索、朗读与 AI 使用。
+| Feature                                     | Details                                                                                                                                                                                                                                                                                                              |
+| ------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Multi-format import (SHA-256 dedupe)        | 11 extensions across seven parsing pipelines: EPUB / PDF / MOBI / AZW / AZW3 / PRC / FB2 / CBZ / Markdown (`.md` `.markdown`) / TXT; drag into the window or use the picker. Re-importing the same file keeps one book.                                                                                              |
+| Reader (paged / scroll)                     | Switch between pagination and scrolling; font size, line spacing, paragraph spacing, indentation and margins are all adjustable. Progress is addressed by character count, so resuming never loads the whole book.                                                                                                   |
+| Simplified ↔ Traditional conversion         | Nine levels (including Taiwan / Hong Kong wording and idioms), using the same dictionary as readest. **Display only — the source file is untouched** (search and TTS still read the original text). One-click toolbar toggle, and the icon can be hidden.                                                            |
+| Custom fonts                                | Import `.ttf` / `.otf` / `.ttc` / `.woff` / `.woff2`, served through the `/font/{id}` resource protocol. **No fonts are bundled** (size and licensing stay separate).                                                                                                                                                |
+| Themes (light / dark / follow system)       | Plus a "reduce transparency" option; all animation respects `prefers-reduced-motion`.                                                                                                                                                                                                                                |
+| Highlight + notes                           | Highlights are anchored to immutable chapter text by UTF-16 ranges (CFI for EPUB), with notes, a per-chapter sidebar list and batch deletion.                                                                                                                                                                        |
+| Bookmarks                                   | Reading-position markers kept separate from highlights.                                                                                                                                                                                                                                                              |
+| Read aloud (two engines)                    | System `speechSynthesis` (offline) and **Edge TTS** (default voice Yunjian); per-paragraph highlight following and automatic chapter advance. **Playback speed is applied on the player side** (synthesis stays at 1.0×, so changing speed never re-synthesises or stutters, and takes effect on the next sentence). |
+| Audiobook export                            | Whole-book synthesis with Edge TTS, single book or a batch queue; a persistent capsule shows progress. It exports audio files and never modifies the source book.                                                                                                                                                    |
+| Selection lookup                            | Platform dictionary → imported local dictionaries → AI fallback; the first two are fully offline and need no API key. StarDict `.syn` inflections are followed too (select `ran` and land on `run`).                                                                                                                 |
+| Selection translation / Wikipedia           | DeepL and Wikipedia REST; without a key, translation and lookup share the same streaming AI answer.                                                                                                                                                                                                                  |
+| Read aloud beyond the window                | A **floating mini player** in a second window plus a menu-bar icon. The session continues when the main window is minimized or hidden; play / pause / next sentence / jump back to the current sentence all work from the desktop. The book card also has "minimize to mini player".                                 |
+| Deep links `fangce://book/<id>?annotation=` | One model covering three position schemes (CFI / chapter+offset / page number); on Windows and Linux the single-instance handler passes the second process's argv to the first.                                                                                                                                      |
 
-**纯扫描件**（只有图片、没有文字层）多一条路：页面上那条提示可以识别**这一页**，也可以**识别全书**——后者先数出全书有多少页没有文字层（「756 页里有 210 页」）再决定，逐页发给设置里配好的那个 vision 模型，可以随时停止，已识别的不会白做。识别给的是文字、不是每个字的位置，所以这些页能检索、能朗读、能被 AI 引用，**划词仍然不行**。
+### Library
+
+| Feature                                 | Details                                                                                                                                                                                                                                                                                                                                                                            |
+| --------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Library UI                              | Grid, search, sorting (seven fields × ascending/descending), grouping (reading status / author / format, collapsible section headers), favorites, tags and multi-select batch actions. **Each of the four shelves remembers** its own search, sort, direction, grouping and tags ("Recent" defaults to most recently read), along with scroll position across routes and restarts. |
+| Structured filtering                    | Filter by format / language / publisher / reading status / cover presence; each facet is counted by clearing only that facet's own condition, and combines with search.                                                                                                                                                                                                            |
+| Trash                                   | Soft delete: deleting only stamps a timestamp, restoring puts the book back, and only purging removes the file. Books in the trash stay out of search, RAG, sync and statistics.                                                                                                                                                                                                   |
+| Calibre scan / duplicate detection      | Read-only scan of Calibre's `metadata.db` (one format per book, EPUB preferred by default); finds suspected duplicates by content and only reports them — it never merges.                                                                                                                                                                                                         |
+| Metadata and covers                     | Parsed and extracted on the Rust side, covers served over `fangce://`; book title / author / publisher / language / synopsis can still be **corrected by hand** after import.                                                                                                                                                                                                      |
+| Command palette (⌘K)                    | Find and open books by title / author / tag; "Continue reading" jumps to the most recently read book.                                                                                                                                                                                                                                                                              |
+| Book source plugins                     | A user-editable JSON rule (a mini JSONPath subset) describes how to fetch search results, details, chapters and text from a site; downloads go through the existing import pipeline.                                                                                                                                                                                               |
+| Kindle highlights import (My Clippings) | Anchors highlighted text to UTF-16 ranges in already-imported book text and writes the annotations back.                                                                                                                                                                                                                                                                           |
+| Reading statistics                      | Time spent / progress / annotation count and reading streak.                                                                                                                                                                                                                                                                                                                       |
+
+### Search and AI
+
+| Feature                                            | Details                                                                                                                                                                                                                          |
+| -------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Full-text search                                   | Substring scan over the chapter table (Chinese substrings match too); ~150 ms over 83 million characters; results are spread by book instead of being dominated by one; entry points in the library and in the in-book drawer.   |
+| Semantic search                                    | Shares one retrieval pipeline with RAG, available in in-book search, the library search page and the command palette. In-book results are labelled "up to chapter N"; library-wide results are labelled "no spoiler protection". |
+| AI reading assistant                               | Any OpenAI-compatible endpoint (hosted API or local Ollama / LM Studio), streamed over SSE; selection Q&A and chapter intros.                                                                                                    |
+| RAG over the whole library                         | Paragraph-boundary chunking + brute-force dot-product Top-6, with numbered citations; clicking a citation jumps to the exact place in the exact book.                                                                            |
+| Reranking (optional)                               | Cohere-compatible `/rerank`: widen recall, then re-rank precisely. **Failure is reported, never silently degraded.**                                                                                                             |
+| Knowledge graph                                    | AI extracts entities and relations chapter by chapter (with source evidence sentences); click an entity to see relations, click a relation to jump to its evidence chapter.                                                      |
+| Catch-up brief / character bios / structured notes | Three AI entry points with their own caches (invalidated when the model or chapter changes), all readable aloud; structured-note export is off by default.                                                                       |
+| AI tags                                            | Suggests labels in batches for books without tags; the reader previews and applies them. **AI never writes to the database** — applying writes an operation record, which can be undone in Settings › Operation history.         |
+
+### Data
+
+| Feature                        | Details                                                                                                                                                                                                                                         |
+| ------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Book Pack `.ctz`               | One book with its progress, favorites and all annotations exported as a single file. It contains only the original file and reading state; chapters and covers are re-extracted by the existing pipeline, so the two copies can never disagree. |
+| Encrypted book archive `.ctzx` | Argon2id-derived key + AES-256-GCM, with KDF parameters and salt authenticated as GCM additional data.                                                                                                                                          |
+| Note export (md / csv)         | Carries deep links back into the app.                                                                                                                                                                                                           |
+| WebDAV sync                    | Progress / annotations / bookmarks sync to a single `state.json` in the cloud; progress is aligned by `content_hash`, conflicts resolve with LWW plus tombstone propagation, and a parse failure **aborts instead of overwriting local data**.  |
+| Full backup / restore          | The data directory is zipped as-is (book files, dictionaries, fonts and reading records); restore replaces it **on next launch**, keeping the previous library in a `-previous` directory.                                                      |
+
+### Platform
+
+| Feature                             | Details                                                                                                                                                                                                               |
+| ----------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Auto-update                         | Tauri updater + process, reading `latest.json` from GitHub Releases; signatures use a **self-generated** minisign key, so no platform certificate is needed.                                                          |
+| Single instance + deep-link merging | A second process hands its argv to the first one.                                                                                                                                                                     |
+| MCP service                         | `fangce --mcp`: stdio JSON-RPC 2.0 with no window; four permission tiers granted per connection, ungranted tools do not appear in the tool list, and writes are audited. See [MCP_SETUP.md](./docs/mcp/MCP_SETUP.md). |
 
 ---
 
-## 技术栈
+## Supported formats
 
-| 层         | 选型                                                         | 说明                                           |
-| ---------- | ------------------------------------------------------------ | ---------------------------------------------- |
-| 桌面运行时 | **Tauri 2**                                                  | 不用 Electron，不引入 Node 作为桌面 Runtime    |
-| 后端       | **Rust**（edition 2024，MSRV 1.90）                          | 文本引擎、解析、索引、搜索、文件 IO            |
-| 前端       | **React 19** + **TypeScript 7**                              | 只用函数组件与 Hooks                           |
-| 构建       | **Vite 8**                                                   | 路由级 `lazy` + 手工 vendor 分块               |
-| 样式       | **Tailwind CSS v4**                                          | 自建 Design Token 与材质层，不套现成组件库视觉 |
-| UI 状态    | **Zustand**                                                  | 交互 / 阅读器 / 设置 / 导航状态                |
-| 异步数据   | **TanStack Query**                                           | 全部 Tauri IPC 数据、库查询、搜索、AI          |
-| 动画       | **Motion**                                                   | 短、轻、自然                                   |
-| 数据库     | **SQLite**（WAL）                                            | 单连接单写者；跨表写入一律走事务               |
-| 测试       | **Vitest** + Testing Library · `cargo test` · **Playwright** | 见[质量门禁](#质量门禁)                        |
-| 包管理     | **pnpm**                                                     |                                                |
+| Format                  | Extensions                    | Body source                                                       | Metadata                      | Embedded images |
+| ----------------------- | ----------------------------- | ----------------------------------------------------------------- | ----------------------------- | --------------- |
+| EPUB                    | `.epub`                       | OPF spine order                                                   | Dublin Core / OPF             | ✅              |
+| PDF                     | `.pdf`                        | pdf.js fixed-layout rendering + per-page text (search / TTS / AI) | Info dictionary + bookmarks   | ✅              |
+| MOBI / AZW / AZW3 / PRC | `.mobi` `.azw` `.azw3` `.prc` | Single HTML document, split on headings                           | EXTH (including KF8 fallback) | Cover           |
+| FB2                     | `.fb2` `.fb2.zip`             | `<section>` under `<body>`                                        | `<title-info>`                | ✅              |
+| CBZ comics              | `.cbz`                        | One image per page                                                | File name                     | ✅              |
+| Markdown                | `.md` `.markdown`             | ATX heading split                                                 | First heading                 | ❌              |
+| TXT                     | `.txt`                        | Split on `chapter N` markers                                      | File name                     | ❌              |
+
+EPUB and the four Kindle containers (MOBI / AZW / AZW3 / PRC) render through vendored [foliate-js](./THIRD-PARTY-NOTICES.md); the rest go through Rust's plain-text pipeline, and both sides share the same chapter corpus. PDF uses fixed-layout rendering (every page is what you see), takes its cover from page 1, and feeds the extracted per-page text to search, read-aloud and AI.
+
+**Scan-only pages** (images with no text layer) have an extra path: the prompt on the page can recognize **this page** or **the whole book** — the latter first counts how many pages have no text layer ("210 of 756 pages") before asking, sends each page to the vision model configured in settings, can be stopped at any time, and never redoes finished pages. Recognition yields text, not per-character positions, so those pages become searchable, readable aloud and citable by AI — **selection still does not work**.
 
 ---
 
-## 快速开始
+## Tech stack
+
+| Layer           | Choice                                                       | Notes                                                                            |
+| --------------- | ------------------------------------------------------------ | -------------------------------------------------------------------------------- |
+| Desktop runtime | **Tauri 2**                                                  | No Electron, no Node runtime on the desktop                                      |
+| Backend         | **Rust** (edition 2024, MSRV 1.90)                           | Text engine, parsing, indexing, search, file IO                                  |
+| Frontend        | **React 19** + **TypeScript 7**                              | Function components and hooks only                                               |
+| Build           | **Vite 8**                                                   | Route-level `lazy` + manual vendor chunks                                        |
+| Styling         | **Tailwind CSS v4**                                          | In-house design tokens and material layer, no off-the-shelf component look       |
+| UI state        | **Zustand**                                                  | Interaction / reader / settings / navigation state                               |
+| Async data      | **TanStack Query**                                           | All Tauri IPC data, library queries, search and AI                               |
+| Animation       | **Motion**                                                   | Short, light, natural                                                            |
+| Database        | **SQLite** (WAL)                                             | Single connection, single writer; all cross-table writes go through transactions |
+| Testing         | **Vitest** + Testing Library · `cargo test` · **Playwright** | See [Quality gates](#quality-gates)                                              |
+| Package manager | **pnpm**                                                     |                                                                                  |
+
+---
+
+## Quick start
 
 ```bash
-# 1. 安装依赖
+# 1. Install dependencies
 pnpm install
 
-# 2. 挂载 git hooks（clone 后只需一次）——pre-commit 跑 prettier + oxlint + tsc + rustfmt + clippy
+# 2. Install git hooks (once after cloning) — pre-commit runs prettier + oxlint + tsc + rustfmt + clippy
 pnpm hooks
 
-# 3. 桌面模式：完整 Tauri 壳 + 真实 Rust IPC
+# 3. Desktop mode: full Tauri shell with real Rust IPC
 pnpm tauri dev
 
-# 4. 纯前端模式：只跑 Vite，IPC 降级为浏览器兜底数据
-pnpm dev        # 加 ?demo=1 得到一份样本书架（?demo=1&books=84 可放大到 84 本）
-                # 再挂真容器样书：&epub=1（EPUB / foliate）、&pdf=1（PDF / pdf.js）、
-                # &kindle=1（AZW3 / foliate）。三个夹具都由 scripts/generate-demo-*.py 生成
+# 4. Browser mode: Vite only, IPC served by the IndexedDB local backend
+pnpm dev        # add ?demo=1 for a sample shelf (?demo=1&books=84 scales it to 84 books)
+                # add &tags=1 to tag the samples; real containers: &epub=1 / &pdf=1 / &kindle=1
+                # all three fixtures are generated by scripts/generate-demo-*.py
 ```
 
-要求：**Node 22+、pnpm 11+、Rust 1.90+**；macOS 另需 Xcode Command Line Tools，Linux 需要 webkit2gtk / gtk 等打包依赖（见 `.github/workflows/ci.yml`）。
+Requirements: **Node 22+, pnpm 11+, Rust 1.90+**; macOS also needs Xcode Command Line Tools, and Linux needs packaging dependencies such as webkit2gtk / gtk (see `.github/workflows/ci.yml`).
 
-> 浏览器模式只是 UI 预览：没有后端，**导入**与持久化都用不了，书架内容全部来自 `?demo=1` 的夹具（参数见上）。要看完整功能请用 `pnpm tauri dev`。
-
----
-
-## 常用脚本
-
-| 命令               | 作用                                               |
-| ------------------ | -------------------------------------------------- |
-| `pnpm dev`         | Vite 开发服务器（浏览器模式）                      |
-| `pnpm tauri dev`   | 启动 Tauri 桌面窗口                                |
-| `pnpm build`       | `tsc --noEmit` + `vite build`                      |
-| `pnpm typecheck`   | TypeScript 严格模式检查                            |
-| `pnpm lint`        | oxlint（0 warning / 0 error 为通过标准）           |
-| `pnpm test`        | Vitest 单元测试                                    |
-| `pnpm test:e2e`    | Playwright（chromium **与** webkit 两个 project）  |
-| `pnpm format`      | Prettier 格式化                                    |
-| `pnpm verify`      | typecheck + lint + test + build（前端门禁）        |
-| `pnpm verify:rust` | rustfmt 检查 + clippy（`-D warnings`）+ cargo test |
-| `pnpm verify:all`  | 前端门禁 + Rust 门禁                               |
-| `pnpm tauri build` | 打包当前平台安装包                                 |
-
-Rust 侧另有 `pnpm rust:check` / `rust:fmt` / `rust:lint` / `rust:test`。
+> Browser mode ships a real IndexedDB backend (`src/lib/local/`): file import, chapter extraction, search, read-aloud, annotations and progress all work; `?demo=1` just saves you from finding a book first. AI / RAG / knowledge graph, WebDAV sync, book sources, backups and audiobook export need the real backend and are desktop-only.
 
 ---
 
-## 质量门禁
+## Scripts
 
-四项全绿才算通过，CI 与本地钩子跑的是同一套：
+| Command            | Purpose                                                |
+| ------------------ | ------------------------------------------------------ |
+| `pnpm dev`         | Vite dev server (browser mode)                         |
+| `pnpm tauri dev`   | Start the Tauri desktop window                         |
+| `pnpm build`       | `tsc --noEmit` + `vite build`                          |
+| `pnpm typecheck`   | Strict TypeScript check                                |
+| `pnpm lint`        | oxlint (0 warnings / 0 errors to pass)                 |
+| `pnpm test`        | Vitest unit tests                                      |
+| `pnpm test:e2e`    | Playwright (both **chromium** and **webkit** projects) |
+| `pnpm format`      | Prettier formatting                                    |
+| `pnpm verify`      | typecheck + lint + test + build (frontend gates)       |
+| `pnpm verify:rust` | rustfmt check + clippy (`-D warnings`) + cargo test    |
+| `pnpm verify:all`  | Frontend gates + Rust gates                            |
+| `pnpm tauri build` | Build the current platform's installer                 |
 
-| 项           | 规模                                                                            |
-| ------------ | ------------------------------------------------------------------------------- |
-| `tsc`        | 严格模式，0 错误                                                                |
-| `oxlint`     | 0 warning / 0 error（错误逐条修，不降级、不加白名单）                           |
-| Vitest       | **719** 用例 / 70 文件                                                          |
-| `cargo test` | **426** 用例（解析器、章节识别、文本引擎、搜索、标注、Book Pack、数据库、词典） |
-| Playwright   | **96** 用例 × 2 引擎 = 192 次运行                                               |
-| bundle       | 入口 chunk **351.6 kB**（gzip 102 kB），Vite 的 500 kB 告警线内                 |
-
-e2e 两个引擎是刻意的：**WebKit 正是 Tauri 实际渲染用的引擎**，只装 chromium 会让 webkit 那组起不来，等于没测。
-
-Rust 侧硬约束：数据库是**单连接单写者**，所以解析、哈希、网络必须在拿锁之前做完；跨多表写入一律走事务；生产路径禁用 `unwrap` / `expect`。详见 [ARCHITECTURE.md](./ARCHITECTURE.md)。
-
----
-
-## 发布与部署
-
-| 工作流                               | 触发           | 产物                                                                                                                                                               |
-| ------------------------------------ | -------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `.github/workflows/ci.yml`           | push main / PR | Frontend gates（`verify` + e2e 双引擎）与 Rust gates；runner 上**装中文字体**（否则度量没有一个真实读者会遇到），e2e 失败时把原文写成 annotation 并上传 trace 制品 |
-| `.github/workflows/deploy-pages.yml` | push main      | **纯前端预览站**部署到 GitHub Pages（无后端，`?demo=1` 提供样本书架）                                                                                              |
-| `.github/workflows/release.yml`      | `v*` tag       | 四平台安装包（macOS arm64 / macOS x86_64 / Linux / Windows）+ `latest.json` 自动更新清单                                                                           |
-
-打包时 `releaseDraft` 必须是 `false`：更新端点指向 `releases/latest/download/latest.json`，而 GitHub 的 `latest` 明确跳过草稿，草稿发布会让已安装的客户端永远查不到更新。
-
-### 两个必须先备份的机密
-
-- `TAURI_SIGNING_PRIVATE_KEY`（+ 密码，留空即空）——更新签名的私钥。**丢了它，已经装出去的版本再也收不到更新**，只能换密钥并让用户手动重装。
-- **平台代码签名尚未做**（没有 Apple / Windows 证书）。产物在 macOS 上是 ad-hoc 签名，代价只是他人首次打开要绕过一次 Gatekeeper（右键「打开」，或 `xattr -dr com.apple.quarantine`），Windows 侧是 SmartScreen 的「未知发布者」。它不阻塞功能。
+Rust also has `pnpm rust:check` / `rust:fmt` / `rust:lint` / `rust:test`.
 
 ---
 
-## 目录结构
+## Quality gates
+
+All four must be green; CI and the local hooks run the same set:
+
+| Item         | Scale                                                                                                           |
+| ------------ | --------------------------------------------------------------------------------------------------------------- |
+| `tsc`        | Strict mode, 0 errors                                                                                           |
+| `oxlint`     | 0 warnings / 0 errors (fix each one; no downgrades or allowlists)                                               |
+| Vitest       | **1587** tests / 159 files                                                                                      |
+| `cargo test` | **993** tests (parsers, chapter detection, text engine, search, annotations, Book Pack, database, dictionaries) |
+| Playwright   | **450** runs / 64 specs (chromium and webkit, once each)                                                        |
+| bundle       | Entry chunk **492.8 kB** (140.7 KiB gzip), under Vite's 500 kB warning line with less than 10 kB of headroom    |
+
+Numbers measured on 2026-12-05; the bundle figure sums every script in `dist/index.html`, not just one chunk.
+
+Two engines for e2e are deliberate: **WebKit is what Tauri actually renders with**, so testing chromium alone would leave the real engine untested.
+
+Rust-side hard constraints: the database has **one connection and one writer**, so parsing, hashing and network work must finish before taking the lock; all cross-table writes use transactions; `unwrap` / `expect` are forbidden in production paths. See [ARCHITECTURE.md](./ARCHITECTURE.md).
+
+---
+
+## Release and deployment
+
+| Workflow                             | Trigger           | Output                                                                                                                                                                                                                                                |
+| ------------------------------------ | ----------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `.github/workflows/ci.yml`           | push to main / PR | Frontend gates (`verify` + e2e on both engines) and Rust gates; **Chinese fonts are installed** on the runner (otherwise metrics never match a real reader), and failed e2e cases write the original text as an annotation and upload trace artifacts |
+| `.github/workflows/deploy-pages.yml` | push to main      | **Frontend-only preview site** to GitHub Pages (no backend, `?demo=1` supplies the sample shelf)                                                                                                                                                      |
+| `.github/workflows/release.yml`      | `v*` tag          | Installers for four platforms (macOS arm64 / macOS x86_64 / Linux / Windows) plus the `latest.json` auto-update manifest                                                                                                                              |
+
+`releaseDraft` must stay `false`: the update endpoint points at `releases/latest/download/latest.json`, and GitHub's `latest` explicitly skips drafts — a draft release would leave installed clients unable to find any update.
+
+### Two secrets to back up before anything else
+
+- `TAURI_SIGNING_PRIVATE_KEY` (+ its password, empty if none) — the update signing key. **Lose it and already-installed versions can never receive updates**; you would have to rotate keys and ask users to reinstall manually.
+- **Platform code signing is not set up** (no Apple / Windows certificate). macOS artifacts are ad-hoc signed, so first-time openers must bypass Gatekeeper once (right-click "Open", or `xattr -dr com.apple.quarantine`), and Windows shows SmartScreen's "unknown publisher". Neither blocks functionality.
+
+---
+
+## Project structure
 
 ```text
 .
-├── src/                        # React 渲染层
-│   ├── app/                    # providers（Query / Motion / Theme）、路由
+├── src/                        # React rendering layer
+│   ├── app/                    # providers (Query / Motion / Theme), router
 │   ├── components/
-│   │   ├── glass/              # 材质原语：Surface / Panel / Button / Input / Overlay / Sidebar
+│   │   ├── glass/              # Material primitives: Surface / Panel / Button / Input / Overlay / Sidebar
 │   │   ├── layout/             # AppShell / TitleBar / NavList
-│   │   ├── command/            # 命令面板 UI
-│   │   ├── motion/             # 封面飞行等共享动效件
-│   │   ├── brand/              # 品牌标识
-│   │   └── common/             # EmptyState 等通用件
-│   ├── features/               # 按业务领域组织：library / reader / search / notes / graph / settings / source / stats / command
-│   ├── hooks/                  # 36 个 hook：IPC 查询、热键、主题、朗读、手势……
-│   ├── lib/                    # cn / ipc（IPC 单一出口）/ bindings.ts（Rust 生成）/ demo.ts
-│   ├── stores/                 # Zustand：settings / commands / command-palette / reader / chrome / speech（朗读会话）/ toasts / book-handoff / reset
-│   ├── styles/                 # globals.css = Design Token + 材质层
-│   └── types/ipc.ts            # Rust 返回值的转出与少量别名
+│   │   ├── command/            # Command palette UI
+│   │   ├── motion/             # Shared animations such as cover flight
+│   │   ├── brand/              # Brand identity
+│   │   └── common/             # Shared pieces such as EmptyState
+│   ├── features/               # By business domain: library / reader / search / notes / graph / covers / plugins / settings / source / stats / command
+│   ├── hooks/                  # 43 hooks: IPC queries, hotkeys, theme, read-aloud, gestures…
+│   ├── lib/                    # cn / ipc (desktop IPC + browser local backend, single entry point) / bindings.ts (generated) / demo.ts / local/ (IndexedDB)
+│   ├── stores/                 # Zustand: settings / commands / command-palette / reader / chrome / speech / audiobookRun / ocrRun / tagRun / toasts / …
+│   ├── styles/                 # globals.css = design tokens + material layer
+│   └── types/ipc.ts            # Re-exports and aliases for Rust return types
 ├── src-tauri/
 │   ├── src/
-│   │   ├── commands/           # 80 个 Tauri 命令，按域分 22 个文件（book / reader / annotation / search / ai / rag / graph / source / sync / dictionary / font / tts / mini_bar …）
-│   │   ├── db/                 # SQLite 连接与迁移（WAL、单写者）
-│   │   ├── document/           # 七格式的元数据 / 封面 / 章节提取（epub / pdf / mobi / fb2 / cbz / html / plain）
-│   │   ├── ai/                 # AI 配置仓储 + 流式聊天 / embedding / rerank 客户端
-│   │   ├── library/            # 导入 / 仓储 / 章节 / 标注 / 检索 / 书档 / RAG / 图谱 / 书源 / WebDAV 同步 / 词典（stardict + mdict）
-│   │   ├── dictionary.rs       # macOS 平台词典（DictionaryServices FFI）
-│   │   ├── tts.rs              # Edge TTS：WebSocket + Sec-MS-GEC 签名
-│   │   ├── resource.rs         # fangce:// 协议（封面 / 书源文件 / 字体）
-│   │   ├── error.rs            # AppError：类型化 + 可序列化
-│   │   ├── state.rs            # 全局 AppState
-│   │   └── lib.rs              # 应用装配与 tracing 初始化
-│   ├── capabilities/           # 最小权限集合
-│   └── tests/fixtures/         # 第三方写入器产出的 MDict 夹具（正确性不靠自我印证）
-└── e2e/                        # Playwright，36 个 spec
+│   │   ├── commands/           # 174 Tauri commands across 33 files (book / reader / annotation / search / ai / rag / graph / source / sync / dictionary / font / tts / ocr / tag / calibre / audiobook …)
+│   │   ├── db/                 # SQLite connection and migrations (WAL, single writer)
+│   │   ├── document/           # Metadata / covers / chapter extraction for seven parsing pipelines (epub / pdf / mobi / fb2 / cbz / html / plain)
+│   │   ├── ai/                 # AI config repository + streaming chat / embedding / rerank clients
+│   │   ├── library/            # Import / repository / chapters / annotations / retrieval / book packs / RAG / graph / book sources / WebDAV sync / dictionaries (stardict + mdict)
+│   │   ├── mcp.rs              # stdio MCP service: four permission tiers, read and write tools, audit log
+│   │   ├── dictionary.rs       # macOS platform dictionary (DictionaryServices FFI)
+│   │   ├── tts.rs              # Edge TTS: WebSocket + Sec-MS-GEC signing
+│   │   ├── resource.rs         # fangce:// protocol (covers / book source files / fonts)
+│   │   ├── error.rs            # AppError: typed and serializable
+│   │   ├── state.rs            # Global AppState
+│   │   └── lib.rs              # App assembly and tracing setup
+│   ├── capabilities/           # Minimal permission set
+│   └── tests/fixtures/         # MDict fixtures produced by third-party writers (correctness is not self-certified)
+└── e2e/                        # Playwright, 64 specs, chromium + webkit
 ```
 
 ---
 
-## 文档
+## Documentation
 
-| 文档                                               | 内容                                                              |
-| -------------------------------------------------- | ----------------------------------------------------------------- |
-| [ARCHITECTURE.md](./ARCHITECTURE.md)               | 分层、数据模型、IPC 契约、Design System、安全、性能红线、尚未落地 |
-| [CONTRIBUTING.md](./CONTRIBUTING.md)               | 分支模型、提交规范、代码规范、新增 IPC 命令的步骤                 |
-| [THIRD-PARTY-NOTICES.md](./THIRD-PARTY-NOTICES.md) | 第三方组件与许可                                                  |
+| Document                                                            | Contents                                                                                              |
+| ------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------- |
+| [ARCHITECTURE.md](./ARCHITECTURE.md)                                | Layering, data model, IPC contract, design system, security, performance limits, not-yet-shipped work |
+| [CONTRIBUTING.md](./CONTRIBUTING.md)                                | Branch model, commit rules, code conventions, steps to add an IPC command                             |
+| [IMPLEMENTATION_PLAN.md](./docs/development/IMPLEMENTATION_PLAN.md) | **Single source of truth for progress**: delivered slices, evidence and deliberate trade-offs         |
+| [MCP_SETUP.md](./docs/mcp/MCP_SETUP.md)                             | MCP client configuration, tool list, permissions and self-check                                       |
+| [THIRD-PARTY-NOTICES.md](./THIRD-PARTY-NOTICES.md)                  | Third-party components and licenses                                                                   |
 
-专题（`docs/`）：
+Topic docs (`docs/`):
 
-| 文档                                                            | 内容                                                                          |
-| --------------------------------------------------------------- | ----------------------------------------------------------------------------- |
-| [朗读子系统](./docs/read-aloud.md)                              | 架构决定与代价：会话住在外壳 · 五档定高 · 合成钉 1.0× · WSOLA 变速 · 实测开销 |
-| [代码与体验审查](./docs/archive/improvement-plan-2026-09-28.md) | 全仓审查后的改进清单（含优先级与验收条件）                                    |
-| [readest 翻页原理](./docs/readest-page-turn-benchmark.md)       | 翻页动画的原理提炼与本项目的借鉴评估                                          |
+| Document                                                            | Contents                                                                                                                                              |
+| ------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------- |
+| [Read-aloud subsystem](./docs/read-aloud.md)                        | Architecture decisions and their costs: session in the shell · five fixed heights · synthesis pinned to 1.0× · WSOLA speed change · measured overhead |
+| [Code and UX review](./docs/archive/improvement-plan-2026-09-28.md) | Whole-repo review findings with priorities and acceptance criteria                                                                                    |
+| [How readest turns pages](./docs/readest-page-turn-benchmark.md)    | Page-turn animation principles and their evaluation for this project                                                                                  |
 
 ---
 
-## 许可
+## License
 
-**AGPL-3.0-or-later**，见 [LICENSE](./LICENSE)。第三方组件许可见 [THIRD-PARTY-NOTICES.md](./THIRD-PARTY-NOTICES.md)。
+**AGPL-3.0-or-later**, see [LICENSE](./LICENSE). Third-party licenses are in [THIRD-PARTY-NOTICES.md](./THIRD-PARTY-NOTICES.md).
+
+---
+
+> **English** · [简体中文](./README.zh-CN.md)
