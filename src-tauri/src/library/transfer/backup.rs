@@ -46,6 +46,31 @@ const MANIFEST_ENTRY: &str = "backup.json";
 const MANIFEST_FORMAT: &str = "fangce-backup";
 const MANIFEST_VERSION: u32 = 1;
 
+/// A backup may carry the whole data directory or only the database. The two
+/// share a format so one "restore" picker handles both, but they must not be
+/// applied the same way: a database-only archive has no books to put back.
+const KIND_FULL: &str = "full";
+const KIND_DATABASE: &str = "database";
+/// Covers travel with the database: `books.cover_path` is only a file name, so
+/// a database without them is a shelf pointing at missing images. They are a
+/// fraction of the book files and a cover someone picked by hand cannot be
+/// rebuilt by re-importing.
+const COVERS_DIR: &str = "covers";
+/// Written into the staging directory, never into the archive, so `apply_pending`
+/// knows to leave the book files alone.
+const DATABASE_ONLY: &str = ".database-only";
+/// Displaced database, kept outside the data directory so a later whole-library
+/// backup does not archive it again.
+const PREVIOUS_DB: &str = "-previous-db.sqlite3";
+/// Snapshots of irreversible deletes. A sibling, not a subdirectory: a whole
+/// library backup must not drag every past snapshot along with it.
+const SNAPSHOTS: &str = "-snapshots";
+/// Default to keeping three: one snapshot only covers the latest mistake.
+/// Stored in the library so the delete commands read what the settings page
+/// shows, without a renderer being involved.
+const SNAPSHOT_LIMIT_KEY: &str = "backup.snapshotLimit";
+const DEFAULT_SNAPSHOT_LIMIT: usize = 3;
+
 /// Sibling directory a restore is unpacked into.
 const STAGING: &str = "-restore";
 /// The same directory while it is still being written. Only a complete one is
@@ -64,11 +89,48 @@ pub struct BackupSummary {
     pub bytes: u64,
 }
 
+/// One step of a backup or restore. Phases without a measurable numerator
+/// (writing the database copy) are left with `total == 0` rather than given a
+/// made-up percentage.
+#[derive(specta::Type, Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum BackupPhase {
+    Prepare,
+    Database,
+    Files,
+    Unpack,
+    Relaunch,
+}
+
+/// What the settings page shows while a backup runs. `run_id` lets a slow UI
+/// ignore events from a run it has already finished.
+#[derive(specta::Type, Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BackupProgress {
+    pub run_id: String,
+    pub phase: BackupPhase,
+    pub done: u64,
+    pub total: u64,
+    pub bytes_done: u64,
+    pub bytes_total: u64,
+    pub label: String,
+}
+
+/// The caller supplies the transport (a Tauri event in the app, nothing in
+/// tests). Six plain arguments beat a struct the only consumer builds once.
+pub type ProgressFn<'a> = dyn Fn(BackupPhase, u64, u64, u64, u64, &str) + Send + Sync + 'a;
+
+/// Snapshots are written before a delete, where no backup UI is showing.
+fn no_progress(_: BackupPhase, _: u64, _: u64, _: u64, _: u64, _: &str) {}
+
 #[derive(Debug, Serialize, Deserialize)]
 struct Manifest {
     format: String,
     version: u32,
     created_at: i64,
+    /// Absent in archives written before this existed: those are full backups.
+    #[serde(default)]
+    kind: Option<String>,
 }
 
 /// Writes the whole data directory to `dest` as one ZIP.
@@ -76,13 +138,25 @@ struct Manifest {
 /// The database is checkpointed first: recent commits live in the write-ahead
 /// log rather than in the database file, so without this the archived copy
 /// would silently miss whatever had not been folded back in yet.
-pub fn export(library: &Library, data_dir: &Path, dest: &Path) -> AppResult<BackupSummary> {
+pub fn export(
+    library: &Library,
+    data_dir: &Path,
+    dest: &Path,
+    progress: &ProgressFn<'_>,
+) -> AppResult<BackupSummary> {
+    progress(BackupPhase::Prepare, 0, 0, 0, 0, "正在检查书库…");
     library.with(|conn| {
         conn.query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |_| Ok(()))?;
         Ok(())
     })?;
 
     let files = walk(data_dir)?;
+    let bytes_total =
+        files.iter().map(|(_, path)| fs::metadata(path).map(|m| m.len()).unwrap_or(0)).sum();
+    // The database is the slow, silent part: VACUUM INTO has no incremental
+    // number to report, so its phase stays indeterminate on purpose.
+    progress(BackupPhase::Database, 0, 0, 0, 0, "正在生成数据库副本…");
+    let redacted = redacted_db(library)?;
     let mut writer = ZipWriter::new(File::create(dest)?);
 
     writer.start_file(MANIFEST_ENTRY, options(CompressionMethod::Deflated))?;
@@ -92,9 +166,11 @@ pub fn export(library: &Library, data_dir: &Path, dest: &Path) -> AppResult<Back
             format: MANIFEST_FORMAT.to_string(),
             version: MANIFEST_VERSION,
             created_at: now_seconds(),
+            kind: Some(KIND_FULL.to_string()),
         },
     )?;
 
+    progress(BackupPhase::Files, 0, files.len() as u64, 0, bytes_total, "正在打包书库文件…");
     let mut summary = BackupSummary { files: 0, bytes: 0 };
     for (name, path) in &files {
         let size = fs::metadata(path)?.len();
@@ -106,17 +182,185 @@ pub fn export(library: &Library, data_dir: &Path, dest: &Path) -> AppResult<Back
         writer.start_file(name.as_str(), options(method))?;
         // One member is not a byte-for-byte copy: the database goes in with its
         // credentials blanked (see [`SECRET_FIELDS`]).
-        let redacted = if name == DB_FILE { Some(redacted_db(library)?) } else { None };
-        let mut source = File::open(redacted.as_deref().unwrap_or(path.as_path()))?;
-        copy(&mut source, &mut writer)?;
-        if let Some(tmp) = redacted {
-            let _ = fs::remove_file(&tmp);
-        }
+        let source = if name == DB_FILE { redacted.as_path() } else { path.as_path() };
+        copy(&mut File::open(source)?, &mut writer)?;
         summary.files += 1;
         summary.bytes += size;
+        progress(
+            BackupPhase::Files,
+            summary.files,
+            files.len() as u64,
+            summary.bytes,
+            bytes_total,
+            name,
+        );
+    }
+    let _ = fs::remove_file(&redacted);
+    writer.finish()?;
+    progress(
+        BackupPhase::Files,
+        files.len() as u64,
+        files.len() as u64,
+        summary.bytes,
+        bytes_total,
+        "打包完成",
+    );
+    Ok(summary)
+}
+
+/// Writes the database — tags, notes, progress and the operation log — plus the
+/// cover images it points at, to `dest`. Book files are not copied: they are
+/// either re-importable or already read in place, so this snapshot should not
+/// cost a whole shelf's worth of disk space. The archive uses the same format
+/// as [`export`], and the existing restore path recognizes it from the manifest.
+pub fn export_database(
+    library: &Library,
+    data_dir: &Path,
+    dest: &Path,
+    progress: &ProgressFn<'_>,
+) -> AppResult<BackupSummary> {
+    progress(BackupPhase::Prepare, 0, 0, 0, 0, "正在检查书库…");
+    progress(BackupPhase::Database, 0, 0, 0, 0, "正在生成数据库副本…");
+    let redacted = redacted_db(library)?;
+    let mut writer = ZipWriter::new(File::create(dest)?);
+    writer.start_file(MANIFEST_ENTRY, options(CompressionMethod::Deflated))?;
+    serde_json::to_writer(
+        &mut writer,
+        &Manifest {
+            format: MANIFEST_FORMAT.to_string(),
+            version: MANIFEST_VERSION,
+            created_at: now_seconds(),
+            kind: Some(KIND_DATABASE.to_string()),
+        },
+    )?;
+    writer.start_file(DB_FILE, options(CompressionMethod::Deflated))?;
+    let mut summary =
+        BackupSummary { files: 1, bytes: copy(&mut File::open(&redacted)?, &mut writer)? };
+    let covers = data_dir.join(COVERS_DIR);
+    let cover_files = if covers.is_dir() { walk(&covers)? } else { Vec::new() };
+    let covers_bytes: u64 =
+        cover_files.iter().map(|(_, path)| fs::metadata(path).map(|m| m.len()).unwrap_or(0)).sum();
+    progress(
+        BackupPhase::Files,
+        0,
+        cover_files.len() as u64,
+        summary.bytes,
+        covers_bytes,
+        "正在打包封面…",
+    );
+    for (name, path) in &cover_files {
+        // The full backup names entries relative to the data directory;
+        // keep the same shape so `stage` needs no special case.
+        writer.start_file(format!("{COVERS_DIR}/{name}"), options(CompressionMethod::Stored))?;
+        summary.bytes += copy(&mut File::open(path)?, &mut writer)?;
+        summary.files += 1;
+        progress(
+            BackupPhase::Files,
+            summary.files - 1,
+            cover_files.len() as u64,
+            summary.bytes,
+            covers_bytes,
+            name,
+        );
     }
     writer.finish()?;
+    let _ = fs::remove_file(&redacted);
+    progress(
+        BackupPhase::Files,
+        cover_files.len() as u64,
+        cover_files.len() as u64,
+        summary.bytes,
+        covers_bytes,
+        "打包完成",
+    );
     Ok(summary)
+}
+
+/// How many pre-delete snapshots to keep. `0` turns the feature off entirely:
+/// no archive is written, but snapshots already on disk stay restorable.
+pub fn snapshot_limit(library: &Library) -> AppResult<usize> {
+    let raw: Option<String> = library.with(|conn| {
+        let raw = conn
+            .query_row("SELECT value FROM settings WHERE key = ?1", [SNAPSHOT_LIMIT_KEY], |row| {
+                row.get(0)
+            })
+            .optional()?;
+        Ok(raw)
+    })?;
+    let Some(raw) = raw else { return Ok(DEFAULT_SNAPSHOT_LIMIT) };
+    // A hand-edited or older value must not turn into an unbounded writer.
+    let limit: usize = serde_json::from_str(&raw).unwrap_or(DEFAULT_SNAPSHOT_LIMIT);
+    Ok(limit.min(DEFAULT_SNAPSHOT_LIMIT))
+}
+
+/// The same three choices the settings page offers: off, one, three.
+pub fn set_snapshot_limit(library: &Library, limit: usize) -> AppResult<()> {
+    if !matches!(limit, 0 | 1 | DEFAULT_SNAPSHOT_LIMIT) {
+        return Err(AppError::InvalidArgument("快照份数只能是 0、1 或 3".into()));
+    }
+    library.with(|conn| {
+        conn.execute(
+            "INSERT INTO settings (key, value, updated_at) VALUES (?1, ?2, ?3) \
+             ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at",
+            rusqlite::params![
+                SNAPSHOT_LIMIT_KEY,
+                serde_json::to_string(&limit)?,
+                now_seconds()
+            ],
+        )?;
+        Ok(())
+    })
+}
+
+/// A snapshot taken just before an irreversible delete: the lightweight
+/// archive, kept in a sibling directory with a bounded history. `None` means
+/// the reader switched the feature off, not that writing failed.
+pub fn snapshot_before_delete(library: &Library, data_dir: &Path) -> AppResult<Option<PathBuf>> {
+    let limit = snapshot_limit(library)?;
+    if limit == 0 {
+        return Ok(None);
+    }
+    let dir = sibling(data_dir, SNAPSHOTS);
+    fs::create_dir_all(&dir)?;
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|since| since.as_nanos())
+        .unwrap_or_default();
+    let path = dir.join(format!("snapshot-{nanos}.zip"));
+    export_database(library, data_dir, &path, &no_progress)?;
+    prune_snapshots(&dir, limit);
+    Ok(Some(path))
+}
+
+/// Newest snapshot, for the settings restore button. `None` before the first
+/// irreversible delete — the UI says that plainly instead of offering a dead
+/// button.
+pub fn latest_snapshot(data_dir: &Path) -> AppResult<Option<PathBuf>> {
+    Ok(snapshot_files(&sibling(data_dir, SNAPSHOTS)).into_iter().next())
+}
+
+/// Best effort: a prune failure must never turn a successful delete into a
+/// reported failure.
+fn prune_snapshots(dir: &Path, limit: usize) {
+    for old in snapshot_files(dir).into_iter().skip(limit) {
+        if let Err(err) = fs::remove_file(&old) {
+            tracing::warn!(error = %err, path = %old.display(), "清理旧快照失败");
+        }
+    }
+}
+
+/// Newest first: the timestamp is a fixed-width nanosecond count, so names
+/// sort in the same order as the snapshots themselves.
+fn snapshot_files(dir: &Path) -> Vec<PathBuf> {
+    let mut found: Vec<PathBuf> = fs::read_dir(dir)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .map(|entry| entry.path())
+        .filter(|path| path.is_file() && path.extension().is_some_and(|ext| ext == "zip"))
+        .collect();
+    found.sort_by(|a, b| b.file_name().cmp(&a.file_name()));
+    found
 }
 
 /// A standalone copy of the database with the credentials in `settings` blanked.
@@ -171,7 +415,12 @@ fn redacted_db(library: &Library) -> AppResult<PathBuf> {
 /// Unpacks a backup beside the data directory, ready for the next start.
 ///
 /// Nothing is replaced yet — [`apply_pending`] does that on the way up.
-pub fn stage(data_dir: &Path, archive: &Path) -> AppResult<BackupSummary> {
+pub fn stage(
+    data_dir: &Path,
+    archive: &Path,
+    progress: &ProgressFn<'_>,
+) -> AppResult<BackupSummary> {
+    progress(BackupPhase::Prepare, 0, 0, 0, 0, "正在读取备份…");
     let mut zip = ZipArchive::new(File::open(archive)?)?;
 
     let manifest: Manifest = serde_json::from_reader(
@@ -190,6 +439,7 @@ pub fn stage(data_dir: &Path, archive: &Path) -> AppResult<BackupSummary> {
     if !zip.file_names().any(|name| name.is_ok_and(|name| name == DB_FILE)) {
         return Err(AppError::Message("备份里没有书库数据库".into()));
     }
+    let database_only = manifest.kind.as_deref() == Some(KIND_DATABASE);
 
     let tmp = sibling(data_dir, STAGING_TMP);
     let staging = sibling(data_dir, STAGING);
@@ -200,6 +450,10 @@ pub fn stage(data_dir: &Path, archive: &Path) -> AppResult<BackupSummary> {
     }
     fs::create_dir_all(&tmp)?;
 
+    // The manifest is read above and never unpacked; counting it in the total
+    // would leave the bar one short at the end.
+    let total = zip.len().saturating_sub(1) as u64;
+    progress(BackupPhase::Unpack, 0, total, 0, 0, "正在解包备份…");
     let mut summary = BackupSummary { files: 0, bytes: 0 };
     for index in 0..zip.len() {
         let mut entry = zip.by_index(index)?;
@@ -212,18 +466,31 @@ pub fn stage(data_dir: &Path, archive: &Path) -> AppResult<BackupSummary> {
         }
         // `enclosed_name` is what keeps an entry named `../../x` inside.
         let Some(name) = entry.enclosed_name() else { continue };
-        let out = tmp.join(name);
+        let out = tmp.join(&name);
         if let Some(parent) = out.parent() {
             fs::create_dir_all(parent)?;
         }
         let mut file = File::create(&out)?;
         summary.bytes += copy(&mut entry, &mut file)?;
         summary.files += 1;
+        progress(
+            BackupPhase::Unpack,
+            summary.files,
+            total,
+            summary.bytes,
+            0,
+            &name.to_string_lossy(),
+        );
+    }
+
+    if database_only {
+        fs::write(tmp.join(DATABASE_ONLY), b"")?;
     }
 
     // Renamed only once every entry is on disk: a restore interrupted here
     // leaves the `.tmp` behind, and the next start discards it.
     fs::rename(&tmp, &staging)?;
+    progress(BackupPhase::Relaunch, total, total, summary.bytes, 0, "解包完成，即将重启…");
     Ok(summary)
 }
 
@@ -242,6 +509,12 @@ pub fn apply_pending(data_dir: &Path) -> AppResult<bool> {
         return Ok(false);
     }
 
+    if staging.join(DATABASE_ONLY).exists() {
+        apply_database(data_dir, &staging)?;
+        fs::remove_dir_all(&staging)?;
+        return Ok(true);
+    }
+
     let previous = sibling(data_dir, PREVIOUS);
     if previous.exists() {
         fs::remove_dir_all(&previous)?;
@@ -257,6 +530,59 @@ pub fn apply_pending(data_dir: &Path) -> AppResult<bool> {
 
     tracing::info!(previous = %previous.display(), "已从备份恢复书库");
     Ok(true)
+}
+
+/// Replaces the database and its cover images, leaving books and the other
+/// files in place. The displaced database is kept beside the data directory
+/// for the same reason a full restore keeps `-previous`: regret is only
+/// knowable later.
+fn apply_database(data_dir: &Path, staging: &Path) -> AppResult<()> {
+    let staged_db = staging.join(DB_FILE);
+    if !staged_db.is_file() {
+        return Err(AppError::Message("数据库备份不完整".into()));
+    }
+    // Covers go first: the database that is about to come back names them by
+    // file, so arriving at that database without them is worse than doing these
+    // copies twice. Same-named files are overwritten; covers added since the
+    // snapshot are left alone as orphans.
+    let staged_covers = staging.join(COVERS_DIR);
+    if staged_covers.is_dir() {
+        let target = data_dir.join(COVERS_DIR);
+        fs::create_dir_all(&target)?;
+        for (name, path) in walk(&staged_covers)? {
+            let out = target.join(name);
+            if let Some(parent) = out.parent() {
+                fs::create_dir_all(parent)?;
+            }
+            fs::copy(&path, &out)?;
+        }
+    }
+    let current = data_dir.join(DB_FILE);
+    let previous = sibling(data_dir, PREVIOUS_DB);
+    if previous.exists() {
+        fs::remove_file(&previous)?;
+    }
+    if current.exists() {
+        fs::rename(&current, &previous)?;
+    }
+    // These belong to the database that just moved away. Leaving them would
+    // let SQLite replay its WAL onto the restored file on the next open.
+    for suffix in ["-wal", "-shm"] {
+        let sidecar = data_dir.join(format!("{DB_FILE}{suffix}"));
+        match fs::remove_file(&sidecar) {
+            Ok(()) => {}
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => {}
+            Err(err) => return Err(err.into()),
+        }
+    }
+    if let Err(err) = fs::rename(&staged_db, &current) {
+        if previous.exists() {
+            let _ = fs::rename(&previous, &current);
+        }
+        return Err(err.into());
+    }
+    tracing::info!(previous = %previous.display(), "已从备份恢复数据库");
+    Ok(())
 }
 
 /// Every file under `data_dir`, as its archive name.
@@ -304,6 +630,8 @@ fn sibling(dir: &Path, suffix: &str) -> PathBuf {
 
 #[cfg(test)]
 mod tests {
+    use std::sync::{Arc, Mutex};
+
     use super::*;
     use crate::db::Layout;
     use crate::document::fixture::temp_dir;
@@ -313,6 +641,30 @@ mod tests {
         Layout::create(dir.clone()).expect("layout");
         let library = Library::open(&dir).expect("open library");
         (dir, library)
+    }
+
+    #[test]
+    fn a_backup_reports_counted_phases_without_inventing_percentages() {
+        let (dir, library) = data("backup-progress");
+        fs::write(dir.join("books/one.epub"), b"book").expect("book");
+        let seen = Arc::new(Mutex::new(Vec::new()));
+        let sink = seen.clone();
+        let archive = dir.parent().unwrap().join("progress.zip");
+        export(&library, &dir, &archive, &|phase, done, total, _, _, _| {
+            sink.lock().expect("lock").push((phase, done, total));
+        })
+        .expect("export");
+
+        let rows = seen.lock().expect("rows").clone();
+        assert!(
+            rows.iter().any(|(phase, _, total)| { *phase == BackupPhase::Database && *total == 0 }),
+            "the database copy has no measurable total"
+        );
+        let files: Vec<_> =
+            rows.iter().filter(|(phase, _, _)| *phase == BackupPhase::Files).collect();
+        let last = files.last().expect("a file phase");
+        assert_eq!(last.1, last.2, "the counted phase has to finish at 100%");
+        assert!(last.2 > 0);
     }
 
     #[test]
@@ -328,7 +680,7 @@ mod tests {
             .expect("insert");
 
         let archive = dir.parent().unwrap().join("backup.zip");
-        let exported = export(&library, &dir, &archive).expect("export");
+        let exported = export(&library, &dir, &archive, &no_progress).expect("export");
         assert!(archive.exists());
         // The database, the book and the cover — but not the WAL sidecars.
         assert_eq!(exported.files, 3, "{exported:?}");
@@ -337,7 +689,7 @@ mod tests {
         // looks like before the restore lands.
         let (target, _) = data("backup-target");
         fs::write(target.join(DB_FILE), b"stale database").expect("stale db");
-        let staged = stage(&target, &archive).expect("stage");
+        let staged = stage(&target, &archive, &no_progress).expect("stage");
         assert_eq!(staged.files, exported.files);
 
         assert!(apply_pending(&target).expect("apply"));
@@ -367,6 +719,95 @@ mod tests {
     }
 
     #[test]
+    fn a_delete_snapshot_is_kept_outside_the_library_and_pruned() {
+        let (dir, library) = data("snapshot-history");
+        fs::create_dir_all(dir.join(COVERS_DIR)).expect("covers");
+        fs::write(dir.join(COVERS_DIR).join("one.dl.jpg"), b"cover").expect("cover");
+
+        let path = snapshot_before_delete(&library, &dir).expect("snapshot").expect("enabled");
+        assert_eq!(path.parent(), Some(sibling(&dir, SNAPSHOTS).as_path()));
+        assert_eq!(stage(&dir, &path, &no_progress).expect("stage").files, 2);
+
+        let store = sibling(&dir, SNAPSHOTS);
+        for n in 0..(DEFAULT_SNAPSHOT_LIMIT + 2) {
+            fs::write(store.join(format!("snapshot-{n}.zip")), b"stale").expect("write");
+        }
+        prune_snapshots(&store, DEFAULT_SNAPSHOT_LIMIT);
+        assert_eq!(snapshot_files(&store).len(), DEFAULT_SNAPSHOT_LIMIT);
+        let latest = latest_snapshot(&dir).expect("latest").expect("one");
+        assert_eq!(latest.file_name().unwrap().to_string_lossy(), "snapshot-4.zip");
+    }
+
+    #[test]
+    fn a_snapshot_level_of_zero_writes_nothing_but_keeps_old_snapshots() {
+        let (dir, library) = data("snapshot-off");
+        fs::create_dir_all(dir.join(COVERS_DIR)).expect("covers");
+        set_snapshot_limit(&library, 1).expect("set one");
+        assert_eq!(snapshot_limit(&library).expect("limit"), 1);
+        let first = snapshot_before_delete(&library, &dir).expect("snapshot").expect("one");
+        assert!(first.exists());
+
+        set_snapshot_limit(&library, 0).expect("set off");
+        assert_eq!(snapshot_limit(&library).expect("limit"), 0);
+        assert!(snapshot_before_delete(&library, &dir).expect("none").is_none());
+        assert!(latest_snapshot(&dir).expect("latest").is_some(), "old snapshots stay restorable");
+        assert!(set_snapshot_limit(&library, 2).is_err(), "only 0, 1 and 3 are valid");
+    }
+
+    #[test]
+    fn a_lightweight_backup_restores_the_database_and_covers() {
+        let (dir, library) = data("backup-database-only");
+        let books = dir.join("books");
+        fs::write(books.join("one.epub"), b"book bytes").expect("write book");
+        let covers = dir.join(COVERS_DIR);
+        fs::create_dir_all(&covers).expect("covers");
+        fs::write(covers.join("one.dl.jpg"), b"chosen cover").expect("write cover");
+        library
+            .with(|conn| Ok(conn.execute("INSERT INTO tags (name) VALUES ('科幻')", [])?))
+            .expect("insert");
+
+        let archive = dir.parent().unwrap().join("database-backup.zip");
+        let exported = export_database(&library, &dir, &archive, &no_progress).expect("export");
+        assert_eq!(exported.files, 2, "{exported:?}");
+
+        // Everything below happens after the snapshot: the new book's file is
+        // not in the archive and must survive, the new tag must not, and a
+        // changed cover must come back as it was when the backup was made.
+        fs::write(books.join("two.epub"), b"new book").expect("write new book");
+        fs::write(covers.join("one.dl.jpg"), b"later cover").expect("change cover");
+        fs::write(covers.join("two.dl.jpg"), b"later cover").expect("new cover");
+        library
+            .with(|conn| Ok(conn.execute("INSERT INTO tags (name) VALUES ('后来')", [])?))
+            .expect("insert later tag");
+        drop(library);
+
+        assert_eq!(stage(&dir, &archive, &no_progress).expect("stage").files, 2);
+        assert!(apply_pending(&dir).expect("apply"));
+        assert_eq!(fs::read_to_string(books.join("one.epub")).expect("book"), "book bytes");
+        assert_eq!(fs::read_to_string(books.join("two.epub")).expect("new book"), "new book");
+        assert_eq!(
+            fs::read_to_string(covers.join("one.dl.jpg")).expect("restored cover"),
+            "chosen cover"
+        );
+        assert!(covers.join("two.dl.jpg").exists(), "newer cover must be left alone");
+
+        let restored = Library::open(&dir).expect("reopen");
+        let tags: Vec<String> = restored
+            .with(|conn| {
+                let mut statement = conn.prepare("SELECT name FROM tags")?;
+                let names = statement
+                    .query_map([], |row| row.get(0))?
+                    .collect::<rusqlite::Result<Vec<_>>>()?;
+                Ok(names)
+            })
+            .expect("read tags");
+        assert_eq!(tags, vec!["科幻".to_string()]);
+        assert!(sibling(&dir, PREVIOUS_DB).exists());
+        assert!(!sibling(&dir, STAGING).exists());
+        assert!(!apply_pending(&dir).expect("second apply"));
+    }
+
+    #[test]
     fn a_backup_travels_the_settings_but_not_the_credentials() {
         let (dir, library) = data("backup-secrets");
         crate::ai::set_config(
@@ -389,7 +830,7 @@ mod tests {
         .expect("sync config");
 
         let archive = dir.parent().unwrap().join("backup-secrets.zip");
-        export(&library, &dir, &archive).expect("export");
+        export(&library, &dir, &archive, &no_progress).expect("export");
 
         // Read the archived database back the way a restore would.
         let mut zip = ZipArchive::new(File::open(&archive).expect("open zip")).expect("zip");
@@ -434,7 +875,7 @@ mod tests {
         std::io::Write::write_all(&mut writer, b"hello").expect("write");
         writer.finish().expect("finish");
 
-        assert!(stage(&dir, &not_a_backup).is_err());
+        assert!(stage(&dir, &not_a_backup, &no_progress).is_err());
         assert!(!sibling(&dir, STAGING).exists());
     }
 }

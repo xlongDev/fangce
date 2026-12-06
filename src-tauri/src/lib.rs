@@ -198,6 +198,10 @@ pub fn run() -> tauri::Result<()> {
             commands::annotation::annotation_delete,
             commands::annotation::annotation_delete_many,
             commands::backup::backup_export,
+            commands::backup::backup_export_database,
+            commands::backup::backup_snapshot_limit,
+            commands::backup::backup_set_snapshot_limit,
+            commands::backup::backup_latest_snapshot,
             commands::backup::backup_stage,
             commands::clippings::clippings_import,
             commands::export::notes_export,
@@ -491,6 +495,7 @@ fn install_tray(app: &tauri::App) -> tauri::Result<()> {
 #[cfg(test)]
 mod specta_bindings {
     use super::commands;
+    use super::library::backup::BackupProgress;
     use super::tts_export;
 
     #[test]
@@ -528,6 +533,10 @@ mod specta_bindings {
                 commands::annotation::annotation_delete,
                 commands::annotation::annotation_delete_many,
                 commands::backup::backup_export,
+                commands::backup::backup_export_database,
+                commands::backup::backup_snapshot_limit,
+                commands::backup::backup_set_snapshot_limit,
+                commands::backup::backup_latest_snapshot,
                 commands::backup::backup_stage,
                 commands::book::book_list,
                 commands::book::book_get,
@@ -674,6 +683,7 @@ mod specta_bindings {
             // Event payloads. They never appear in a command signature, so they
             // are not reachable from `collect_commands!` and have to be named
             // here or the frontend would have to hand-write them again.
+            .typ::<BackupProgress>()
             .typ::<commands::book::ImportProgress>()
             .typ::<commands::book::DeleteProgress>()
             .typ::<commands::ai::AiDelta>()

@@ -612,7 +612,12 @@ pub async fn book_delete_many(
     ids: Vec<String>,
 ) -> AppResult<()> {
     let library = state.library.clone();
+    let data_dir = state.layout.data_dir.clone();
     tauri::async_runtime::spawn_blocking(move || {
+        // A whole-shelf selection is the one that can empty the shelf by
+        // mistake. Snapshot or no delete: a safety net written after the fact
+        // would be a lie.
+        library::backup::snapshot_before_delete(&library, &data_dir)?;
         library::delete_books(&library, &ids, &mut |done, total, path| {
             // A closed window simply stops listening; losing the event is fine.
             let _ = app.emit(
@@ -645,8 +650,10 @@ pub fn book_restore(state: State<'_, AppState>, ids: Vec<String>) -> AppResult<(
 #[specta::specta]
 pub async fn book_purge(state: State<'_, AppState>, id: String) -> AppResult<()> {
     let library = state.library.clone();
+    let data_dir = state.layout.data_dir.clone();
     let covers_dir = state.layout.covers_dir.clone();
     tauri::async_runtime::spawn_blocking(move || {
+        library::backup::snapshot_before_delete(&library, &data_dir)?;
         // Recorded before the row goes: the title is copied at write time, and
         // after the purge there is nothing left to copy it from.
         library.with(|conn| {
@@ -672,8 +679,10 @@ pub async fn book_purge_many(
     ids: Vec<String>,
 ) -> AppResult<()> {
     let library = state.library.clone();
+    let data_dir = state.layout.data_dir.clone();
     let covers_dir = state.layout.covers_dir.clone();
     tauri::async_runtime::spawn_blocking(move || {
+        library::backup::snapshot_before_delete(&library, &data_dir)?;
         library.with(|conn| ops::record(conn, ops::Source::Ui, "purge", &ids, "彻底删除"))?;
         library::purge_books(&library, &ids, &mut |done, total, path| {
             let _ = app.emit(
@@ -695,8 +704,10 @@ pub async fn book_purge_many(
 #[specta::specta]
 pub async fn book_empty_trash(state: State<'_, AppState>) -> AppResult<usize> {
     let library = state.library.clone();
+    let data_dir = state.layout.data_dir.clone();
     let covers_dir = state.layout.covers_dir.clone();
     tauri::async_runtime::spawn_blocking(move || {
+        library::backup::snapshot_before_delete(&library, &data_dir)?;
         let ids = library::empty_trash(&library)?;
         library
             .with(|conn| ops::record(conn, ops::Source::Ui, "empty_trash", &ids, "清空回收站"))?;

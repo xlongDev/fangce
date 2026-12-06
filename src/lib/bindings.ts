@@ -261,6 +261,18 @@ export const commands = {
   /**  `backup.export` */
   backupExport: (path: string, options?: InvokeOptions) =>
     __TAURI_INVOKE<BackupSummary>("backup_export", { path }, options),
+  /**  `backup.export_database` */
+  backupExportDatabase: (path: string, options?: InvokeOptions) =>
+    __TAURI_INVOKE<BackupSummary>("backup_export_database", { path }, options),
+  /**  `backup.snapshotLimit` */
+  backupSnapshotLimit: (options?: InvokeOptions) =>
+    __TAURI_INVOKE<number>("backup_snapshot_limit", undefined, options),
+  /**  `backup.setSnapshotLimit` */
+  backupSetSnapshotLimit: (limit: number, options?: InvokeOptions) =>
+    __TAURI_INVOKE<null>("backup_set_snapshot_limit", { limit }, options),
+  /**  `backup.latestSnapshot` */
+  backupLatestSnapshot: (options?: InvokeOptions) =>
+    __TAURI_INVOKE<string | null>("backup_latest_snapshot", undefined, options),
   /**
    *  `backup.stage`
    *
@@ -1840,6 +1852,27 @@ export type AudiobookExportSummary = {
    */
   voiceSwitches: number;
   cancelled: boolean;
+};
+
+/**
+ *  One step of a backup or restore. Phases without a measurable numerator
+ *  (writing the database copy) are left with `total == 0` rather than given a
+ *  made-up percentage.
+ */
+export type BackupPhase = "prepare" | "database" | "files" | "unpack" | "relaunch";
+
+/**
+ *  What the settings page shows while a backup runs. `run_id` lets a slow UI
+ *  ignore events from a run it has already finished.
+ */
+export type BackupProgress = {
+  runId: string;
+  phase: BackupPhase;
+  done: number;
+  total: number;
+  bytesDone: number;
+  bytesTotal: number;
+  label: string;
 };
 
 /**  What one backup or restore moved. */

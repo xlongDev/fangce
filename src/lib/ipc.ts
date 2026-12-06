@@ -6,7 +6,7 @@ import type { LocalDictionary, LocalFont } from "@/types/ipc";
 import type { SleepChoice, SleepTimer } from "@/hooks/useSleepTimer";
 import type { SpeechUnit } from "@/features/reader/speech";
 import type { Voice } from "@/features/reader/voice";
-import type { BackupSummary, Outcome, SecretsStatus } from "@/lib/bindings";
+import type { BackupProgress, BackupSummary, Outcome, SecretsStatus } from "@/lib/bindings";
 import type {
   AiDelta,
   AudiobookExportProgress,
@@ -378,6 +378,9 @@ const SOURCE_DOWNLOAD_EVENT = "source://download-progress";
 /** Event carrying one book's whole-audiobook export progress. */
 const TTS_EXPORT_EVENT = "tts://export-progress";
 
+/** Event carrying a phase of a whole-library backup or restore. */
+const BACKUP_PROGRESS_EVENT = "backup://progress";
+
 /**
  * Event the tray menu and the floating bar use for what they cannot carry out
  * themselves.
@@ -427,6 +430,14 @@ export type BarAction =
 
 /** Everything a surface with no transport of its own can ask the player for. */
 export type SpeechControl = TrayControl | BarAction;
+
+/** Subscribes to backup/restore progress; no-op outside the Tauri shell. */
+export async function onBackupProgress(
+  handler: (progress: BackupProgress) => void,
+): Promise<UnlistenFn | undefined> {
+  if (!isTauri()) return undefined;
+  return listen<BackupProgress>(BACKUP_PROGRESS_EVENT, (event) => handler(event.payload));
+}
 
 /** Subscribes to backend import progress; no-op outside the Tauri shell. */
 export async function onImportProgress(

@@ -25,6 +25,7 @@ import { useActiveReadingSurface } from "@/hooks/useReadingSurface";
 import { useDeepLink } from "@/hooks/useDeepLink";
 import { useFonts } from "@/hooks/useFonts";
 import { useHotkeys } from "@/hooks/useHotkeys";
+import { BackupRunPill } from "@/features/settings/BackupRunPill";
 import { GuideBatchPill } from "@/features/library/GuideBatchPill";
 import { FillRunPill } from "@/features/library/FillRunPill";
 import { TagRunPill } from "@/features/library/TagRunPill";
@@ -451,6 +452,8 @@ export function AppShell() {
           <BookCoverFlight />
         </div>
         <CommandPalette />
+        {/* 备份进度同样跟着 shell：设置页可以离开，打包不能因此看不见。 */}
+        <BackupRunPill />
         {/* The batch AI-guide run floats over every page — the loop outlives
             the shelf that started it, so its progress has to as well. */}
         <GuideBatchPill />

@@ -43,9 +43,9 @@ import { useDeleteFont, useFonts, useImportFont } from "@/hooks/useFonts";
 import { useDownloadCatalogFont, useRemoveCatalogFont } from "@/hooks/useCatalogFonts";
 import { CATALOG_FONTS, catalogSheetBytes, type CatalogFont } from "@/lib/fontCatalog";
 import { useUpdater, type UpdateState } from "@/stores/updater";
-import { useExportBackup, useStageBackup } from "@/hooks/useBackup";
+import { useExportBackup, useExportDatabaseBackup, useStageBackup } from "@/hooks/useBackup";
 import { useOperations, useUndoOperation } from "@/hooks/useLibrary";
-import { isDesktopRuntime } from "@/lib/ipc";
+import { ipc, isDesktopRuntime } from "@/lib/ipc";
 import { acceptOf, pickFiles as pickBrowserFiles } from "@/lib/pickFile";
 import { formatFileSize } from "@/features/library/format";
 import { ColorPicker } from "@/features/reader/ColorPicker";
@@ -762,14 +762,39 @@ function updateStatus(state: UpdateState): { text: string; bad: boolean } {
  * directory verbatim, which is also why a restore cannot happen in place: the
  * running process holds the database open, so it is unpacked beside the data
  * directory and swapped in on the next start. The displaced library is kept
- * next to it rather than deleted.
+ * next to it rather than deleted. Progress lives in the shell pill: this page
+ * is a long scroll container, and a strip at its foot is a strip nobody sees.
  */
 function BackupSection() {
   const { choose, error: dialogError } = useSavePath();
   const [status, setStatus] = useState<{ tone: "ok" | "bad"; text: string } | null>(null);
-  const [busy, setBusy] = useState<"export" | "restore" | null>(null);
+  const [busy, setBusy] = useState<"export" | "exportDatabase" | "restore" | null>(null);
+  const [snapshotLimit, setSnapshotLimit] = useState<0 | 1 | 3>(3);
   const backup = useExportBackup();
+  const databaseBackup = useExportDatabaseBackup();
   const restore = useStageBackup();
+
+  useEffect(() => {
+    if (!isDesktopRuntime) return;
+    void ipc
+      .backupSnapshotLimit()
+      .then((value) => setSnapshotLimit(value as 0 | 1 | 3))
+      .catch(() => {});
+  }, []);
+
+  const changeSnapshotLimit = async (limit: 0 | 1 | 3) => {
+    setStatus(null);
+    try {
+      await ipc.backupSetSnapshotLimit(limit);
+      setSnapshotLimit(limit);
+      setStatus({
+        tone: "ok",
+        text: limit === 0 ? "删前快照已关闭。" : `删前快照保留最近 ${limit} 份。`,
+      });
+    } catch (error) {
+      setStatus({ tone: "bad", text: String(error) });
+    }
+  };
 
   const onExport = async () => {
     setStatus(null);
@@ -785,14 +810,53 @@ function BackupSection() {
     }
     setBusy("export");
     backup.mutate(path, {
-      onSuccess: (summary) =>
-        setStatus({
-          tone: "ok",
-          text: `已备份 ${summary.files} 个文件 · ${formatFileSize(summary.bytes)}。`,
-        }),
-      onError: (error) => setStatus({ tone: "bad", text: String(error) }),
       onSettled: () => setBusy(null),
     });
+  };
+
+  const onExportDatabase = async () => {
+    setStatus(null);
+    const path = await choose({
+      defaultPath: `fangce-db-backup-${stamp()}.zip`,
+      filters: [{ name: "数据库备份", extensions: ["zip"] }],
+    });
+    if (!path) return;
+    setBusy("exportDatabase");
+    databaseBackup.mutate(path, {
+      onSettled: () => setBusy(null),
+    });
+  };
+
+  const applyRestore = (target: string | File) => {
+    setBusy("restore");
+    restore.mutate(target, {
+      onSuccess: () => {
+        // The desktop can only swap directories before the database is opened,
+        // which is during startup, so it restarts itself. The browser's stores
+        // were written back directly — but everything the shelf is showing came
+        // from queries, and a reload is the honest way to show the new library.
+        if (isDesktopRuntime) void relaunch();
+        else window.location.reload();
+      },
+      onError: () => setBusy(null),
+    });
+  };
+
+  const onRestoreSnapshot = async () => {
+    setStatus(null);
+    try {
+      const path = await ipc.backupLatestSnapshot();
+      if (!path) {
+        setStatus({ tone: "bad", text: "还没有删前快照。" });
+        return;
+      }
+      const go = window.confirm(
+        "恢复最近快照会把数据库与封面换回删除前的状态，之后的标注和封面改动会丢失；书文件不动。继续？",
+      );
+      if (go) applyRestore(path);
+    } catch (error) {
+      setStatus({ tone: "bad", text: String(error) });
+    }
   };
 
   const onRestore = async () => {
@@ -816,22 +880,7 @@ function BackupSection() {
       if (!go) return;
     }
     if (target === null) return;
-    setBusy("restore");
-    restore.mutate(target, {
-      onSuccess: (summary) => {
-        setStatus({ tone: "ok", text: `已恢复 ${summary.files} 个文件。` });
-        // The desktop can only swap directories before the database is opened,
-        // which is during startup, so it restarts itself. The browser's stores
-        // were written back directly — but everything the shelf is showing came
-        // from queries, and a reload is the honest way to show the new library.
-        if (isDesktopRuntime) void relaunch();
-        else window.location.reload();
-      },
-      onError: (error) => {
-        setStatus({ tone: "bad", text: String(error) });
-        setBusy(null);
-      },
-    });
+    applyRestore(target);
   };
 
   return (
@@ -849,7 +898,7 @@ function BackupSection() {
         label="备份"
         hint={
           isDesktopRuntime
-            ? "整库打包，含导入的词典与字体。备份里带有 AI 与同步的本地凭据，请按密钥一样保管。"
+            ? "整库打包，含导入的词典与字体。AI 与同步的凭据不写进备份，恢复后需重填。"
             : "整库打包：书的原文件、封面、标注、书签与阅读记录。本机的浏览器数据被清掉时，用它恢复。"
         }
       >
@@ -862,11 +911,63 @@ function BackupSection() {
           {busy === "export" ? "正在备份…" : "导出备份"}
         </GlassButton>
       </Row>
+      {isDesktopRuntime && (
+        <Row
+          label="数据库与封面"
+          hint="只保存书目、标签、标注、阅读记录、操作日志与封面图（凭据除外），书文件不打包；恢复时只替换数据库与封面，书架上的书不动。"
+        >
+          <GlassButton
+            variant="subtle"
+            size="sm"
+            onClick={() => void onExportDatabase()}
+            disabled={busy !== null}
+          >
+            {busy === "exportDatabase" ? "正在备份…" : "导出数据库与封面"}
+          </GlassButton>
+        </Row>
+      )}
+      {isDesktopRuntime && (
+        <Row
+          label="删前快照"
+          hint="不可逆删除前自动保存数据库与封面。关 = 不写；1 份约 2.5 GB；3 份约 7.5 GB。关掉后旧快照仍可恢复。"
+        >
+          <div className="flex items-center gap-1.5">
+            {([0, 1, 3] as const).map((value) => (
+              <GlassButton
+                key={value}
+                variant={snapshotLimit === value ? "primary" : "subtle"}
+                size="sm"
+                className="px-2.5"
+                aria-pressed={snapshotLimit === value}
+                disabled={busy !== null}
+                onClick={() => void changeSnapshotLimit(value)}
+              >
+                {value === 0 ? "关" : `${value} 份`}
+              </GlassButton>
+            ))}
+          </div>
+        </Row>
+      )}
+      {isDesktopRuntime && (
+        <Row
+          label="恢复快照"
+          hint="把数据库与封面换回最近一次删除前的状态；书文件不动，之后的标注和封面改动会丢失。"
+        >
+          <GlassButton
+            variant="subtle"
+            size="sm"
+            onClick={() => void onRestoreSnapshot()}
+            disabled={busy !== null}
+          >
+            {busy === "restore" ? "正在恢复…" : "恢复最近快照"}
+          </GlassButton>
+        </Row>
+      )}
       <Row
         label="恢复"
         hint={
           isDesktopRuntime
-            ? "替换当前书库，并重启应用生效。被替换的书库会保留在数据目录旁的 -previous 目录里。"
+            ? "替换当前书库并重启生效；数据库与封面的备份只换这两样。被替换的数据保留在数据目录旁的 -previous 目录里。"
             : "替换当前书库（会先问一次），恢复完页面重新载入。当前的书、标注与书签会被清掉。"
         }
       >

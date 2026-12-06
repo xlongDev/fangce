@@ -87,7 +87,11 @@ test("备份导出、清库、再恢复，书与笔记都回得来", async ({ pa
   const path = await archive.path();
   expect(path, "备份应该下载下来").toBeTruthy();
   expect(archive.suggestedFilename()).toMatch(/fangce-backup-.*\.json(\.gz)?$/);
-  await expect(page.getByText(/已备份 \d+ 个文件/)).toBeVisible({ timeout: 60_000 });
+  // The finished run now also leaves a dismissible badge, so target the toast
+  // itself instead of any matching line on the page.
+  await expect(page.locator("[data-toaster]").getByText(/已备份 \d+ 个文件/)).toBeVisible({
+    timeout: 60_000,
+  });
 
   // Wipe it the way a browser's "clear site data" would. Emptying the stores
   // rather than dropping the database: `deleteDatabase` comes back `blocked`
