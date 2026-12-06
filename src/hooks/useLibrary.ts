@@ -267,8 +267,15 @@ export function usePdfCovers(books: BookSummary[]) {
 export function useImportBooks() {
   const invalidate = useInvalidateShelf();
   return useMutation({
-    mutationFn: ({ paths, password }: { paths: string[]; password?: string }) =>
-      ipc.bookImport(paths, password ?? null),
+    mutationFn: ({
+      paths,
+      password,
+      inPlace,
+    }: {
+      paths: string[];
+      password?: string;
+      inPlace?: boolean;
+    }) => ipc.bookImport(paths, password ?? null, inPlace ?? false),
     onSettled: invalidate,
   });
 }

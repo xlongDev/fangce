@@ -5,7 +5,7 @@
 //! queue a page turn behind it. Point reads and mutations stay on the writer.
 //! Anything that hashes or unlinks files moves to a blocking task as well.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use serde::Serialize;
 use tauri::{AppHandle, Emitter, State};
@@ -16,7 +16,8 @@ use crate::error::{AppError, AppResult};
 use crate::library::chapters;
 use crate::library::import::{self, ImportOutcome};
 use crate::library::repository::{
-    self, BookInfoSummary, BookQuery, BookSummary, LibraryFacets, LibraryStats, StorageSummary,
+    self, BookInfoSummary, BookQuery, BookSourceStatus, BookSummary, LibraryFacets, LibraryStats,
+    StorageSummary,
 };
 use crate::library::{self, ops};
 use crate::state::AppState;
@@ -224,6 +225,55 @@ pub async fn book_source_file(
     .map_err(|err| AppError::Message(format!("读取书籍文件被中断：{err}")))?
 }
 
+/// `book.sourceStatus` — the last known path and whether this book reads from
+/// the reader's own file. The reader asks for this only after a load failure;
+/// the IPC error itself is a plain string, so presentation cannot branch on a
+/// typed variant out here.
+#[tauri::command]
+#[specta::specta]
+pub fn book_source_status(state: State<'_, AppState>, id: String) -> AppResult<BookSourceStatus> {
+    state.library.with(|conn| repository::source_status(conn, &id))
+}
+
+/// A moved file is the same book only when its bytes still are. Hash rather
+/// than size or name: both are easy to keep while changing the content, and a
+/// wrong binding would silently make the shelf show one book and open another.
+fn verify_source_hash(path: &Path, expected: &str) -> AppResult<()> {
+    let actual = import::sha256_file(path)?;
+    if actual != expected {
+        return Err(AppError::InvalidArgument("选中的文件和这本书不是同一份（内容已变化）".into()));
+    }
+    Ok(())
+}
+
+/// `book.relink` — point an in-place book at its file's new location.
+///
+/// Only in-place books are eligible. A copied book's file belongs to us: if it
+/// is gone, re-importing restores it; letting a relink rewrite the path would
+/// silently turn it into an outside file that deletion must not touch.
+#[tauri::command]
+#[specta::specta]
+pub async fn book_relink(state: State<'_, AppState>, id: String, path: String) -> AppResult<()> {
+    let library = state.library.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let identity = library.with(|conn| repository::source_identity(conn, &id))?;
+        if !identity.external {
+            return Err(AppError::InvalidArgument("这本书不是原地读，不能重新定位原文件".into()));
+        }
+        let target = PathBuf::from(&path);
+        let canonical =
+            target.canonicalize().map_err(|err| AppError::missing_source(&target, err.into()))?;
+        if !canonical.is_file() {
+            return Err(AppError::InvalidArgument("选中的不是文件".into()));
+        }
+        verify_source_hash(&canonical, &identity.content_hash)?;
+        let stored = canonical.to_string_lossy().into_owned();
+        library.with(|conn| repository::relink_source(conn, &id, &stored))
+    })
+    .await
+    .map_err(|err| AppError::Message(format!("重新定位书籍文件被中断：{err}")))?
+}
+
 /// `book.export` — saves a copy of the book's own file wherever the reader
 /// asks for it.
 ///
@@ -386,6 +436,10 @@ pub async fn book_scan_paths(paths: Vec<String>) -> AppResult<Vec<String>> {
 ///
 /// `password` only matters to `.ctzx` packs. It travels as an argument rather
 /// than in a prompt callback so the whole batch runs on one blocking task.
+///
+/// `in_place` is off by default: books are copied into the library directory.
+/// When on, ordinary book files keep their original path; packs are unpacked
+/// and copied as before (there is no source file left to read in place).
 #[tauri::command]
 #[specta::specta]
 pub async fn book_import(
@@ -393,17 +447,19 @@ pub async fn book_import(
     state: State<'_, AppState>,
     paths: Vec<String>,
     password: Option<String>,
+    in_place: bool,
 ) -> AppResult<Vec<ImportOutcome>> {
     let library = state.library.clone();
     let layout = state.layout.clone();
     let targets: Vec<PathBuf> = paths.into_iter().map(PathBuf::from).collect();
 
     let outcomes = tauri::async_runtime::spawn_blocking(move || {
-        import::import_files(
+        import::import_files_opts(
             &library,
             &layout,
             &targets,
             password.as_deref(),
+            in_place,
             &|done, total, path| {
                 // A closed window simply stops listening; losing the event is fine.
                 let _ = app.emit(
@@ -883,6 +939,20 @@ mod tests {
         assert!(IMPORT_PROGRESS_EVENT.starts_with("book://"));
         assert!(DELETE_PROGRESS_EVENT.starts_with("book://"));
         assert_ne!(IMPORT_PROGRESS_EVENT, DELETE_PROGRESS_EVENT);
+    }
+
+    #[test]
+    fn relink_accepts_only_the_same_bytes() {
+        let dir = crate::document::fixture::temp_dir("relink-hash");
+        let source = dir.join("source.epub");
+        let other = dir.join("other.epub");
+        std::fs::write(&source, b"the same book").expect("source");
+        std::fs::write(&other, b"a different book").expect("other");
+        let hash = import::sha256_file(&source).expect("hash");
+
+        verify_source_hash(&source, &hash).expect("same bytes");
+        assert!(verify_source_hash(&other, &hash).is_err(), "内容变了就不能把这本书绑到新文件");
+        std::fs::remove_dir_all(&dir).ok();
     }
 
     /// The footprint card's 补充封面 must count only catalogue downloads

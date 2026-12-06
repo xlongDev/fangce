@@ -77,6 +77,20 @@ pub fn import_files(
     password: Option<&str>,
     on_progress: &(dyn Fn(usize, usize, &str) + Sync),
 ) -> Vec<ImportOutcome> {
+    import_files_opts(library, layout, paths, password, false, on_progress)
+}
+
+/// `import_files` with the reader's "read in place" choice. The default stays
+/// copy: every existing caller keeps that behaviour, and only `book.import`
+/// passes the flag from the UI.
+pub fn import_files_opts(
+    library: &Library,
+    layout: &Layout,
+    paths: &[PathBuf],
+    password: Option<&str>,
+    in_place: bool,
+    on_progress: &(dyn Fn(usize, usize, &str) + Sync),
+) -> Vec<ImportOutcome> {
     // A batch-pack export is one ZIP holding many `.ctz` / `.ctzx` files.
     // Expand it into real files first so each inner pack keeps its own outcome
     // and the progress counter reports books, not archive containers.
@@ -100,16 +114,17 @@ pub fn import_files(
                 loop {
                     let index = next.fetch_add(1, Ordering::Relaxed);
                     let Some((path, _)) = work.get(index) else { break };
-                    let outcome = match guarded(|| import_one(library, layout, path, password)) {
-                        Ok(result) => result,
-                        Err(err) => {
-                            tracing::warn!(file = %path.display(), error = %err, "导入失败");
-                            ImportOutcome::Failed {
-                                path: path.to_string_lossy().to_string(),
-                                message: err.to_string(),
+                    let outcome =
+                        match guarded(|| import_one(library, layout, path, password, in_place)) {
+                            Ok(result) => result,
+                            Err(err) => {
+                                tracing::warn!(file = %path.display(), error = %err, "导入失败");
+                                ImportOutcome::Failed {
+                                    path: path.to_string_lossy().to_string(),
+                                    message: err.to_string(),
+                                }
                             }
-                        }
-                    };
+                        };
                     // The book's transaction has committed by now, so a shelf
                     // refetch this event triggers will see it. The counter is
                     // the only number that crosses threads, and it is shared by
@@ -250,12 +265,15 @@ fn import_one(
     layout: &Layout,
     path: &Path,
     password: Option<&str>,
+    in_place: bool,
 ) -> AppResult<ImportOutcome> {
     let path_text = path.to_string_lossy().to_string();
     let outcome = if pack::is_pack(path) {
+        // A pack is an archive we unpack into a staging file first. Reading it
+        // "in place" would point the shelf at a file we delete below.
         import_pack(library, layout, path, password)?
     } else {
-        import_book(library, layout, path)?
+        import_book(library, layout, path, in_place)?
     };
     Ok(match outcome {
         Imported::Created(id, title) => ImportOutcome::Imported { path: path_text, id, title },
@@ -281,7 +299,7 @@ fn import_pack(
         layout.books_dir.join(format!("unpack-{}.{}", uuid::Uuid::new_v4(), unpacked.source_ext));
     std::fs::write(&staged, &unpacked.source)?;
 
-    let outcome = import_book(library, layout, &staged);
+    let outcome = import_book(library, layout, &staged, false);
     // The pipeline has copied what it needs; the staging copy is always ours
     // to remove, on the happy path and on every failure.
     if let Err(err) = std::fs::remove_file(&staged) {
@@ -298,7 +316,12 @@ fn import_pack(
     Ok(imported)
 }
 
-fn import_book(library: &Library, layout: &Layout, path: &Path) -> AppResult<Imported> {
+fn import_book(
+    library: &Library,
+    layout: &Layout,
+    path: &Path,
+    in_place: bool,
+) -> AppResult<Imported> {
     let format = detect_format(path)?;
     let hash = sha256_file(path)?;
 
@@ -361,10 +384,18 @@ fn import_book(library: &Library, layout: &Layout, path: &Path) -> AppResult<Imp
         })
     };
 
-    // Files are copied into the library directory so deleting or moving the
-    // original never breaks the shelf.
-    let stored = layout.books_dir.join(format!("{id}.{}", format.extension()));
-    fs::copy(path, &stored)?;
+    // The default is a copy into the library directory, so deleting or moving
+    // the original never breaks the shelf. "Read in place" is the explicit
+    // opt-out: keep the file where the reader put it and remember its absolute
+    // path. Canonicalising here keeps the row valid no matter which relative
+    // spelling or symlink the picker handed us.
+    let stored = if in_place {
+        path.canonicalize()?
+    } else {
+        let copied = layout.books_dir.join(format!("{id}.{}", format.extension()));
+        fs::copy(path, &copied)?;
+        copied
+    };
 
     let cover_path = match &metadata.cover {
         Some(cover) => {
@@ -399,6 +430,9 @@ fn import_book(library: &Library, layout: &Layout, path: &Path) -> AppResult<Imp
                 authors: &metadata.authors,
             },
         )?;
+        if in_place {
+            tx.execute("INSERT INTO external_books (book_id) VALUES (?1)", [id.as_str()])?;
+        }
         crate::library::chapters::insert(tx, &id, &chapters)?;
         if deferred {
             repository::set_chapters_pending(tx, &id, true)?;
@@ -409,7 +443,7 @@ fn import_book(library: &Library, layout: &Layout, path: &Path) -> AppResult<Imp
     match inserted {
         Ok(()) => Ok(Imported::Created(id, metadata.title)),
         Err(err) => {
-            cleanup(&stored, cover_path.as_deref());
+            cleanup((!in_place).then_some(stored.as_path()), cover_path.as_deref());
             // A concurrent import may have won the race; the UNIQUE constraint
             // on content_hash decides either way.
             if is_unique_violation(&err)
@@ -426,8 +460,10 @@ fn import_book(library: &Library, layout: &Layout, path: &Path) -> AppResult<Imp
     }
 }
 
-fn cleanup(book: &Path, cover: Option<&Path>) {
-    if let Err(err) = fs::remove_file(book) {
+fn cleanup(book: Option<&Path>, cover: Option<&Path>) {
+    if let Some(book) = book
+        && let Err(err) = fs::remove_file(book)
+    {
         tracing::warn!(path = %book.display(), error = %err, "清理已复制的书籍文件失败");
     }
     if let Some(cover) = cover
@@ -443,7 +479,7 @@ fn is_unique_violation(error: &AppError) -> bool {
 }
 
 /// Streams the file through SHA-256; books are far too large to hash in memory.
-fn sha256_file(path: &Path) -> AppResult<String> {
+pub(crate) fn sha256_file(path: &Path) -> AppResult<String> {
     let mut file = fs::File::open(path)?;
     let mut hasher = Sha256::new();
     let mut buffer = [0_u8; 64 * 1024];
@@ -572,6 +608,54 @@ mod tests {
         let stored = stored.expect("书籍文件必须存在");
         assert!(stored.starts_with(&harness.layout.books_dir));
         assert_ne!(stored, source, "必须复制而不是原地引用");
+    }
+
+    #[test]
+    fn read_in_place_keeps_the_source_and_purge_does_not_unlink_it() {
+        let harness = Harness::new("import-in-place");
+        let source = epub(&harness.dir, "source.epub", "三体");
+        let original = fs::canonicalize(&source).expect("canonicalize");
+
+        let outcomes = import_files_opts(
+            &harness.library,
+            &harness.layout,
+            std::slice::from_ref(&source),
+            None,
+            true,
+            &|_, _, _| {},
+        );
+        let id = match &outcomes[0] {
+            ImportOutcome::Imported { id, .. } => id.clone(),
+            other => panic!("期望原地导入成功，实际 {other:?}"),
+        };
+        let (stored, _) = crate::library::book_files(&harness.library, &id).expect("files");
+        assert_eq!(stored.as_deref(), Some(original.as_path()));
+        assert!(
+            fs::read_dir(&harness.layout.books_dir).expect("books dir").next().is_none(),
+            "原地读不该在书库目录留下副本"
+        );
+
+        crate::library::purge_book(&harness.library, &id).expect("purge");
+        assert!(original.exists(), "彻底删除不能删读者自己的文件");
+
+        // The bin takes the other unlink path (`unlink_all`); it must obey the
+        // same marker or one click there would wipe a whole external folder.
+        let second = epub(&harness.dir, "second.epub", "基地");
+        let outcomes = import_files_opts(
+            &harness.library,
+            &harness.layout,
+            std::slice::from_ref(&second),
+            None,
+            true,
+            &|_, _, _| {},
+        );
+        let second_id = match &outcomes[0] {
+            ImportOutcome::Imported { id, .. } => id.clone(),
+            other => panic!("期望原地导入成功，实际 {other:?}"),
+        };
+        crate::library::delete_book(&harness.library, &second_id).expect("trash");
+        crate::library::empty_trash(&harness.library).expect("empty");
+        assert!(second.exists(), "清空回收站不能删读者自己的文件");
     }
 
     #[test]

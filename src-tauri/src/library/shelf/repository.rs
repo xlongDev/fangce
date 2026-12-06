@@ -5,14 +5,11 @@
 //! query per book.
 
 use std::collections::HashSet;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use rusqlite::types::Value;
 use rusqlite::{Connection, OptionalExtension, Transaction, params};
 use serde::{Deserialize, Serialize};
-
-#[cfg(test)]
-use std::path::Path;
 
 use crate::document::BookFormat;
 use crate::error::{AppError, AppResult};
@@ -1011,6 +1008,9 @@ fn upsert_author(tx: &Transaction<'_>, name: &str) -> AppResult<String> {
 pub struct DeletedFiles {
     pub book: Option<PathBuf>,
     pub cover: Option<PathBuf>,
+    /// The book is read from the reader's own file. Its path is still reported
+    /// for progress; the file itself must never be unlinked.
+    pub external: bool,
 }
 
 /// Deletes one book **for good** and reports which files the caller should
@@ -1026,9 +1026,18 @@ fn purge_one(conn: &Connection, id: &str) -> AppResult<DeletedFiles> {
         })
         .map_err(|_| AppError::NotFound(id.to_string()))?;
 
+    let external = conn
+        .query_row("SELECT 1 FROM external_books WHERE book_id = ?1", params![id], |_| Ok(true))
+        .optional()?
+        .unwrap_or(false);
+
     conn.execute("DELETE FROM books WHERE id = ?1", params![id])?;
 
-    Ok(DeletedFiles { book: Some(PathBuf::from(book_path)), cover: cover_path.map(PathBuf::from) })
+    Ok(DeletedFiles {
+        book: Some(PathBuf::from(book_path)),
+        cover: cover_path.map(PathBuf::from),
+        external,
+    })
 }
 
 /// [`purge_one`], for a single id.
@@ -1369,6 +1378,61 @@ pub fn source(conn: &Connection, id: &str) -> AppResult<(String, BookFormat)> {
     Ok((path, parse_format(&format)?))
 }
 
+/// What the reader needs to decide whether a missing file can be pointed at a
+/// new location. `path` is the last path we recorded — for an in-place book it
+/// is the reader's own path, so showing it is fine; for a copied book it is
+/// only used by the error card's details, never offered as a relink target.
+#[derive(specta::Type, Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BookSourceStatus {
+    pub path: String,
+    pub exists: bool,
+    pub external: bool,
+}
+
+/// The identity checked before a relink. Kept separate from `BookSourceStatus`
+/// because `content_hash` is the book's private identity, not reader-facing UI.
+pub(crate) struct SourceIdentity {
+    pub content_hash: String,
+    pub external: bool,
+}
+
+pub fn source_status(conn: &Connection, id: &str) -> AppResult<BookSourceStatus> {
+    let path: String = conn
+        .query_row("SELECT file_path FROM books WHERE id = ?1", params![id], |row| row.get(0))
+        .optional()?
+        .ok_or_else(|| AppError::NotFound(id.to_string()))?;
+    let external = conn
+        .query_row("SELECT 1 FROM external_books WHERE book_id = ?1", params![id], |_| Ok(true))
+        .optional()?
+        .unwrap_or(false);
+    Ok(BookSourceStatus { exists: Path::new(&path).is_file(), external, path })
+}
+
+pub(crate) fn source_identity(conn: &Connection, id: &str) -> AppResult<SourceIdentity> {
+    let (content_hash, external): (String, bool) = conn
+        .query_row(
+            "SELECT b.content_hash, EXISTS (SELECT 1 FROM external_books e \
+             WHERE e.book_id = b.id) FROM books b WHERE b.id = ?1",
+            params![id],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )
+        .optional()?
+        .ok_or_else(|| AppError::NotFound(id.to_string()))?;
+    Ok(SourceIdentity { content_hash, external })
+}
+
+/// Rewrites only the path. The external marker stays: a book that was read
+/// from the reader's own file must never become one whose file we may unlink.
+pub fn relink_source(conn: &Connection, id: &str, path: &str) -> AppResult<()> {
+    let changed =
+        conn.execute("UPDATE books SET file_path = ?1 WHERE id = ?2", params![path, id])?;
+    if changed == 0 {
+        return Err(AppError::NotFound(id.to_string()));
+    }
+    Ok(())
+}
+
 fn parse_format(value: &str) -> AppResult<BookFormat> {
     match value {
         "epub" => Ok(BookFormat::Epub),
@@ -1436,6 +1500,27 @@ mod tests {
         )
         .expect("insert");
         tx.commit().expect("commit");
+    }
+
+    #[test]
+    fn source_status_and_relink_keep_external_books_safe() {
+        let conn = seed();
+        add(&conn, "b1", "反抗者", &[], "h1");
+        conn.execute("INSERT INTO external_books (book_id) VALUES (?1)", params!["b1"])
+            .expect("mark external");
+
+        let before = source_status(&conn, "b1").expect("status");
+        assert!(!before.exists);
+        assert!(before.external);
+        assert_eq!(before.path, "/books/b1.epub");
+
+        relink_source(&conn, "b1", "/moved/反抗者.epub").expect("relink");
+        let after = source_status(&conn, "b1").expect("status");
+        assert_eq!(after.path, "/moved/反抗者.epub");
+        assert!(after.external, "重定位不能丢掉删除保护");
+        let identity = source_identity(&conn, "b1").expect("identity");
+        assert_eq!(identity.content_hash, "h1");
+        assert!(identity.external);
     }
 
     #[test]

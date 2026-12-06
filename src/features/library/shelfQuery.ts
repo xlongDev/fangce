@@ -50,6 +50,39 @@ export function activeFilterCount(filters: ShelfFilters): number {
   );
 }
 
+/**
+ * Human-readable scope of the books currently on screen. The batch bar shows
+ * it next to 已选 and repeats it in the delete confirmation: 「全选」 on a
+ * filtered shelf means every match, not every book in the library, and a count
+ * alone does not say which narrowing produced it.
+ */
+const STATUS_LABELS: Record<Exclude<ShelfFilters["status"], "any">, string> = {
+  unread: "未读",
+  reading: "在读",
+  finished: "已读完",
+};
+
+export function shelfScopeLabel(
+  filter: LibraryFilter,
+  search: string,
+  tag: string | null,
+  filters: ShelfFilters,
+): string | null {
+  const parts: string[] = [];
+  if (filter === "tags" && tag) parts.push(`标签「${tag}」`);
+  if (filter === "favorites") parts.push("收藏");
+  if (filter === "recent") parts.push("最近");
+  const needle = search.trim();
+  if (needle) parts.push(`搜索「${needle}」`);
+  if (filters.untagged) parts.push("无标签");
+  if (filters.formats.length > 0) parts.push(`格式 ${filters.formats.join(" / ")}`);
+  if (filters.languages.length > 0) parts.push(`语言 ${filters.languages.join(" / ")}`);
+  if (filters.publishers.length > 0) parts.push(`出版社 ${filters.publishers.join(" / ")}`);
+  if (filters.status !== "any") parts.push(STATUS_LABELS[filters.status]);
+  if (filters.hasCover !== null) parts.push(filters.hasCover ? "有封面" : "无封面");
+  return parts.length > 0 ? `当前范围：${parts.join(" · ")}` : null;
+}
+
 /** Adds `value` to the list, or takes it out when it is already there. */
 export function toggleValue<T>(list: readonly T[], value: T): T[] {
   return list.includes(value) ? list.filter((entry) => entry !== value) : [...list, value];

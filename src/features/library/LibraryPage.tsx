@@ -39,6 +39,7 @@ import {
   NO_FILTERS,
   buildBookQuery,
   resolveTagFilter,
+  shelfScopeLabel,
   type LibraryFilter,
   type ShelfFilters,
 } from "@/features/library/shelfQuery";
@@ -258,6 +259,10 @@ export function LibraryPage({ filter }: { filter: LibraryFilter }) {
   const [deleteTarget, setDeleteTarget] = useState<BookSummary | null>(null);
   const [exportTarget, setExportTarget] = useState<BookSummary | null>(null);
   const [lockedBatch, setLockedBatch] = useState<string[] | null>(null);
+  // A per-session import mode, not a book property: it stays until this page
+  // unmounts and always starts at the safe default (copy into the library).
+  // The trigger echoes it so the next batch cannot inherit it unseen.
+  const [inPlace, setInPlace] = useState(false);
   const [lastOutcomes, setLastOutcomes] = useState<ImportOutcome[] | null>(null);
   const [sourceOpen, setSourceOpen] = useState(false);
   /** The import-clippings sheet; a file picker plus a preview lives inside. */
@@ -299,6 +304,10 @@ export function LibraryPage({ filter }: { filter: LibraryFilter }) {
     () => buildBookQuery(filter, sort, search, tag, filters),
     [filter, sort, search, tag, filters],
   );
+  /** Spelled out wherever a whole selection is about to be acted on: 全选 on
+   *  a narrowed shelf means every match, which is easy to forget when the
+   *  grid hides the rest of the library. */
+  const scopeLabel = shelfScopeLabel(filter, search, tag, filters);
 
   const books = useBooks(query);
   const facets = useBookFacets(query);
@@ -414,7 +423,23 @@ export function LibraryPage({ filter }: { filter: LibraryFilter }) {
     onFavorite: (ids, favorite) => setFavorites.mutate({ ids, favorite }),
     // The bar's danger button means two different things, and the shelf knows
     // which: on a shelf it moves books to the bin, in the bin it removes them.
-    onDelete: (ids) => (trashed ? purgeBooks.mutate(ids) : deleteBooks.mutate(ids)),
+    onDelete: (ids) => {
+      if (trashed) {
+        purgeBooks.mutate(ids);
+        return;
+      }
+      deleteBooks.mutate(ids, {
+        onSuccess: () => {
+          if (scopeLabel === null) return;
+          // A narrowed shelf that just lost every row used to read as an empty
+          // library. Clear only the temporary narrowing, never the shelf's
+          // own sort or the tags the books actually carry.
+          setFilters(NO_FILTERS);
+          update({ search: "", tag: null });
+          showToast("success", `已将 ${ids.length} 本移到回收站；已清除筛选，其余书仍在书库。`);
+        },
+      });
+    },
     onRestore: (ids) => restoreBooks.mutate(ids),
     onRequestTags: setTagTarget,
     // Nothing on a trashed book can be opened, tagged or favourited, so the
@@ -433,7 +458,7 @@ export function LibraryPage({ filter }: { filter: LibraryFilter }) {
     }
     setLockedBatch(null);
     importBooks.mutate(
-      { paths, password },
+      { paths, password, inPlace },
       {
         onSuccess: (outcomes) => {
           setLastOutcomes(outcomes);
@@ -731,6 +756,8 @@ export function LibraryPage({ filter }: { filter: LibraryFilter }) {
         onSource={() => setSourceOpen(true)}
         onImport={startImport}
         onImportFolder={() => void startFolderImport()}
+        inPlace={inPlace}
+        onInPlaceChange={setInPlace}
         onCalibre={() => setCalibreOpen(true)}
         trashEmpty={!stats.data || stats.data.trashed === 0}
         onEmptyTrash={() => setEmptyTrashOpen(true)}
@@ -770,6 +797,7 @@ export function LibraryPage({ filter }: { filter: LibraryFilter }) {
           delete: deleteBooks.isPending || purgeBooks.isPending,
         }}
         mode={trashed ? "trash" : "shelf"}
+        scopeLabel={trashed ? null : scopeLabel}
       />
 
       {sourceOpen && (

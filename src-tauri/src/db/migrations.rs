@@ -788,6 +788,19 @@ CREATE TABLE graph_extractions (
 ALTER TABLE books ADD COLUMN tts_export_voice TEXT;
 "#,
     },
+    Migration {
+        version: 31,
+        name: "external_books",
+        // Books read from the user's own file instead of a copy in `books/`.
+        // A separate table leaves `books_live` (created with `SELECT *` back
+        // in migration 22) and every `NewBook` call site alone; only deletion
+        // has to know that this file is not ours.
+        sql: r#"
+CREATE TABLE external_books (
+  book_id TEXT PRIMARY KEY REFERENCES books (id) ON DELETE CASCADE
+);
+"#,
+    },
 ];
 
 /// Applies every pending migration and returns the resulting schema version.

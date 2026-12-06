@@ -68,6 +68,8 @@ export function ShelfHeader({
   onSource,
   onImport,
   onImportFolder,
+  inPlace,
+  onInPlaceChange,
   onCalibre,
   trashEmpty = true,
   onEmptyTrash,
@@ -84,6 +86,10 @@ export function ShelfHeader({
   /** The folder row in the 导入书籍 menu. Desktop-only: the browser has no
    *  directory to hand over. */
   onImportFolder: () => void;
+  /** Read the next batch from its original path instead of copying it in.
+   *  Desktop-only: the browser has no persistent path to remember. */
+  inPlace: boolean;
+  onInPlaceChange: (value: boolean) => void;
   /** Whether the bin is empty — the only state in which 清空回收站 has nothing
    *  to do. Defaults to `true` so a caller that forgets cannot offer a button
    *  that empties a bin it never measured. */
@@ -107,17 +113,24 @@ export function ShelfHeader({
       onClick={isDesktopRuntime ? undefined : onImport}
       trailing={
         isDesktopRuntime ? (
-          // A real keycap, not faint text glued to the label: the border gives
-          // ⌘O a shape so the letter O cannot be read as a zero, and mono keeps
-          // the two glyphs distinct. The fill is deliberately faint — the
-          // border, not a tinted block, is what makes it read as a key. One
-          // keycap is one chord, so the space is dropped here; the settings
-          // panel keeps it, where the text is longer and needs the room.
-          importKey && (
-            <kbd className="border-accent/30 bg-accent/4 text-accent -ml-1 rounded border px-1.5 py-1 font-mono text-[11px] leading-none">
-              {formatShortcut(importKey).replace(/\s/g, "")}
-            </kbd>
-          )
+          <>
+            {/* The mode outlives this panel. Without a mark on the trigger, a
+                choice made for an earlier batch is invisible on the next one. */}
+            {inPlace && (
+              <span className="text-accent text-[11px] leading-none opacity-80">· 原地</span>
+            )}
+            {/* A real keycap, not faint text glued to the label: the border gives
+                ⌘O a shape so the letter O cannot be read as a zero, and mono keeps
+                the two glyphs distinct. The fill is deliberately faint — the
+                border, not a tinted block, is what makes it read as a key. One
+                keycap is one chord, so the space is dropped here; the settings
+                panel keeps it, where the text is longer and needs the room. */}
+            {importKey && (
+              <kbd className="border-accent/30 bg-accent/4 text-accent -ml-1 rounded border px-1.5 py-1 font-mono text-[11px] leading-none">
+                {formatShortcut(importKey).replace(/\s/g, "")}
+              </kbd>
+            )}
+          </>
         ) : (
           // The web build has no directory dialog, so the useful hint there is
           // the one it can actually honour.
@@ -218,7 +231,7 @@ export function ShelfHeader({
                 className="bg-hairline mx-1 h-5 w-px shrink-0"
               />
               {isDesktopRuntime ? (
-                <GlassMenu label="导入书籍" trigger={importButton}>
+                <GlassMenu label="导入书籍" trigger={importButton} widthClass="w-64">
                   <GlassMenuItem
                     icon={<FilePlus size={15} />}
                     label="选择书籍文件"
@@ -229,6 +242,28 @@ export function ShelfHeader({
                     label="选择文件夹（批量）"
                     onClick={onImportFolder}
                   />
+                  {/* A mode, not a third action: one hairline separates it
+                      from the two imports, then the copy states both edges. */}
+                  <div aria-hidden="true" className="bg-hairline mx-2.5 my-1 h-px" />
+                  <label
+                    aria-label="原地读（不复制进书库）"
+                    className="hover:bg-surface-2 flex cursor-pointer items-start gap-2 rounded-lg px-2.5 py-1.5 text-[13px]"
+                  >
+                    <input
+                      type="checkbox"
+                      role="menuitemcheckbox"
+                      aria-checked={inPlace}
+                      checked={inPlace}
+                      onChange={(event) => onInPlaceChange(event.target.checked)}
+                      className="border-hairline accent-accent focus-visible:focus-ring mt-0.5 h-[15px] w-[15px] shrink-0 rounded"
+                    />
+                    <span className="min-w-0">
+                      <span className="text-text-2 block">原地读（不复制进书库）</span>
+                      <span className="text-text-3 block text-[11px] leading-relaxed">
+                        删除书架记录不会动原文件；原文件移走或删除后打不开。
+                      </span>
+                    </span>
+                  </label>
                   <p className="text-text-3 px-2.5 pt-1.5 pb-0.5 text-[11px]">
                     也可以直接拖入文件或文件夹
                   </p>

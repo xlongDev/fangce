@@ -256,7 +256,8 @@ pub fn restore_books(library: &Library, ids: &[String]) -> AppResult<()> {
 /// Only reachable from the bin — the shelf's own delete goes to the trash.
 pub fn purge_book(library: &Library, id: &str) -> AppResult<()> {
     let files = library.with(|conn| repository::purge(conn, id))?;
-    for path in [files.book, files.cover].into_iter().flatten() {
+    let book = if files.external { None } else { files.book };
+    for path in [book, files.cover].into_iter().flatten() {
         unlink_one(&path);
     }
     Ok(())
@@ -298,8 +299,13 @@ pub fn empty_trash(library: &Library) -> AppResult<Vec<String>> {
 /// Below a handful of files the threads cost more than they save, so small
 /// batches stay on the calling thread.
 fn unlink_all(sets: Vec<repository::DeletedFiles>) {
-    let paths: Vec<PathBuf> =
-        sets.into_iter().flat_map(|set| [set.book, set.cover].into_iter().flatten()).collect();
+    let paths: Vec<PathBuf> = sets
+        .into_iter()
+        .flat_map(|set| {
+            let book = if set.external { None } else { set.book };
+            [book, set.cover].into_iter().flatten()
+        })
+        .collect();
     if paths.len() < 8 {
         for path in &paths {
             unlink_one(path);

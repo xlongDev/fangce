@@ -7,10 +7,15 @@ import {
   useRef,
   useState,
 } from "react";
-import { X } from "@phosphor-icons/react";
+import { FileX, X } from "@phosphor-icons/react";
 import { AnimatePresence, motion, useReducedMotion } from "motion/react";
 import { ipc, isDesktopRuntime } from "../../lib/ipc";
 import { demoBookBytes, demoEnabled } from "../../lib/demo";
+import { EmptyState } from "@/components/common/EmptyState";
+import { GlassButton } from "@/components/glass/button";
+import { navigateTo } from "@/features/command/registerCoreCommands";
+import { showToast } from "@/stores/toasts";
+import type { BookSourceStatus } from "@/types/ipc";
 import { Overlayer } from "foliate-js/overlayer.js";
 import type { FoliateRelocate, FoliateRenderer, View, makeBook } from "foliate-js/view.js";
 import type { Annotation } from "@/types/ipc";
@@ -38,6 +43,29 @@ import { useReaderSettings } from "@/stores/reader";
 import { CapturedPageTurn } from "./capturedTurn";
 import { markLoneFigures } from "./loneFigure";
 import type { FoliateStyle } from "./foliateStyle";
+
+/**
+ * The relink picker is loaded on demand: the reader's browser build must not
+ * pull in the Tauri dialog plugin just so a desktop-only recovery action can
+ * exist. The extension list still comes from the importer — one source of
+ * truth for what counts as a book.
+ */
+async function pickRelinkPath(): Promise<string | null> {
+  try {
+    const [{ open }, { BOOK_EXTENSIONS }] = await Promise.all([
+      import("@tauri-apps/plugin-dialog"),
+      import("@/features/library/importFiles"),
+    ]);
+    const picked = await open({
+      multiple: false,
+      title: "重新定位这本书的原文件",
+      filters: [{ name: "书籍文件", extensions: [...BOOK_EXTENSIONS] }],
+    });
+    return typeof picked === "string" ? picked : null;
+  } catch {
+    return null;
+  }
+}
 
 /**
  * Whether this sheet forces the vertical axis. 跟随书籍 (`auto`) injects no
@@ -958,6 +986,50 @@ const FoliateBookView = forwardRef<FoliateHandle, Props>(function FoliateBookVie
   const openQuery = useRef(initialQuery?.trim() ?? "");
   const openSnippet = useRef(initialSnippet?.trim() ?? "");
   const [error, setError] = useState<string | null>(null);
+  const [sourceStatus, setSourceStatus] = useState<BookSourceStatus | null>(null);
+  const [relinkBusy, setRelinkBusy] = useState(false);
+  const [relinkError, setRelinkError] = useState<string | null>(null);
+  // A successful relink re-runs the open effect without remounting the reader.
+  const [reloadToken, setReloadToken] = useState(0);
+  // The IPC error is a plain string; this only chooses the presentation, never
+  // a security decision. The status command is the typed source of truth for
+  // whether a relink is even allowed.
+  const sourceMissing = error !== null && error.includes("书籍源文件缺失");
+  useEffect(() => {
+    if (!sourceMissing || !isDesktopRuntime) return;
+    let active = true;
+    setSourceStatus(null);
+    void ipc.bookSourceStatus(bookId).then(
+      (status) => {
+        if (active) setSourceStatus(status);
+      },
+      () => {
+        if (active) setSourceStatus(null);
+      },
+    );
+    return () => {
+      active = false;
+    };
+  }, [bookId, sourceMissing]);
+
+  const relink = useCallback(async () => {
+    setRelinkBusy(true);
+    setRelinkError(null);
+    try {
+      const path = await pickRelinkPath();
+      if (path === null) return;
+      await ipc.bookRelink(bookId, path);
+      showToast("success", "已重新绑定原文件");
+      setError(null);
+      setSourceStatus(null);
+      setReloadToken((token) => token + 1);
+    } catch (cause) {
+      setRelinkError(cause instanceof Error ? cause.message : String(cause));
+    } finally {
+      setRelinkBusy(false);
+    }
+  }, [bookId]);
+
   /** 搜索命中标记: on/off, shape and ink. Read through refs by the open effect
    *  (created once) and applied to the live view by its own effect below —
    *  which is also where a shape or ink change meets the painted page. The
@@ -1803,6 +1875,7 @@ const FoliateBookView = forwardRef<FoliateHandle, Props>(function FoliateBookVie
     syncAnnotations,
     searchMarkPainter,
     reportHitClose,
+    reloadToken,
   ]);
 
   // Layout, turn animation and margins apply to the live element: the
@@ -2237,7 +2310,53 @@ const FoliateBookView = forwardRef<FoliateHandle, Props>(function FoliateBookVie
   );
 
   if (error) {
-    return <p className="text-text-3 p-6 text-sm">这本书的 Kindle 容器打不开：{error}</p>;
+    const description = sourceMissing
+      ? sourceStatus?.external
+        ? "这本书按原位置读取。原文件被移动或改名后，方册不会自动知道新位置。"
+        : "书籍源文件已不在原处。可以从备份恢复，或回书库重新导入这本书。"
+      : error;
+    return (
+      <div className="h-full px-8 py-6">
+        <EmptyState
+          className="h-full p-2"
+          icon={<FileX size={26} weight="duotone" />}
+          title={sourceMissing ? "这本书的文件找不到了" : "这本书打不开"}
+          description={description}
+          action={
+            <>
+              {sourceMissing && sourceStatus && (
+                <details className="text-text-3 mx-auto max-w-[520px] text-left text-[11px]">
+                  <summary className="cursor-pointer select-none">上次文件位置</summary>
+                  <code className="text-text-2 bg-surface-2 mt-1 block rounded-md px-2 py-1 font-mono break-all">
+                    {sourceStatus.path}
+                  </code>
+                </details>
+              )}
+              {relinkError && <p className="text-danger mt-2 text-[12px]">{relinkError}</p>}
+              <div className="mt-5 flex flex-wrap items-center justify-center gap-2">
+                {sourceMissing && isDesktopRuntime && sourceStatus?.external && (
+                  <GlassButton
+                    variant="accent-glass"
+                    disabled={relinkBusy}
+                    onClick={() => void relink()}
+                  >
+                    {relinkBusy ? "正在校验…" : "重新定位原文件…"}
+                  </GlassButton>
+                )}
+                {sourceMissing && (
+                  <GlassButton variant="subtle" onClick={() => navigateTo("/settings#backup")}>
+                    从备份恢复
+                  </GlassButton>
+                )}
+                <GlassButton variant="subtle" onClick={() => navigateTo("/")}>
+                  回到书库
+                </GlassButton>
+              </div>
+            </>
+          }
+        />
+      </div>
+    );
   }
   return (
     <>

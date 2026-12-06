@@ -6,6 +6,7 @@ import {
   buildBookQuery,
   foldLanguage,
   resolveTagFilter,
+  shelfScopeLabel,
   toggleValue,
   type ShelfFilters,
 } from "@/features/library/shelfQuery";
@@ -114,6 +115,24 @@ describe("shelf filters", () => {
     );
     expect(activeFilterCount({ ...NO_FILTERS, hasCover: false })).toBe(1);
     expect(activeFilterCount({ ...NO_FILTERS, untagged: true })).toBe(1);
+  });
+
+  it("names the scope a batch delete would act on", () => {
+    expect(shelfScopeLabel("all", "", null, NO_FILTERS)).toBeNull();
+    expect(shelfScopeLabel("all", "", null, { ...NO_FILTERS, untagged: true })).toBe(
+      "当前范围：无标签",
+    );
+    expect(shelfScopeLabel("tags", " 加缪 ", "存在主义", NO_FILTERS)).toBe(
+      "当前范围：标签「存在主义」 · 搜索「加缪」",
+    );
+    expect(
+      shelfScopeLabel("all", "", null, {
+        ...NO_FILTERS,
+        formats: ["epub", "pdf"],
+        status: "reading",
+        hasCover: false,
+      }),
+    ).toBe("当前范围：格式 epub / pdf · 在读 · 无封面");
   });
 
   it("toggles a value without mutating the list it was given", () => {

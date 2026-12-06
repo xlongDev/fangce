@@ -92,6 +92,7 @@ export function ShelfBatchBar({
   selection,
   busy,
   mode = "shelf",
+  scopeLabel = null,
 }: {
   anchorRef: RefObject<HTMLElement | null>;
   selection: ShelfSelection;
@@ -99,6 +100,9 @@ export function ShelfBatchBar({
   /** The bin's bar offers two actions, not six: nothing on a trashed book can
    *  be labelled, favourited or summarised — it is not on the shelf. */
   mode?: "shelf" | "trash";
+  /** What the current grid is narrowed to, spelled out before a whole-selection
+   *  action. `null` on the unfiltered shelf and in the bin. */
+  scopeLabel?: string | null;
 }) {
   const m = useMotion();
   const trashed = mode === "trash";
@@ -313,7 +317,20 @@ export function ShelfBatchBar({
                   </motion.span>{" "}
                   本
                 </span>
-                <GlassButton size="sm" variant="subtle" onClick={selection.toggleAll}>
+                {scopeLabel && (
+                  <span
+                    className="text-text-3 max-w-[220px] truncate text-[11px]"
+                    title={scopeLabel}
+                  >
+                    {scopeLabel}
+                  </span>
+                )}
+                <GlassButton
+                  size="sm"
+                  variant="subtle"
+                  title={scopeLabel ?? "全选当前书库"}
+                  onClick={selection.toggleAll}
+                >
                   {selection.allSelected ? "取消全选" : "全选"}
                 </GlassButton>
                 {trashed ? (
@@ -482,7 +499,9 @@ export function ShelfBatchBar({
         description={
           trashed
             ? "书籍文件、封面、笔记和阅读进度会一并删除，此操作无法撤销。"
-            : "选中的书籍会移到回收站，可以随时恢复。"
+            : `选中的书籍会移到回收站，可以随时恢复。${
+                scopeLabel ? `${scopeLabel}；全选只作用于这个范围，删除后会自动清除筛选。` : ""
+              }`
         }
         widthClass="w-[min(92vw,420px)]"
       >

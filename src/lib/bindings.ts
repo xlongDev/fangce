@@ -354,6 +354,23 @@ export const commands = {
   bookSourceUrl: (id: string, options?: InvokeOptions) =>
     __TAURI_INVOKE<string>("book_source_url", { id }, options),
   /**
+   *  `book.sourceStatus` — the last known path and whether this book reads from
+   *  the reader's own file. The reader asks for this only after a load failure;
+   *  the IPC error itself is a plain string, so presentation cannot branch on a
+   *  typed variant out here.
+   */
+  bookSourceStatus: (id: string, options?: InvokeOptions) =>
+    __TAURI_INVOKE<BookSourceStatus>("book_source_status", { id }, options),
+  /**
+   *  `book.relink` — point an in-place book at its file's new location.
+   *
+   *  Only in-place books are eligible. A copied book's file belongs to us: if it
+   *  is gone, re-importing restores it; letting a relink rewrite the path would
+   *  silently turn it into an outside file that deletion must not touch.
+   */
+  bookRelink: (id: string, path: string, options?: InvokeOptions) =>
+    __TAURI_INVOKE<null>("book_relink", { id, path }, options),
+  /**
    *  `book.cover_save` — stores a PNG the frontend rendered for a book whose
    *  cover cannot be extracted on the Rust side (PDF first pages, drawn by
    *  pdf.js). The bytes must start with the PNG magic; anything else is a bug
@@ -374,9 +391,17 @@ export const commands = {
    *
    *  `password` only matters to `.ctzx` packs. It travels as an argument rather
    *  than in a prompt callback so the whole batch runs on one blocking task.
+   *
+   *  `in_place` is off by default: books are copied into the library directory.
+   *  When on, ordinary book files keep their original path; packs are unpacked
+   *  and copied as before (there is no source file left to read in place).
    */
-  bookImport: (paths: string[], password: string | null, options?: InvokeOptions) =>
-    __TAURI_INVOKE<ImportOutcome[]>("book_import", { paths, password }, options),
+  bookImport: (
+    paths: string[],
+    password: string | null,
+    inPlace: boolean,
+    options?: InvokeOptions,
+  ) => __TAURI_INVOKE<ImportOutcome[]>("book_import", { paths, password, inPlace }, options),
   /**
    *  `book.scanPaths` — turn every import source into book files.
    *
@@ -2140,6 +2165,18 @@ export type BookRules_Serialize = {
   author: string;
   intro: string;
   cover: string;
+};
+
+/**
+ *  What the reader needs to decide whether a missing file can be pointed at a
+ *  new location. `path` is the last path we recorded — for an in-place book it
+ *  is the reader's own path, so showing it is fine; for a copied book it is
+ *  only used by the error card's details, never offered as a relink target.
+ */
+export type BookSourceStatus = {
+  path: string;
+  exists: boolean;
+  external: boolean;
 };
 
 /**  A book as the UI sees it. */
