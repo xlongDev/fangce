@@ -101,6 +101,52 @@ test("cards select instead of opening, and Escape leaves the mode", async ({ pag
 });
 
 /**
+ * 收藏 and 取消收藏 collapsed into one icon-only toggle. A mixed selection is
+ * the easy case to get wrong: the first click must add the missing books,
+ * never clear the ones already marked.
+ */
+test("batch favourite is one icon toggle that adds before it removes", async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await page.goto("/?demo=1");
+  await page.getByRole("button", { name: "选择", exact: true }).click();
+  const bar = page.locator("[data-batch-bar]");
+  const favorite = bar.locator("[data-batch-favorite]");
+  await expect(favorite).toHaveCount(1);
+  await expect(favorite).toHaveText("");
+  const beforeFavorite = await bar.evaluate((el) => {
+    const buttons = Array.from(el.querySelectorAll("button"));
+    const index = buttons.findIndex((button) => button.hasAttribute("data-batch-favorite"));
+    return buttons[index - 1]?.textContent?.trim() ?? "";
+  });
+  expect(beforeFavorite).toContain("生成导读");
+
+  // demo-0 is already favourited; demo-2 is on the shelf, not under the
+  // continue-reading card, so its button belongs to a selectable tile.
+  await page
+    .getByRole("button", { name: /我们为什么会生病/ })
+    .first()
+    .click();
+  await page
+    .getByRole("button", { name: /长日将尽/ })
+    .first()
+    .click();
+  await expect(bar).toContainText("已选 2 本");
+  await expect(favorite).toHaveAttribute("aria-label", "全部收藏");
+  await expect(favorite).toHaveAttribute("title", "全部收藏（2 本，其中 1 本已收藏）");
+  await expect(favorite).toHaveAttribute("aria-pressed", "false");
+
+  // Mixed adds the missing one; it does not remove the favourite.
+  await favorite.click();
+  await expect(favorite).toHaveAttribute("aria-label", "取消收藏");
+  await expect(favorite).toHaveAttribute("aria-pressed", "true");
+
+  // Only an all-favourited selection offers the removing click.
+  await favorite.click();
+  await expect(favorite).toHaveAttribute("aria-label", "全部收藏");
+  await expect(favorite).toHaveAttribute("aria-pressed", "false");
+});
+
+/**
  * Clicking empty space also leaves the mode — but "empty" is defined
  * negatively, by what was *not* pressed, because a press on the shelf is the
  * mode's whole purpose. A card, a bar button, a dialog scrim all keep the

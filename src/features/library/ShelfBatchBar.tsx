@@ -5,6 +5,7 @@ import {
   ArrowCounterClockwise,
   DotsThreeVertical,
   Export,
+  Minus,
   PaperPlaneTilt,
   Sparkle,
   SpeakerHigh,
@@ -188,6 +189,36 @@ export function ShelfBatchBar({
    *  second one. */
   const run = useGuideBatch((s) => s.run);
   const inFlight = run !== null && run.status !== "done";
+
+  // 收藏 and 取消收藏 are one toggle over the selection, not two commands: the
+  // only question is which way the next click moves the batch. A mixed
+  // selection is treated as "not all favourited" so the first click is the
+  // additive, non-destructive one.
+  const favoriteCount = useMemo(
+    () => selection.selectedBooks.filter((book) => book.favorite).length,
+    [selection.selectedBooks],
+  );
+  const allFavorited = selection.count > 0 && favoriteCount === selection.count;
+  const favoriteLabel = selection.count === 0 ? "收藏" : allFavorited ? "取消收藏" : "全部收藏";
+  const favoriteTitle =
+    selection.count === 0
+      ? "收藏"
+      : allFavorited
+        ? `取消收藏（${selection.count} 本）`
+        : favoriteCount > 0
+          ? `全部收藏（${selection.count} 本，其中 ${favoriteCount} 本已收藏）`
+          : `全部收藏（${selection.count} 本）`;
+  const toggleFavorite = () => selection.favorite(!allFavorited);
+  const favoriteIcon = (
+    <span className="relative grid h-4 w-4 place-items-center">
+      <Star
+        size={14}
+        weight={allFavorited ? "fill" : "regular"}
+        className={allFavorited ? "text-accent" : undefined}
+      />
+      {allFavorited && <Minus size={9} weight="bold" className="text-on-accent absolute" />}
+    </span>
+  );
 
   /**
    * Where the bar belongs, horizontally, and which actions fit there.
@@ -458,28 +489,24 @@ export function ShelfBatchBar({
                         <GlassButton
                           size="sm"
                           variant="subtle"
-                          disabled={selection.count === 0 || busy.favorite}
-                          onClick={() => selection.favorite(true)}
-                        >
-                          <Star size={13} /> 收藏
-                        </GlassButton>
-                        <GlassButton
-                          size="sm"
-                          variant="subtle"
-                          disabled={selection.count === 0 || busy.favorite}
-                          onClick={() => selection.favorite(false)}
-                        >
-                          取消收藏
-                        </GlassButton>
-                        <GlassButton
-                          size="sm"
-                          variant="subtle"
                           disabled={selection.count === 0 || inFlight || !isDesktopRuntime}
                           onClick={openGuideConfirm}
                         >
                           {/* Same mark as the reader's AI 导读 button. */}
                           <Sparkle size={13} /> 生成导读
                         </GlassButton>
+                        <GlassIconButton
+                          size="sm"
+                          variant="subtle"
+                          label={favoriteLabel}
+                          title={favoriteTitle}
+                          aria-pressed={selection.count > 0 ? allFavorited : undefined}
+                          data-batch-favorite
+                          disabled={selection.count === 0 || busy.favorite}
+                          onClick={toggleFavorite}
+                        >
+                          {favoriteIcon}
+                        </GlassIconButton>
                         {isDesktopRuntime && (
                           <GlassIconButton
                             size="sm"
@@ -558,22 +585,16 @@ export function ShelfBatchBar({
                           onClick={() => setFillIds(selection.selectedBooks.map((book) => book.id))}
                         />
                         <GlassMenuItem
-                          icon={<Star size={14} />}
-                          label="收藏"
-                          disabled={selection.count === 0 || busy.favorite}
-                          onClick={() => selection.favorite(true)}
-                        />
-                        <GlassMenuItem
-                          icon={<Star size={14} weight="duotone" />}
-                          label="取消收藏"
-                          disabled={selection.count === 0 || busy.favorite}
-                          onClick={() => selection.favorite(false)}
-                        />
-                        <GlassMenuItem
                           icon={<Sparkle size={14} weight="duotone" />}
                           label="生成导读"
                           disabled={selection.count === 0 || inFlight || !isDesktopRuntime}
                           onClick={openGuideConfirm}
+                        />
+                        <GlassMenuItem
+                          icon={favoriteIcon}
+                          label={favoriteLabel}
+                          disabled={selection.count === 0 || busy.favorite}
+                          onClick={toggleFavorite}
                         />
                         {isDesktopRuntime && (
                           <>

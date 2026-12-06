@@ -428,6 +428,7 @@ export function useUndoOperation() {
  *  the former are arrays of `BookSummary`. */
 const isBookRows = (rows: unknown): rows is BookSummary[] =>
   Array.isArray(rows) && rows.every((row) => row && typeof row === "object" && "favorite" in row);
+const isBookRowsQuery = (query: { state: { data: unknown } }) => isBookRows(query.state.data);
 
 export function useSetFavorite() {
   const invalidate = useInvalidateShelf();
@@ -441,7 +442,7 @@ export function useSetFavorite() {
     onMutate: async ({ id, favorite }) => {
       await queryClient.cancelQueries({ queryKey: ["books"] });
       queryClient.setQueriesData<BookSummary[]>(
-        { queryKey: ["books"], predicate: (query) => isBookRows(query.state.data) },
+        { queryKey: ["books"], predicate: isBookRowsQuery },
         (rows) => rows?.map((row) => (row.id === id ? { ...row, favorite } : row)),
       );
     },
@@ -453,10 +454,35 @@ export function useSetFavorite() {
  *  [`useDeleteBooks`]. */
 export function useSetFavorites() {
   const invalidate = useInvalidateShelf();
+  const queryClient = useQueryClient();
   return useMutation({
     mutationFn: ({ ids, favorite }: { ids: string[]; favorite: boolean }) =>
       ipc.bookSetFavoriteMany(ids, favorite),
-    onSettled: invalidate,
+    // The merged batch toggle reads its next action from the selection, so a
+    // round trip that leaves the old favourite flags in place would label the
+    // second click wrongly. Answer from the cache first and roll back if the
+    // write fails.
+    onMutate: async ({ ids, favorite }) => {
+      await queryClient.cancelQueries({ queryKey: ["books"] });
+      const selected = new Set(ids);
+      const previous = queryClient.getQueriesData<BookSummary[]>({
+        queryKey: ["books"],
+        predicate: isBookRowsQuery,
+      });
+      queryClient.setQueriesData<BookSummary[]>(
+        { queryKey: ["books"], predicate: isBookRowsQuery },
+        (rows) => rows?.map((row) => (selected.has(row.id) ? { ...row, favorite } : row)),
+      );
+      return { previous };
+    },
+    onError: (_error, _variables, context) => {
+      for (const [key, rows] of context?.previous ?? []) queryClient.setQueryData(key, rows);
+    },
+    // `?demo=1` serves a fixed fixture on every refetch, so invalidating here
+    // would undo the optimistic answer the toggle just showed.
+    onSettled: () => {
+      if (!demoEnabled()) invalidate();
+    },
   });
 }
 
