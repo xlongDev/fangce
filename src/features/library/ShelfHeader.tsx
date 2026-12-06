@@ -29,6 +29,13 @@ import { greeting, type LibraryFilter } from "@/features/library/shelfQuery";
 const TOOLBAR_ICON =
   "transition-transform duration-200 ease-[var(--ease-spring)] motion-safe:group-hover:scale-110";
 
+// The mode mark opens as a column rather than popping into the button. The
+// icon takes the same beat by widening a hair, so the button's extra width and
+// the glyph change read as one acknowledgement of the switch.
+const MODE_FOLD = `grid-template-columns ${DURATION.base * 1000}ms var(--ease-land), margin-left ${
+  DURATION.base * 1000
+}ms var(--ease-land), opacity ${DURATION.fast * 1000}ms var(--ease-out)`;
+
 /**
  * The shelf heading: greeting, the filter's own title, and the three ways a
  * book arrives.
@@ -116,9 +123,24 @@ export function ShelfHeader({
           <>
             {/* The mode outlives this panel. Without a mark on the trigger, a
                 choice made for an earlier batch is invisible on the next one. */}
-            {inPlace && (
-              <span className="text-accent text-[11px] leading-none opacity-80">· 原地</span>
-            )}
+            <span
+              data-import-in-place-mark
+              aria-hidden={!inPlace}
+              className="grid min-w-0 shrink-0"
+              style={{
+                gridTemplateColumns: inPlace ? "1fr" : "0fr",
+                // One of the two flex gaps stays even at zero width; take it
+                // back so the closed mark leaves no trace next to ⌘O.
+                marginLeft: inPlace ? "0px" : "-8px",
+                opacity: inPlace ? 1 : 0,
+                pointerEvents: inPlace ? "auto" : "none",
+                transition: m.reduce ? undefined : MODE_FOLD,
+              }}
+            >
+              <span className="text-accent overflow-hidden text-[11px] leading-none whitespace-nowrap opacity-80">
+                · 原地
+              </span>
+            </span>
             {/* A real keycap, not faint text glued to the label: the border gives
                 ⌘O a shape so the letter O cannot be read as a zero, and mono keeps
                 the two glyphs distinct. The fill is deliberately faint — the
@@ -138,7 +160,21 @@ export function ShelfHeader({
         )
       }
     >
-      <FilePlus size={15} className={`${TOOLBAR_ICON} motion-safe:group-hover:-translate-y-0.5`} />{" "}
+      <motion.span
+        data-import-mode-icon
+        aria-hidden="true"
+        className="inline-flex h-4 w-4 shrink-0 items-center justify-center"
+        animate={{
+          scaleX: m.reduce ? 1 : inPlace ? 1.18 : 1,
+          x: m.reduce ? 0 : inPlace ? 1 : 0,
+        }}
+        transition={m.reduce ? { duration: 0 } : m.enter}
+      >
+        <FilePlus
+          size={15}
+          className={`${TOOLBAR_ICON} motion-safe:group-hover:-translate-y-0.5`}
+        />
+      </motion.span>{" "}
       导入书籍
     </GlassButton>
   );

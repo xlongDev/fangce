@@ -1,0 +1,61 @@
+import { render, screen } from "@testing-library/react";
+import { describe, expect, it, vi } from "vitest";
+
+vi.mock("@/lib/ipc", () => ({
+  isDesktopRuntime: () => true,
+}));
+
+vi.mock("@/stores/settings", () => ({
+  useSettings: (selector: (state: { keyOverrides: Record<string, string> }) => unknown) =>
+    selector({ keyOverrides: {} }),
+}));
+
+import { ShelfHeader } from "@/features/library/ShelfHeader";
+
+const baseProps = {
+  filter: "all" as const,
+  meta: { title: "书库", subtitle: "" },
+  importing: false,
+  onClippings: vi.fn(),
+  onSource: vi.fn(),
+  onImport: vi.fn(),
+  onImportFolder: vi.fn(),
+  onCalibre: vi.fn(),
+  onInPlaceChange: vi.fn(),
+};
+
+function header(inPlace: boolean) {
+  return <ShelfHeader {...baseProps} inPlace={inPlace} />;
+}
+
+function modeMark() {
+  return document.querySelector<HTMLElement>("[data-import-in-place-mark]");
+}
+
+describe("导入按钮的原地读状态", () => {
+  it("打开时展开标记，关闭时缩回且不进入按钮的可读名称", () => {
+    const { rerender } = render(header(false));
+
+    expect(modeMark()?.getAttribute("aria-hidden")).toBe("true");
+    expect(modeMark()?.style.gridTemplateColumns).toBe("0fr");
+    expect(modeMark()?.style.marginLeft).toBe("-8px");
+    expect(screen.getByRole("button", { name: /导入书籍/ })).toBeTruthy();
+
+    rerender(header(true));
+
+    expect(modeMark()?.getAttribute("aria-hidden")).toBe("false");
+    expect(modeMark()?.style.gridTemplateColumns).toBe("1fr");
+    expect(modeMark()?.style.marginLeft).toBe("0px");
+    expect(modeMark()?.textContent).toContain("· 原地");
+    expect(screen.getByRole("button", { name: /导入书籍.*原地/ })).toBeTruthy();
+  });
+
+  it("图标动画挂在导入按钮内部，不额外占一个控件", () => {
+    render(header(false));
+
+    const icon = document.querySelector<HTMLElement>("[data-import-mode-icon]");
+    expect(icon).toBeTruthy();
+    expect(icon?.getAttribute("aria-hidden")).toBe("true");
+    expect(icon?.closest("button")).toBe(screen.getByRole("button", { name: /导入书籍/ }));
+  });
+});
