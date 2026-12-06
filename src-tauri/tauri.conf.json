@@ -52,7 +52,7 @@
     "resources": ["Credits.rtfd"],
     "macOS": {
       "dmg": {
-        "background": "./dmg-background.png",
+        "background": "./dmg-background.tiff",
         "windowSize": { "width": 760, "height": 440 },
         "appPosition": { "x": 185, "y": 170 },
         "applicationFolderPosition": { "x": 545, "y": 170 }
