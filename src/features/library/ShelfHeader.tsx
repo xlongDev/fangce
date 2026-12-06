@@ -1,12 +1,14 @@
-import { useEffect, useState } from "react";
-import { AnimatePresence, motion } from "motion/react";
+import { useEffect, useState, type ReactNode } from "react";
+import { AnimatePresence, motion, type HTMLMotionProps } from "motion/react";
 import {
   FilePlus,
   Folder,
   FolderOpen,
   FolderSimple,
   Globe,
+  GlobeHemisphereWest,
   Highlighter,
+  HighlighterCircle,
   Trash,
 } from "@phosphor-icons/react";
 
@@ -35,6 +37,67 @@ const TOOLBAR_ICON =
 const MODE_FOLD = `grid-template-columns ${DURATION.base * 1000}ms var(--ease-land), margin-left ${
   DURATION.base * 1000
 }ms var(--ease-land), opacity ${DURATION.fast * 1000}ms var(--ease-out)`;
+
+type FoldLabelButtonProps = Omit<HTMLMotionProps<"button">, "children"> & {
+  label: string;
+  trailing?: ReactNode;
+  children: ReactNode | ((open: boolean) => ReactNode);
+};
+
+/**
+ * The three slower paths start as icons. Hover (or keyboard focus) folds their
+ * label out with the same curve as the import button's 「· 原地」 mark, and the
+ * icon's slot widens on the same beat so the two read as one gesture. The glyph
+ * itself is never scaled — only the room around it changes.
+ *
+ * The label stays in the DOM while folded — it is the button's accessible name,
+ * and the e2e suite finds these buttons by it.
+ */
+function FoldLabelButton({ label, trailing, children, ...rest }: FoldLabelButtonProps) {
+  const m = useMotion();
+  const [open, setOpen] = useState(false);
+  return (
+    <GlassButton
+      size="md"
+      variant="subtle"
+      className="group justify-start"
+      onHoverStart={() => setOpen(true)}
+      onHoverEnd={() => setOpen(false)}
+      onFocus={() => setOpen(true)}
+      onBlur={() => setOpen(false)}
+      trailing={trailing}
+      {...rest}
+    >
+      <motion.span
+        data-icon-slot
+        aria-hidden="true"
+        className="inline-flex h-4 shrink-0 items-center justify-center"
+        initial={false}
+        // Widen the slot, not the glyph: scaling the SVG made every icon look
+        // stretched while its label was unfolding.
+        animate={{ width: m.reduce ? 16 : open ? 20 : 16 }}
+        transition={m.reduce ? { duration: 0 } : m.enter}
+      >
+        {typeof children === "function" ? children(open) : children}
+      </motion.span>
+      <span
+        data-fold-label
+        className="grid min-w-0 shrink-0"
+        style={{
+          gridTemplateColumns: open ? "1fr" : "0fr",
+          // Cancel the button's 8px gap while folded; otherwise a closed label
+          // leaves a permanent gutter next to the icon.
+          marginLeft: open ? "0px" : "-8px",
+          opacity: open ? 1 : 0,
+          pointerEvents: open ? "auto" : "none",
+          transition: m.reduce ? undefined : MODE_FOLD,
+        }}
+      >
+        <span className="overflow-hidden text-sm leading-none whitespace-nowrap">{label}</span>
+      </span>
+    </GlassButton>
+  );
+}
 
 /**
  * The shelf heading: greeting, the filter's own title, and the three ways a
@@ -105,7 +168,6 @@ export function ShelfHeader({
 }) {
   const m = useMotion();
   const now = useNow();
-  const [calibreHover, setCalibreHover] = useState(false);
   const keyOverrides = useSettings((state) => state.keyOverrides);
   const [importKey] = effectiveKeys("book.import", [IMPORT_BOOKS_SHORTCUT], keyOverrides) ?? [];
   // One primary, two sources. A native dialog picks files *or* a folder, never
@@ -216,51 +278,79 @@ export function ShelfHeader({
               {/* The three slower paths read first, then a hairline, then the
                   one warm liquid-glass pane at the far right. Ending on the
                   primary keeps it away from the page title beside this row. */}
-              <GlassButton
-                size="md"
-                variant="subtle"
-                className="group"
+              <FoldLabelButton
+                label="Calibre"
                 disabled={!isDesktopRuntime}
                 title={
                   isDesktopRuntime ? "扫描 Calibre 书库（只读原库，可导入方册）" : "仅桌面版可用"
                 }
                 onClick={onCalibre}
-                onHoverStart={() => setCalibreHover(true)}
-                onHoverEnd={() => setCalibreHover(false)}
+                trailing={
+                  !isDesktopRuntime ? (
+                    <span className="text-text-3 text-[11px]">仅桌面</span>
+                  ) : undefined
+                }
               >
-                {m.reduce ? (
-                  <FolderOpen size={15} />
-                ) : (
-                  <IconSwap
-                    state={calibreHover ? "open" : "closed"}
-                    className="h-4 w-4"
-                    // The folder opening is the one glyph here with a real
-                    // choreography, so it borrows the same landing bezier the
-                    // cover and the import arrow use — a 0.22s settle instead
-                    // of the IconSwap default's 0.15s expo flick.
-                    transition={{ duration: DURATION.base, ease: EASE_LAND }}
-                  >
-                    {calibreHover ? (
-                      <FolderOpen size={15} className={TOOLBAR_ICON} />
-                    ) : (
-                      <Folder size={15} className={TOOLBAR_ICON} />
-                    )}
-                  </IconSwap>
-                )}{" "}
-                Calibre
-                {!isDesktopRuntime && <span className="text-text-3 text-[11px]">仅桌面</span>}
-              </GlassButton>
-              <GlassButton size="md" variant="subtle" className="group" onClick={onClippings}>
-                <Highlighter
-                  size={15}
-                  className={`${TOOLBAR_ICON} motion-safe:group-hover:-rotate-12`}
-                />{" "}
-                导入摘录
-              </GlassButton>
-              <GlassButton size="md" variant="subtle" className="group" onClick={onSource}>
-                <Globe size={15} className={`${TOOLBAR_ICON} motion-safe:group-hover:rotate-12`} />{" "}
-                在线找书
-              </GlassButton>
+                {(open) =>
+                  m.reduce ? (
+                    <FolderOpen size={15} />
+                  ) : (
+                    <IconSwap
+                      state={open ? "open" : "closed"}
+                      className="h-4 w-4"
+                      // The folder opening is the one glyph here with a real
+                      // choreography, so it borrows the same landing bezier the
+                      // cover and the import arrow use — a 0.22s settle instead
+                      // of the IconSwap default's 0.15s expo flick.
+                      transition={{ duration: DURATION.base, ease: EASE_LAND }}
+                    >
+                      {open ? (
+                        <FolderOpen size={15} className={TOOLBAR_ICON} />
+                      ) : (
+                        <Folder size={15} className={TOOLBAR_ICON} />
+                      )}
+                    </IconSwap>
+                  )
+                }
+              </FoldLabelButton>
+              <FoldLabelButton label="导入摘录" onClick={onClippings}>
+                {(open) =>
+                  m.reduce ? (
+                    <Highlighter size={15} className={TOOLBAR_ICON} />
+                  ) : (
+                    <IconSwap
+                      state={open ? "active" : "idle"}
+                      className="h-4 w-4"
+                      transition={{ duration: DURATION.base, ease: EASE_LAND }}
+                    >
+                      {open ? (
+                        <HighlighterCircle size={15} className={TOOLBAR_ICON} />
+                      ) : (
+                        <Highlighter size={15} className={TOOLBAR_ICON} />
+                      )}
+                    </IconSwap>
+                  )
+                }
+              </FoldLabelButton>
+              <FoldLabelButton label="在线找书" onClick={onSource}>
+                {(open) =>
+                  m.reduce ? (
+                    <Globe size={15} className={TOOLBAR_ICON} />
+                  ) : (
+                    <IconSwap
+                      state={open ? "active" : "idle"}
+                      className="h-4 w-4"
+                      transition={{ duration: DURATION.base, ease: EASE_LAND }}
+                    >
+                      {open ? (
+                        <GlobeHemisphereWest size={15} className={TOOLBAR_ICON} />
+                      ) : (
+                        <Globe size={15} className={TOOLBAR_ICON} />
+                      )}
+                    </IconSwap>
+                  )
+                }
+              </FoldLabelButton>
               <span
                 data-shelf-header-divider
                 aria-hidden="true"

@@ -30,3 +30,32 @@ test("the shelf header ends with one accent-glass primary", async ({ page }) => 
   await expect(primary).toContainText("可拖入文件");
   await expect(page.locator("[data-shelf-header-divider]")).toBeVisible();
 });
+
+test("the three slower paths unfold their label on hover", async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await page.goto("/?demo=1");
+
+  const button = page.getByRole("button", { name: "在线找书" });
+  const label = button.locator("[data-fold-label]");
+  const iconSlot = button.locator("[data-icon-slot]");
+  const foldedWidth = (await button.boundingBox())?.width ?? 0;
+  const slotWidth = (await iconSlot.boundingBox())?.width ?? 0;
+  expect(await label.evaluate((el) => getComputedStyle(el).opacity)).toBe("0");
+
+  await button.hover();
+
+  // The button grows and its label fades in; read the settled state so a slow
+  // first frame cannot be mistaken for a missing animation.
+  await expect
+    .poll(async () => (await button.boundingBox())?.width ?? 0)
+    .toBeGreaterThan(foldedWidth);
+  await expect.poll(() => label.evaluate((el) => getComputedStyle(el).opacity)).toBe("1");
+
+  // The icon's slot grows, but the glyph is never scaled: scaling the SVG made
+  // every icon look stretched in the real app.
+  await expect
+    .poll(async () => (await iconSlot.boundingBox())?.width ?? 0)
+    .toBeGreaterThan(slotWidth);
+  const transform = await iconSlot.evaluate((el) => getComputedStyle(el).transform);
+  expect(transform === "none" || /^matrix\(1, 0, 0, 1, 0, 0\)$/.test(transform)).toBe(true);
+});

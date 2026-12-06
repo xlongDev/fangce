@@ -1,4 +1,4 @@
-import { render, screen } from "@testing-library/react";
+import { fireEvent, render, screen } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 
 vi.mock("@/lib/ipc", () => ({
@@ -57,5 +57,29 @@ describe("导入按钮的原地读状态", () => {
     expect(icon).toBeTruthy();
     expect(icon?.getAttribute("aria-hidden")).toBe("true");
     expect(icon?.closest("button")).toBe(screen.getByRole("button", { name: /导入书籍/ }));
+  });
+});
+
+describe("书库入口的折叠标签", () => {
+  it("默认收起，聚焦展开，失焦收回；收起时仍保留按钮名", () => {
+    render(header(false));
+    const button = screen.getByRole("button", { name: "在线找书" });
+    const label = button.querySelector<HTMLElement>("[data-fold-label]");
+    const iconSlot = button.querySelector<HTMLElement>("[data-icon-slot]");
+
+    expect(label?.style.gridTemplateColumns).toBe("0fr");
+    expect(label?.style.opacity).toBe("0");
+    expect(iconSlot?.style.width).toBe("16px");
+
+    fireEvent.focus(button);
+    expect(label?.style.gridTemplateColumns).toBe("1fr");
+    expect(label?.style.opacity).toBe("1");
+    // The slot has a real initial width (so hover can grow it); the glyph is
+    // never stretched via a transform. jsdom does not advance the spring, so
+    // the 20px target is checked in the browser e2e instead.
+    expect(iconSlot?.style.transform ?? "").not.toContain("scale");
+
+    fireEvent.blur(button);
+    expect(label?.style.gridTemplateColumns).toBe("0fr");
   });
 });
