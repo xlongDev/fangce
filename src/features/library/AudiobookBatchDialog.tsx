@@ -1,6 +1,7 @@
 import { useMemo, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { open as openDialog } from "@tauri-apps/plugin-dialog";
+import { motion } from "motion/react";
 import {
   ArrowClockwise,
   CaretDown,
@@ -25,6 +26,7 @@ import {
   type Voice,
 } from "@/features/reader/voice";
 import { ipc } from "@/lib/ipc";
+import { useMotion } from "@/lib/motion";
 import { useAudiobookRun, type AudiobookBatchPhase } from "@/stores/audiobookRun";
 import { showToast } from "@/stores/toasts";
 
@@ -59,6 +61,7 @@ const PHASE_LABEL: Record<AudiobookBatchPhase, string> = {
  * stops synthesis.
  */
 export function AudiobookBatchDialog({ open, books, onClose }: AudiobookBatchDialogProps) {
+  const m = useMotion();
   const queryClient = useQueryClient();
   const batch = useAudiobookRun((s) => s.batch);
   const recovered = useAudiobookRun((s) => s.recovered);
@@ -90,6 +93,7 @@ export function AudiobookBatchDialog({ open, books, onClose }: AudiobookBatchDia
   const fresh = books.filter((book) => !queuedIds.has(book.id));
   const label = active ? (voiceZhName(active.name) ?? active.name) : "选择在线音色";
   const detail = books.length === 0 && batch !== null;
+  const liveBatch = batch?.status === "running";
   const counts = batch
     ? {
         succeeded: batch.items.filter((item) => item.phase === "succeeded").length,
@@ -183,8 +187,14 @@ export function AudiobookBatchDialog({ open, books, onClose }: AudiobookBatchDia
             </p>
           )}
           {liveRun && run && (
-            <p className="text-text-3 truncate text-xs">
-              正在导出《{run.title}》{run.total > 0 ? ` · ${run.done} / ${run.total}` : " · 准备中"}
+            <p className="text-text-3 flex items-baseline gap-1.5 text-xs">
+              <span className="shrink-0">正在导出</span>
+              <span className="text-text-1 min-w-0 truncate" title={run.title}>
+                《{run.title}》
+              </span>
+              <span className="shrink-0 tabular-nums">
+                {run.total > 0 ? `${run.done} / ${run.total} 章` : "准备中"}
+              </span>
             </p>
           )}
           <ul className="border-hairline overflow-hidden rounded-xl border">
@@ -200,9 +210,20 @@ export function AudiobookBatchDialog({ open, books, onClose }: AudiobookBatchDia
               // A failure is not the end of the queue: offer a retry in place,
               // even while another book is exporting. It only requeues.
               const retryable = item.phase === "failed" && batch.status !== "stopping";
+              // The live run owns the chapter counter; the queue item only
+              // carries its terminal count. Show both in the same shrink-0 slot
+              // so a long title can never push the progress off the row.
+              const liveProgress =
+                item.phase === "running" && run
+                  ? run.total > 0
+                    ? ` · ${run.done}/${run.total} 章`
+                    : " · 准备中"
+                  : "";
               return (
-                <li
+                <motion.li
                   key={`${item.bookId}-${item.title}`}
+                  layout
+                  transition={{ layout: m.layout }}
                   className="border-hairline border-b px-3 py-2 last:border-b-0"
                 >
                   <div className="flex items-center justify-between gap-2">
@@ -231,6 +252,7 @@ export function AudiobookBatchDialog({ open, books, onClose }: AudiobookBatchDia
                       }
                     >
                       {PHASE_LABEL[item.phase]}
+                      {liveProgress}
                       {item.phase === "succeeded" && item.chapters !== undefined
                         ? ` · ${item.chapters} 章`
                         : ""}
@@ -289,7 +311,7 @@ export function AudiobookBatchDialog({ open, books, onClose }: AudiobookBatchDia
                   {item.reason && (
                     <p className="text-danger mt-1 text-xs break-all">{item.reason}</p>
                   )}
-                </li>
+                </motion.li>
               );
             })}
           </ul>
@@ -331,9 +353,16 @@ export function AudiobookBatchDialog({ open, books, onClose }: AudiobookBatchDia
             )}
             <GlassButton
               variant={batch.status === "paused" ? "subtle" : "primary"}
-              onClick={onClose}
+              title={liveBatch ? "任务继续运行，进度显示在右下角" : undefined}
+              onClick={() => {
+                // Same handoff as the single-book dialog: an explicit 后台运行
+                // hands the live queue to the shell pill. Plain 关闭 is only
+                // offered once nothing is synthesising.
+                if (liveBatch) useAudiobookRun.getState().setBackground(true);
+                onClose();
+              }}
             >
-              关闭
+              {liveBatch ? "后台运行" : "关闭"}
             </GlassButton>
           </div>
         </div>

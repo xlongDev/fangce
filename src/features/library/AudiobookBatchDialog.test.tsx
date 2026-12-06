@@ -250,6 +250,88 @@ it("reopens the detail sheet from the pill without selection mode", () => {
   expect(screen.getByText(/共 1 本/)).toBeTruthy();
 });
 
+it("keeps the live progress visible when a book title is long", () => {
+  const longTitle = "朱雀的遗言（从根本上反思：“对生命的悬想”，是如何从现代日本走向世界的）";
+  useAudiobookRun.setState({
+    run: {
+      bookId: "b1",
+      title: longTitle,
+      voice: "zh-CN-YunjianNeural",
+      path: "/tmp/audiobooks",
+      requestId: "req-live",
+      done: 16,
+      total: 106,
+      chapterTitle: "第三章",
+      label: "正在合成",
+      status: "running",
+      failed: null,
+      cancelled: false,
+      paused: false,
+    },
+    batch: {
+      items: [
+        {
+          bookId: "b1",
+          title: longTitle,
+          voice: "zh-CN-YunjianNeural",
+          path: "/tmp/audiobooks",
+          phase: "running",
+        },
+      ],
+      next: 1,
+      status: "running",
+    },
+    batchSheetOpen: true,
+  });
+  renderWithClient(<AudiobookBatchSheet />);
+
+  expect(screen.getByText("16 / 106 章")).toBeTruthy();
+  expect(screen.getByText("导出中 · 16/106 章")).toBeTruthy();
+  expect(screen.getByTitle(longTitle)).toBeTruthy();
+});
+
+it("hands a live queue to the shell pill via 后台运行", async () => {
+  const user = userEvent.setup();
+  const onClose = vi.fn();
+  useAudiobookRun.setState({
+    background: false,
+    run: {
+      bookId: "b1",
+      title: "看见",
+      voice: "zh-CN-YunjianNeural",
+      path: "/tmp/audiobooks",
+      requestId: "req-live",
+      done: 3,
+      total: 12,
+      chapterTitle: "第二章",
+      label: "正在合成",
+      status: "running",
+      failed: null,
+      cancelled: false,
+      paused: false,
+    },
+    batch: {
+      items: [
+        {
+          bookId: "b1",
+          title: "看见",
+          voice: "zh-CN-YunjianNeural",
+          path: "/tmp/audiobooks",
+          phase: "running",
+        },
+      ],
+      next: 1,
+      status: "running",
+    },
+  });
+  renderWithClient(<AudiobookBatchDialog open books={[]} onClose={onClose} />);
+
+  await user.click(screen.getByRole("button", { name: "后台运行" }));
+
+  expect(useAudiobookRun.getState().background).toBe(true);
+  expect(onClose).toHaveBeenCalledTimes(1);
+});
+
 it("opens a book's export folder from the detail sheet", async () => {
   const user = userEvent.setup();
   useAudiobookRun.setState({
