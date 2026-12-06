@@ -11,9 +11,11 @@
 //! store (Keychain Services / Credential Manager / Secret Service). There is
 //! deliberately **no Argon2 step here**, unlike `.ctzx`: that one stretches a
 //! human password, and stretching an already-uniform 256-bit key would spend
-//! its 19 MiB of work on every save to buy nothing. The reader never sees a
-//! prompt — the OS is what gates access, per application. (Debug builds opt
-//! out entirely with a fixed key; see [`master_key`].)
+//! its 19 MiB of work on every save to buy nothing. The reader normally never
+//! sees a prompt — the OS is what gates access, per application. Debug builds
+//! use the same store-backed key but copy it into a local cache after the
+//! first read, so an ad-hoc-signed rebuild does not ask for the login password
+//! again; see [`master_key`].
 //!
 //! Sealing is per field, and the row key plus the field name travel as GCM
 //! additional data. A blob therefore only opens where it was written: swapping
@@ -139,26 +141,75 @@ fn store_reason(err: &keyring::Error) -> String {
     }
 }
 
+/// Debug-only copy of the store-backed key, next to the database.
+#[cfg(all(debug_assertions, not(test)))]
+const DEV_KEY_FILE: &str = "dev-master.key";
+
+/// `None` means "not cached yet", so the caller reads the store once. A file
+/// of the wrong length is an error rather than a fresh key: minting one here
+/// would orphan every credential already sealed under the real key.
+#[cfg(all(debug_assertions, not(test)))]
+fn cached_dev_key() -> AppResult<Option<[u8; KEY_BYTES]>> {
+    let path = crate::db::data_dir()?.join(DEV_KEY_FILE);
+    let bytes = match std::fs::read(&path) {
+        Ok(bytes) => bytes,
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(err) => return Err(AppError::Secrets(format!("读取开发模式主密钥失败：{err}"))),
+    };
+    let key: [u8; KEY_BYTES] = bytes.try_into().map_err(|_| {
+        AppError::Secrets("开发模式主密钥文件损坏，删除后可重新读取系统钥匙串".into())
+    })?;
+    Ok(Some(key))
+}
+
+/// Writes the key once, with `create_new` so two dev processes cannot race to
+/// replace it. A failed write is only warned about: the process still has the
+/// key in memory, and the next launch will ask the store again.
+///
+/// ponytail: one cache file per data dir, no rotation watch — delete
+/// `dev-master.key` to re-read the store if its keychain entry changes.
+#[cfg(all(debug_assertions, not(test)))]
+fn cache_dev_key(key: &[u8; KEY_BYTES]) -> AppResult<()> {
+    use std::io::Write as _;
+
+    let path = crate::db::data_dir()?.join(DEV_KEY_FILE);
+    let mut options = std::fs::OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt as _;
+        options.mode(0o600);
+    }
+    let mut file = match options.open(&path) {
+        Ok(file) => file,
+        Err(err) if err.kind() == std::io::ErrorKind::AlreadyExists => return Ok(()),
+        Err(err) => return Err(AppError::Secrets(format!("写入开发模式主密钥失败：{err}"))),
+    };
+    file.write_all(key).map_err(|err| AppError::Secrets(format!("写入开发模式主密钥失败：{err}")))
+}
+
 /// The master key, minting it on first use.
 ///
 /// Minting is a write, so this is the one function in the module with a side
 /// effect beyond the database — and it only ever runs when a credential is
 /// actually being sealed or opened.
 ///
-/// 🔴 Debug builds use a fixed key and never touch the OS credential store.
-/// An ad-hoc-signed macOS binary gets a new code signature on every rebuild,
-/// so the Keychain item's ACL no longer recognises it and the OS re-prompts
-/// for the login password on every launch — even though the entry is still
-/// there. Release builds keep the real store-backed key; there is no way to
-/// swap that password prompt for Touch ID without code signing plus the
-/// `keychain-access-groups` entitlement (data-protection keychain returns
-/// `errSecMissingEntitlement` otherwise). The cost of the fixed dev key is
-/// that a credential sealed by a release build cannot be opened by a debug
-/// build (and vice versa), which is fine while there are no released users.
+/// 🔴 Debug builds use the *same* store-backed key as release builds, with one
+/// difference: after the first successful read they copy it into
+/// `DEV_KEY_FILE`, so later launches never touch the credential store. An
+/// ad-hoc-signed macOS binary gets a new code signature on every rebuild, and
+/// the Keychain ACL would otherwise re-prompt for the login password every
+/// time. Sharing the key is what lets a debug build open credentials sealed by
+/// a release build (and the other way round). The cache weakens at-rest
+/// protection for dev builds only: the key then sits next to the database as
+/// a 0600 file. Release keeps the store as its only copy.
 #[cfg(not(test))]
 fn master_key() -> AppResult<[u8; KEY_BYTES]> {
-    if cfg!(debug_assertions) {
-        return Ok([0x5a; KEY_BYTES]);
+    // Read the dev cache before taking the in-memory lock: the common dev
+    // launch goes straight here and never reaches Keychain at all.
+    #[cfg(debug_assertions)]
+    if let Some(key) = cached_dev_key()? {
+        return Ok(key);
     }
 
     let mut cache = MASTER_KEY.lock().map_err(|_| AppError::poisoned("secrets"))?;
@@ -180,6 +231,11 @@ fn master_key() -> AppResult<[u8; KEY_BYTES]> {
         }
         Err(err) => return Err(AppError::Secrets(store_reason(&err))),
     };
+
+    #[cfg(debug_assertions)]
+    if let Err(err) = cache_dev_key(&key) {
+        tracing::warn!(?err, "开发模式主密钥缓存未写入，下次启动可能再次请求系统钥匙串");
+    }
 
     *cache = Some(key);
     Ok(key)
@@ -468,13 +524,11 @@ pub fn seal_existing(library: &Library) -> AppResult<usize> {
 /// cannot be saved, rather than after. It mints nothing: a store with no key
 /// yet is fine, because the first save will create one.
 pub fn check(library: &Library) -> Result<(), String> {
-    // A debug build seals with the fixed dev key and never opens the OS store.
-    // It therefore has no keychain to lose, and a row sealed by a release
-    // build is unopenable here by design — not a broken credential store. The
-    // banner's own sentence ("主密钥已不在系统钥匙串里") would be false in a
-    // build that does not use a keychain at all, and telling the reader to
-    // retype a key only seals it under yet another key the release cannot
-    // open. Each build opens the rows it wrote; the release keeps the check.
+    // Debug now shares the release key (see [`master_key`]), but a dev library
+    // can still hold rows sealed by the retired fixed key. A global "主密钥已
+    // 不在系统钥匙串里" banner would blame the wrong thing for those, and the
+    // page that actually reads the row already reports its own open error.
+    // Release, where every seal is store-backed, keeps the check.
     if cfg!(debug_assertions) {
         return Ok(());
     }
@@ -558,10 +612,10 @@ mod tests {
 
     #[test]
     fn a_dev_build_does_not_call_a_foreign_seal_a_broken_store() {
-        // Under cargo test, cfg!(debug_assertions) is true — the exact branch a
-        // dev build takes. A row sealed by another build's key used to make the
-        // global banner claim the keychain had lost its key, which is false in
-        // a build that never opens the keychain. The whole check is skipped.
+        // Under cargo test, cfg!(debug_assertions) is true — the same branch a
+        // dev build takes. A stray row sealed by a key this build cannot open
+        // must not make the global banner claim the keychain lost its master
+        // key; the page that reads that row reports the real failure.
         let dir = std::env::temp_dir().join("fangce-secrets-check-dev");
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).expect("scratch dir");
