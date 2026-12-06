@@ -32,19 +32,19 @@ describe("折叠徽章的探头", () => {
     expect(result.current.countHidden).toBe(true);
   });
 
-  it("展开态忽略探头；折起来时先保持弹出，避免闪一下空徽章", () => {
+  it("展开态忽略探头；点折叠后直接收成图标，不先弹出计数", () => {
     const { result, rerender } = renderHook(({ collapsed }) => useRunPillPeek(collapsed), {
       initialProps: { collapsed: false },
     });
     expect(result.current.countHidden).toBe(false);
-    act(() => result.current.peekHandlers.onMouseEnter());
+    // Clicking the collapse button focuses it, which bubbles to the surface.
+    act(() => result.current.peekHandlers.onFocus());
     expect(result.current.countHidden).toBe(false);
 
     rerender({ collapsed: true });
-    expect(result.current.countHidden).toBe(false);
-    act(() => result.current.peekHandlers.onMouseLeave());
     expect(result.current.countHidden).toBe(true);
-    act(() => result.current.keepPeek());
+    // A fresh hover is still allowed to peek; only the click itself is not.
+    act(() => result.current.peekHandlers.onMouseEnter());
     expect(result.current.countHidden).toBe(false);
   });
 });

@@ -65,7 +65,7 @@ export function FillRunPill() {
   const collapsed = useFillRun((s) => s.collapsed);
   const setCollapsed = useFillRun((s) => s.setCollapsed);
   const background = useFillRun((s) => s.background);
-  const { countHidden, peekHandlers, keepPeek } = useRunPillPeek(collapsed);
+  const { countHidden, peekHandlers } = useRunPillPeek(collapsed);
   const wasRunning = useRef(false);
   // 没点「后台运行」时进度就在补全弹窗里，右下角不再多出一条通知条。
   const visible = background && total > 0;
@@ -246,10 +246,7 @@ export function FillRunPill() {
                       type="button"
                       aria-label="折叠补全进度"
                       title="折叠通知条"
-                      onClick={() => {
-                        keepPeek();
-                        setCollapsed(true);
-                      }}
+                      onClick={() => setCollapsed(true)}
                       className="focus-visible:focus-ring text-text-3 hover:text-text-1 hover:bg-surface-2 flex h-7 w-7 shrink-0 items-center justify-center rounded-full transition-colors"
                     >
                       <CaretRight size={13} />

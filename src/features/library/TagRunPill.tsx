@@ -46,7 +46,7 @@ export function TagRunPill() {
   const collapsed = useTagRun((s) => s.collapsed);
   const setCollapsed = useTagRun((s) => s.setCollapsed);
   const background = useTagRun((s) => s.background);
-  const { countHidden, peekHandlers, keepPeek } = useRunPillPeek(collapsed);
+  const { countHidden, peekHandlers } = useRunPillPeek(collapsed);
   const wasRunning = useRef(false);
   const wasReviewRunning = useRef(false);
 
@@ -302,10 +302,7 @@ export function TagRunPill() {
                       type="button"
                       aria-label="折叠打标签进度"
                       title="折叠通知条"
-                      onClick={() => {
-                        keepPeek();
-                        setCollapsed(true);
-                      }}
+                      onClick={() => setCollapsed(true)}
                       className="focus-visible:focus-ring text-text-3 hover:text-text-1 hover:bg-surface-2 flex h-7 w-7 shrink-0 items-center justify-center rounded-full transition-colors"
                     >
                       <CaretRight size={13} />

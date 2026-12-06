@@ -41,7 +41,7 @@ export function GuideBatchPill() {
   const stop = useGuideBatch((s) => s.stop);
   const collapsed = useGuideBatch((s) => s.collapsed);
   const setCollapsed = useGuideBatch((s) => s.setCollapsed);
-  const { countHidden, peekHandlers, keepPeek } = useRunPillPeek(collapsed);
+  const { countHidden, peekHandlers } = useRunPillPeek(collapsed);
 
   const hasNews = run !== null && (run.failed.length > 0 || run.status === "stopping");
   const visible = run !== null && run.status !== "done";
@@ -208,10 +208,7 @@ export function GuideBatchPill() {
                       type="button"
                       aria-label="折叠生成进度"
                       title="折叠通知条"
-                      onClick={() => {
-                        keepPeek();
-                        setCollapsed(true);
-                      }}
+                      onClick={() => setCollapsed(true)}
                       className="focus-visible:focus-ring text-text-3 hover:text-text-1 hover:bg-surface-2 flex h-7 w-7 shrink-0 items-center justify-center rounded-full transition-colors"
                     >
                       <CaretRight size={13} />

@@ -55,7 +55,7 @@ export function AudiobookRunPill() {
   const collapsed = useAudiobookRun((s) => s.collapsed);
   const setCollapsed = useAudiobookRun((s) => s.setCollapsed);
   const dismiss = useAudiobookRun((s) => s.dismiss);
-  const { countHidden, peekHandlers, keepPeek } = useRunPillPeek(collapsed);
+  const { countHidden, peekHandlers } = useRunPillPeek(collapsed);
 
   // 失败、停止、暂停都是需要用户看见的终态：它们都留一个「继续」入口，
   // 否则重新打开对话框只会看到「已停止」却没有下一步。成功保留打开目录。
@@ -518,10 +518,7 @@ export function AudiobookRunPill() {
                         type="button"
                         aria-label="折叠导出进度"
                         title="折叠通知条"
-                        onClick={() => {
-                          keepPeek();
-                          setCollapsed(true);
-                        }}
+                        onClick={() => setCollapsed(true)}
                         className="focus-visible:focus-ring text-text-3 hover:text-text-1 hover:bg-surface-2 flex h-7 w-7 shrink-0 items-center justify-center rounded-full transition-colors"
                       >
                         <CaretRight size={13} />
