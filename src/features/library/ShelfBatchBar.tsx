@@ -3,9 +3,11 @@ import { lazy, Suspense, useLayoutEffect, useMemo, useRef, useState, type RefObj
 import { AnimatePresence, motion } from "motion/react";
 import {
   ArrowCounterClockwise,
+  DotsThreeVertical,
   Export,
   PaperPlaneTilt,
   Sparkle,
+  SpeakerHigh,
   Star,
   Tag,
   MagicWand,
@@ -14,6 +16,7 @@ import { useQuery } from "@tanstack/react-query";
 
 import { GlassButton, GlassIconButton } from "@/components/glass/button";
 import { GlassInput } from "@/components/glass/input";
+import { GlassMenu, GlassMenuItem } from "@/components/glass/menu";
 import { GlassDialog, OverlayPortal } from "@/components/glass/overlay";
 import { Reveal } from "@/components/motion/Reveal";
 import { cn } from "@/lib/cn";
@@ -31,22 +34,39 @@ import { demoEnabled } from "@/lib/demo";
 import { useFillRun } from "@/stores/fillRun";
 import { useGuideBatch } from "@/stores/guideBatch";
 import { useTagRun } from "@/stores/tagRun";
+import { useAudiobookRun } from "@/stores/audiobookRun";
 import { BatchFillDialog } from "@/features/library/BatchFillDialog";
 import { AiTagDialog } from "@/features/library/AiTagDialog";
 import { KindleSendSummary } from "@/features/library/KindleSendSummary";
 import type { ShelfSelection } from "@/features/library/useShelfSelection";
+import type { AudiobookBatchTarget } from "@/features/library/AudiobookBatchDialog";
 
-/** The whole audiobook batch surface — icon, run state, voice picker and
- *  detail sheet — is only needed on the shelf, and only after the reader asks
- *  for it. Keeping it lazy leaves the shared shelf chunk alone. */
-const AudiobookBatchLauncher = lazy(async () => {
+/** The audiobook sheet — voice picker, run state and detail — is only needed
+ *  once a reader asks for it. The launcher used to own its own dialog; the
+ *  compact bar needs to open the same dialog from a menu row, so the state now
+ *  lives here and both the icon and the row call the same `openAudiobook`. */
+const AudiobookBatchDialog = lazy(async () => {
   const module = await import("./AudiobookBatchDialog");
-  return { default: module.AudiobookBatchLauncher };
+  return { default: module.AudiobookBatchDialog };
 });
 const AudiobookBatchSheet = lazy(async () => {
   const module = await import("./AudiobookBatchDialog");
   return { default: module.AudiobookBatchSheet };
 });
+
+type BatchDensity = "full" | "compact" | "tight";
+
+/**
+ * Thresholds are in pane pixels, measured against Chrome and WebKit:
+ * the full bar is ~790–800px wide with nine actions, and grows to ~1020px once
+ * the filter chip is at its 220px cap. An unfiltered shelf can therefore show
+ * every button at 1080 and up; the same window with a long scope has to fold
+ * them. Compact keeps only 删除 and 完成 outside the menu, so it fits down to
+ * ~520px; below that the menu trigger and the count still fit, the chip does not.
+ */
+const FULL_BAR_MIN = 780;
+const FULL_BAR_WITH_SCOPE_MIN = 1060;
+const COMPACT_BAR_MIN = 620;
 
 /** What a batch of books can become — the same four choices as one book,
  *  except the three file shapes are wrapped in one ZIP so a batch still has a
@@ -107,6 +127,9 @@ export function ShelfBatchBar({
   const m = useMotion();
   const trashed = mode === "trash";
   const barRef = useRef<HTMLDivElement>(null);
+  const [density, setDensity] = useState<BatchDensity>("full");
+  const densityRef = useRef<BatchDensity>("full");
+  const [audiobookIds, setAudiobookIds] = useState<AudiobookBatchTarget[] | null>(null);
   const [guideConfirm, setGuideConfirm] = useState(false);
   /** The AI labelling sheet. Its ids are frozen when it opens: a reader who
    *  ticks another book behind the dialog is not asking for a second model
@@ -137,6 +160,9 @@ export function ShelfBatchBar({
    *  打开标志住 store，跨组件又不碰 effect 里的 setState。 */
   const reviewSheetOpen = useTagRun((s) => s.reviewSheetOpen);
   const reviewIds = useTagRun((s) => s.review?.ids);
+  const audiobookStopping = useAudiobookRun(
+    (s) => s.batch?.status === "stopping" || (s.run?.status === "stopping" && s.batch === null),
+  );
 
   /** Which books already have a cached guide, so the confirm dialog can skip
    *  them out of the queue and out of the token estimate. Refetched on open:
@@ -164,7 +190,7 @@ export function ShelfBatchBar({
   const inFlight = run !== null && run.status !== "done";
 
   /**
-   * Where the bar belongs, horizontally.
+   * Where the bar belongs, horizontally, and which actions fit there.
    *
    * Not a style preference: an absolutely positioned box with a `left` and no
    * `right` is shrink-to-fit against the space between that `left` and the
@@ -175,10 +201,11 @@ export function ShelfBatchBar({
    * 已选 0 本 and 取消收藏 stacked vertically. Padding on a full-width wrapper
    * has no such ceiling, and `justify-center` inside it centres on the pane.
    *
-   * Written straight onto the element instead of into state: the sidebar
-   * animates its own width over ~340ms, so this tracks the spring frame by
-   * frame, and a re-render per frame is the one thing the shelf's windowed
-   * grid cannot afford.
+   * The gutters are written straight onto the wrapper instead of into state:
+   * the sidebar animates its own width over ~340ms, so this tracks the spring
+   * frame by frame, and a re-render per frame is the one thing the shelf's
+   * windowed grid cannot afford. Density is state, but only crosses a
+   * threshold twice during that animation — React bails out on the same value.
    *
    * `anchorRef.parentElement` is the page's own root, which is the pane's
    * content box — the pane carries no padding of its own.
@@ -192,16 +219,41 @@ export function ShelfBatchBar({
       const box = pane.getBoundingClientRect();
       bar.style.paddingLeft = `${box.left}px`;
       bar.style.paddingRight = `${window.innerWidth - box.right}px`;
+      const fullMin = scopeLabel ? FULL_BAR_WITH_SCOPE_MIN : FULL_BAR_MIN;
+      const next: BatchDensity =
+        box.width >= fullMin ? "full" : box.width >= COMPACT_BAR_MIN ? "compact" : "tight";
+      if (next !== densityRef.current) {
+        densityRef.current = next;
+        setDensity(next);
+      }
     };
     place();
     const observer = new ResizeObserver(place);
     observer.observe(pane);
     return () => observer.disconnect();
-  }, [selection.managing, anchorRef]);
+  }, [selection.managing, anchorRef, scopeLabel]);
+
+  const shortScopeLabel = scopeLabel?.replace(/^当前范围：/, "范围：") ?? null;
 
   const openGuideConfirm = () => {
     void cached.refetch();
     setGuideConfirm(true);
+  };
+
+  // The bar and the overflow menu are two faces of the same commands. Every
+  // sheet freezes its ids at the click that opens it, so a book ticked behind
+  // the sheet cannot join a batch whose scope was already shown to the reader.
+  const openExport = () => {
+    setExportKind("originals");
+    setExportPassword("");
+    setExportIncludeAi(false);
+    setExportIds(selection.selectedBooks.map((book) => book.id));
+  };
+  const openAudiobook = () =>
+    setAudiobookIds(selection.selectedBooks.map((book) => ({ id: book.id, title: book.title })));
+  const openKindle = () => {
+    setKindleSummary(null);
+    setKindleIds(selection.selectedBooks.map((book) => book.id));
   };
 
   const pickExportKind = (next: BatchExportKind) => {
@@ -301,8 +353,9 @@ export function ShelfBatchBar({
                 // book covers, and a 7.5%-white fill let bright art read
                 // through the labels. `glass-liquid` keeps the blur, the lit
                 // rim and the specular while giving the text a darker bed.
-                className="glass-liquid pointer-events-auto flex items-center gap-1.5 rounded-2xl p-2 pl-4 whitespace-nowrap [--liquid-density:92%]"
+                className="glass-liquid pointer-events-auto flex max-w-full items-center gap-1.5 rounded-2xl p-2 pl-4 whitespace-nowrap [--liquid-density:92%]"
                 data-batch-bar
+                data-density={density}
               >
                 <span className="text-text-1 mr-1 text-sm whitespace-nowrap">
                   已选{" "}
@@ -317,12 +370,15 @@ export function ShelfBatchBar({
                   </motion.span>{" "}
                   本
                 </span>
-                {scopeLabel && (
+                {scopeLabel && density !== "tight" && (
                   <span
-                    className="text-text-3 max-w-[220px] truncate text-[11px]"
+                    className={cn(
+                      "text-text-3 truncate text-[11px]",
+                      density === "full" ? "max-w-[220px]" : "max-w-[120px]",
+                    )}
                     title={scopeLabel}
                   >
-                    {scopeLabel}
+                    {density === "full" ? scopeLabel : shortScopeLabel}
                   </span>
                 )}
                 <GlassButton
@@ -355,114 +411,194 @@ export function ShelfBatchBar({
                   </>
                 ) : (
                   <>
-                    <GlassButton
-                      size="sm"
-                      variant="subtle"
-                      disabled={selection.count === 0}
-                      onClick={selection.requestTags}
-                    >
-                      <Tag size={13} /> 打标签
-                    </GlassButton>
-                    {/* Beside 打标签: the same question — what is this book
-                        about — answered by a model instead of by the reader.
-                        Still the reader's call: nothing is written until the
-                        preview is confirmed. */}
-                    <GlassButton
-                      size="sm"
-                      variant="subtle"
-                      disabled={selection.count === 0 || !isDesktopRuntime}
-                      onClick={() => setTagIds(selection.selectedBooks.map((book) => book.id))}
-                    >
-                      <Sparkle size={13} /> AI 标签
-                    </GlassButton>
-                    {/* Beside 打标签: the same question — "what does this
-                        book say about itself" — answered by a catalogue
-                        instead of by the reader. */}
-                    <GlassButton
-                      size="sm"
-                      variant="subtle"
-                      // Enabled in the demo build too: it serves canned
-                      // proposals, which is what lets a browser test open this
-                      // sheet at all.
-                      // A run keeps going after the dialog is closed, so the bar
-                      // has to say so — otherwise the reader closes it, sees
-                      // nothing happening, and starts a second one.
-                      disabled={
-                        !fillRun.running &&
-                        (selection.count === 0 || (!isDesktopRuntime && !demoEnabled()))
-                      }
-                      onClick={() => setFillIds(selection.selectedBooks.map((book) => book.id))}
-                    >
-                      <MagicWand size={13} />
-                      {fillRun.running ? `补全中 ${fillRun.done}/${fillRun.total}` : "补全信息"}
-                    </GlassButton>
-                    <GlassButton
-                      size="sm"
-                      variant="subtle"
-                      disabled={selection.count === 0 || busy.favorite}
-                      onClick={() => selection.favorite(true)}
-                    >
-                      <Star size={13} /> 收藏
-                    </GlassButton>
-                    <GlassButton
-                      size="sm"
-                      variant="subtle"
-                      disabled={selection.count === 0 || busy.favorite}
-                      onClick={() => selection.favorite(false)}
-                    >
-                      取消收藏
-                    </GlassButton>
-                    <GlassButton
-                      size="sm"
-                      variant="subtle"
-                      disabled={selection.count === 0 || inFlight || !isDesktopRuntime}
-                      onClick={openGuideConfirm}
-                    >
-                      {/* Same mark as the reader's AI 导读 button. */}
-                      <Sparkle size={13} /> 生成导读
-                    </GlassButton>
-                    {isDesktopRuntime && (
-                      <GlassIconButton
-                        size="sm"
-                        variant="subtle"
-                        label="导出"
-                        title="批量导出"
-                        disabled={selection.count === 0}
-                        onClick={() => {
-                          setExportKind("originals");
-                          setExportPassword("");
-                          setExportIncludeAi(false);
-                          setExportIds(selection.selectedBooks.map((book) => book.id));
-                        }}
-                      >
-                        <Export size={13} />
-                      </GlassIconButton>
-                    )}
-                    {isDesktopRuntime && (
-                      <Suspense fallback={<span aria-hidden className="h-7 w-7 shrink-0" />}>
-                        <AudiobookBatchLauncher
-                          books={selection.selectedBooks.map((book) => ({
-                            id: book.id,
-                            title: book.title,
-                          }))}
+                    {/* Full pane: every action stays one click away. */}
+                    {density === "full" && (
+                      <>
+                        <GlassButton
+                          size="sm"
+                          variant="subtle"
                           disabled={selection.count === 0}
-                        />
-                      </Suspense>
+                          onClick={selection.requestTags}
+                        >
+                          <Tag size={13} /> 打标签
+                        </GlassButton>
+                        {/* Beside 打标签: the same question — what is this book
+                            about — answered by a model instead of by the reader.
+                            Still the reader's call: nothing is written until the
+                            preview is confirmed. */}
+                        <GlassButton
+                          size="sm"
+                          variant="subtle"
+                          disabled={selection.count === 0 || !isDesktopRuntime}
+                          onClick={() => setTagIds(selection.selectedBooks.map((book) => book.id))}
+                        >
+                          <Sparkle size={13} /> AI 标签
+                        </GlassButton>
+                        {/* Beside 打标签: the same question — "what does this
+                            book say about itself" — answered by a catalogue
+                            instead of by the reader. */}
+                        <GlassButton
+                          size="sm"
+                          variant="subtle"
+                          // Enabled in the demo build too: it serves canned
+                          // proposals, which is what lets a browser test open
+                          // this sheet at all. A run keeps going after the
+                          // dialog is closed, so the bar has to say so —
+                          // otherwise the reader closes it, sees nothing
+                          // happening, and starts a second one.
+                          disabled={
+                            !fillRun.running &&
+                            (selection.count === 0 || (!isDesktopRuntime && !demoEnabled()))
+                          }
+                          onClick={() => setFillIds(selection.selectedBooks.map((book) => book.id))}
+                        >
+                          <MagicWand size={13} />
+                          {fillRun.running ? `补全中 ${fillRun.done}/${fillRun.total}` : "补全信息"}
+                        </GlassButton>
+                        <GlassButton
+                          size="sm"
+                          variant="subtle"
+                          disabled={selection.count === 0 || busy.favorite}
+                          onClick={() => selection.favorite(true)}
+                        >
+                          <Star size={13} /> 收藏
+                        </GlassButton>
+                        <GlassButton
+                          size="sm"
+                          variant="subtle"
+                          disabled={selection.count === 0 || busy.favorite}
+                          onClick={() => selection.favorite(false)}
+                        >
+                          取消收藏
+                        </GlassButton>
+                        <GlassButton
+                          size="sm"
+                          variant="subtle"
+                          disabled={selection.count === 0 || inFlight || !isDesktopRuntime}
+                          onClick={openGuideConfirm}
+                        >
+                          {/* Same mark as the reader's AI 导读 button. */}
+                          <Sparkle size={13} /> 生成导读
+                        </GlassButton>
+                        {isDesktopRuntime && (
+                          <GlassIconButton
+                            size="sm"
+                            variant="subtle"
+                            label="导出"
+                            title="批量导出"
+                            disabled={selection.count === 0}
+                            onClick={openExport}
+                          >
+                            <Export size={13} />
+                          </GlassIconButton>
+                        )}
+                        {isDesktopRuntime && (
+                          <GlassIconButton
+                            size="sm"
+                            variant="subtle"
+                            label="有声书"
+                            title="批量导出有声书"
+                            disabled={selection.count === 0 || audiobookStopping}
+                            onClick={openAudiobook}
+                          >
+                            <SpeakerHigh size={13} />
+                          </GlassIconButton>
+                        )}
+                        {isDesktopRuntime && (
+                          <GlassIconButton
+                            size="sm"
+                            variant="subtle"
+                            label="发送到 Kindle"
+                            title="批量发送到 Kindle"
+                            disabled={selection.count === 0 || kindleBatch.isPending}
+                            onClick={openKindle}
+                          >
+                            <PaperPlaneTilt size={13} />
+                          </GlassIconButton>
+                        )}
+                      </>
                     )}
-                    {isDesktopRuntime && (
-                      <GlassIconButton
-                        size="sm"
-                        variant="subtle"
-                        label="发送到 Kindle"
-                        title="批量发送到 Kindle"
-                        disabled={selection.count === 0 || kindleBatch.isPending}
-                        onClick={() => {
-                          setKindleSummary(null);
-                          setKindleIds(selection.selectedBooks.map((book) => book.id));
-                        }}
+                    {/* Narrow pane: one upward menu with the same commands.
+                        Nothing is a second layer — each row either runs its
+                        action or opens the same sheet the button did. */}
+                    {density !== "full" && (
+                      <GlassMenu
+                        label="更多批量操作"
+                        placement="up"
+                        align="right"
+                        widthClass="w-56"
+                        panelClassName="glass-liquid shadow-panel p-1 [--liquid-density:92%]"
+                        trigger={
+                          <GlassButton size="sm" variant="subtle" title="更多批量操作">
+                            <DotsThreeVertical size={13} /> 更多
+                          </GlassButton>
+                        }
                       >
-                        <PaperPlaneTilt size={13} />
-                      </GlassIconButton>
+                        <GlassMenuItem
+                          icon={<Tag size={14} />}
+                          label="打标签"
+                          disabled={selection.count === 0}
+                          onClick={selection.requestTags}
+                        />
+                        <GlassMenuItem
+                          icon={<Sparkle size={14} />}
+                          label="AI 标签"
+                          disabled={selection.count === 0 || !isDesktopRuntime}
+                          onClick={() => setTagIds(selection.selectedBooks.map((book) => book.id))}
+                        />
+                        <GlassMenuItem
+                          icon={<MagicWand size={14} />}
+                          label={
+                            fillRun.running ? `补全中 ${fillRun.done}/${fillRun.total}` : "补全信息"
+                          }
+                          disabled={
+                            !fillRun.running &&
+                            (selection.count === 0 || (!isDesktopRuntime && !demoEnabled()))
+                          }
+                          onClick={() => setFillIds(selection.selectedBooks.map((book) => book.id))}
+                        />
+                        <GlassMenuItem
+                          icon={<Star size={14} />}
+                          label="收藏"
+                          disabled={selection.count === 0 || busy.favorite}
+                          onClick={() => selection.favorite(true)}
+                        />
+                        <GlassMenuItem
+                          icon={<Star size={14} weight="duotone" />}
+                          label="取消收藏"
+                          disabled={selection.count === 0 || busy.favorite}
+                          onClick={() => selection.favorite(false)}
+                        />
+                        <GlassMenuItem
+                          icon={<Sparkle size={14} weight="duotone" />}
+                          label="生成导读"
+                          disabled={selection.count === 0 || inFlight || !isDesktopRuntime}
+                          onClick={openGuideConfirm}
+                        />
+                        {isDesktopRuntime && (
+                          <>
+                            <div aria-hidden="true" className="bg-hairline mx-2 my-1 h-px" />
+                            <GlassMenuItem
+                              icon={<Export size={14} />}
+                              label="导出"
+                              disabled={selection.count === 0}
+                              onClick={openExport}
+                            />
+                            <GlassMenuItem
+                              icon={<SpeakerHigh size={14} />}
+                              label="有声书"
+                              disabled={selection.count === 0 || audiobookStopping}
+                              onClick={openAudiobook}
+                            />
+                            <GlassMenuItem
+                              icon={<PaperPlaneTilt size={14} />}
+                              label="发送到 Kindle"
+                              disabled={selection.count === 0 || kindleBatch.isPending}
+                              onClick={openKindle}
+                            />
+                          </>
+                        )}
+                      </GlassMenu>
                     )}
                     <GlassButton
                       size="sm"
@@ -546,6 +682,13 @@ export function ShelfBatchBar({
           subscribing here would drag the whole run store into the first paint. */}
       <Suspense fallback={null}>
         <AudiobookBatchSheet />
+      </Suspense>
+      <Suspense fallback={null}>
+        <AudiobookBatchDialog
+          open={audiobookIds !== null}
+          books={audiobookIds ?? []}
+          onClose={() => setAudiobookIds(null)}
+        />
       </Suspense>
 
       {/* Batch AI guides: confirm (with the token estimate), then hand the run

@@ -176,6 +176,57 @@ test("shelf layout switches between grid and list", async ({ page }) => {
   expect(restoredWidth).toBeGreaterThan(100);
 });
 
+/**
+ * The scope chip made the full bar wider than the pane with the sidebar open.
+ * Fold first, then measure: this test would have failed on the old one-line bar
+ * at 1080 with a filter applied, and it also pins the way back to full when the
+ * pane grows again. The box is measured against the pane, not the window — the
+ * window-centred bar was the previous bug.
+ */
+test("batch bar folds secondary actions before it outgrows the pane", async ({ page }) => {
+  await page.setViewportSize({ width: 1080, height: 800 });
+  await page.goto("/?demo=1");
+  await page.getByRole("button", { name: "筛选" }).click();
+  const panel = page.getByRole("menu", { name: "筛选书库" });
+  await panel.getByRole("menuitemcheckbox", { name: /TXT/ }).click();
+  await page.keyboard.press("Escape");
+
+  await page.getByRole("button", { name: "选择", exact: true }).click();
+  const bar = page.locator("[data-batch-bar]");
+  await expect(bar).toHaveAttribute("data-density", "compact");
+  await expect(bar).toContainText(/范围：格式/);
+
+  const pane = (await page.locator("[data-shelf-scroller]").locator("xpath=..").boundingBox())!;
+  const box = (await bar.boundingBox())!;
+  expect(box.x).toBeGreaterThanOrEqual(pane.x - 1);
+  expect(box.x + box.width).toBeLessThanOrEqual(pane.x + pane.width + 1);
+
+  // The high-priority actions never leave the bar; the secondary ones are one
+  // menu away rather than clipped outside the pane.
+  await expect(bar.getByRole("button", { name: "全选" })).toBeVisible();
+  await expect(bar.getByRole("button", { name: "删除" })).toBeVisible();
+  await expect(bar.getByRole("button", { name: "完成" })).toBeVisible();
+  await expect(bar.getByRole("button", { name: "打标签" })).toHaveCount(0);
+
+  await bar.getByRole("button", { name: "更多", exact: true }).click();
+  const menu = page.getByRole("menu", { name: "更多批量操作" });
+  await expect(menu).toBeVisible();
+  await expect(menu.getByRole("menuitem", { name: "打标签" })).toBeVisible();
+  await expect(menu.getByRole("menuitem", { name: "补全信息" })).toBeVisible();
+  // Escape would leave manage mode as well as close the menu (the global key
+  // handler owns Escape). Toggle the trigger so the mode stays up for the
+  // resize below.
+  await bar.getByRole("button", { name: "更多", exact: true }).click();
+  await expect(menu).toBeHidden();
+
+  // A wider pane restores the full row. The filter stays on, so the chip is
+  // still there — only the available width changed.
+  await page.setViewportSize({ width: 1440, height: 800 });
+  await expect(bar).toHaveAttribute("data-density", "full");
+  await expect(bar.getByRole("button", { name: "打标签" })).toBeVisible();
+  await expect(bar.getByRole("button", { name: "更多", exact: true })).toHaveCount(0);
+});
+
 test("list hover actions clear the format/size line", async ({ page }) => {
   await page.setViewportSize({ width: 1280, height: 800 });
   await page.goto("/?demo=1");
