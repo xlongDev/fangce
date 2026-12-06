@@ -1,4 +1,4 @@
-msrv = "1.90"
+msrv = "1.94"
 
 # Reading and parsing large books lives on the hot path: be loud about
 # allocations that hide inside iterators.

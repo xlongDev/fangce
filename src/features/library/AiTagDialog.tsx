@@ -83,10 +83,10 @@ export function AiTagDialog({
   const [editing, setEditing] = useState<Editing | null>(null);
   const editRef = useRef<HTMLInputElement>(null);
   // 只在切换到新的一格时全选，输入过程中不能反复 select 掉光标。
+  const editKey = editing ? `${editing.row}:${editing.tag}` : null;
   useEffect(() => {
-    if (editing) editRef.current?.select();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [editing?.row, editing?.tag]);
+    if (editKey) editRef.current?.select();
+  }, [editKey]);
 
   /** A ref, not state: the in-flight callback closed over the old `auto`, so
    *  `setAuto(false)` alone never reached it. Manual mode reads this ref. */
@@ -100,16 +100,13 @@ export function AiTagDialog({
     setHandoffState(next);
   };
   /** 已把哪一次 review 的建议灌进本地列表。换一轮（新对象）才重灌，避免
-   *  覆盖读者在审阅时做的修改。 */
-  const loadedReview = useRef<TagReview | null>(null);
+   *  覆盖读者在审阅时做的修改。在渲染期对齐：effect 里同步 setState 会多一轮。 */
+  const [loadedReview, setLoadedReview] = useState<TagReview | null>(null);
 
-  /**
-   * 后台循环跑完（或中途停止）后，把 store 里的建议搬进可编辑的本地列表。
-   * 没写库，所以书架不需要刷新；编辑只在本地，确认时才一次写入。
-   */
-  useEffect(() => {
-    if (!review || review.running || loadedReview.current === review) return;
-    loadedReview.current = review;
+  /** 后台循环跑完（或中途停止）后，把 store 里的建议搬进可编辑的本地列表。
+   *  没写库，所以书架不需要刷新；编辑只在本地，确认时才一次写入。 */
+  if (review && !review.running && review !== loadedReview) {
+    setLoadedReview(review);
     setRows(review.rows.map((r) => ({ ...r, on: true })));
     setRun({
       suggestions: review.rows,
@@ -118,12 +115,13 @@ export function AiTagDialog({
       failedBatches: review.failed,
     });
     setRemaining(0);
-    setError(review.error);
-    if (review.cancelled && review.rows.length === 0) {
-      // 一条都没攒下，也别让人对着空表发呆：说清楚为什么停了。
-      setError(review.error ?? "已停止，这一轮还没有生成出建议");
-    }
-  }, [review]);
+    // 一条都没攒下，也别让人对着空表发呆：说清楚为什么停了。
+    setError(
+      review.cancelled && review.rows.length === 0
+        ? (review.error ?? "已停止，这一轮还没有生成出建议")
+        : review.error,
+    );
+  }
 
   const stop = () => {
     stopRef.current = true;
@@ -132,7 +130,7 @@ export function AiTagDialog({
   };
 
   const startReview = () => {
-    loadedReview.current = null;
+    setLoadedReview(null);
     setRows(null);
     setRun(null);
     setError(null);
@@ -185,7 +183,7 @@ export function AiTagDialog({
             });
           } else if (target === "review") {
             // 在飞结果作为审阅的第一批攒进去，后续块按 bookId 跳过它们。
-            loadedReview.current = null;
+            setLoadedReview(null);
             setRows(null);
             setRun(null);
             setWritten(null);
@@ -277,7 +275,7 @@ export function AiTagDialog({
     setStopped(false);
     setEditing(null);
     setPage(0);
-    loadedReview.current = null;
+    setLoadedReview(null);
     onClose();
   };
 

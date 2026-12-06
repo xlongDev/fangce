@@ -920,8 +920,10 @@ async fn connect() -> Result<WebSocketStream<MaybeTlsStream<TcpStream>>, Attempt
     // is ever used — debug builds lose the invoke silently (the renderer waits
     // forever on a promise that is never answered), release builds abort the
     // process. Pin the default once; a second call is a no-op error we ignore.
+    // aws-lc-rs is the maintained provider: ring's was deprecated in rustls
+    // 0.23.48 for having no post-quantum key exchange.
     // ponytail: revisit if tokio-tungstenite ever grows an explicit-provider API.
-    let _ = rustls::crypto::ring::default_provider().install_default();
+    let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
     let addresses = lookup_host((WSS_HOST, 443)).await.map_err(|err| {
         // The resolver hands out EAI_AGAIN on a congested network; waiting is
         // the answer, while a 1s retry just asks the same failing resolver.

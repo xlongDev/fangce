@@ -100,9 +100,10 @@ export function AskAiPanel({
   const showUsage = settings?.showTokenUsage ?? true;
 
   const chat = useChatStream();
+  const { hydrate } = chat;
   const conversations = useAiConversations(bookId);
   const [conversationId, setConversationId] = useState<string | null>(null);
-  const loadConversation = useLoadAiConversation();
+  const { mutateAsync: loadConversation } = useLoadAiConversation();
   const createConversation = useCreateAiConversation();
   const appendMessage = useAppendAiMessage();
   const renameConversation = useRenameAiConversation();
@@ -173,15 +174,11 @@ export function AskAiPanel({
   };
 
   const open = async (id: string) => {
-    if (!id) {
-      startNew();
-      return;
-    }
     try {
-      const loaded = await loadConversation.mutateAsync(id);
+      const loaded = await loadConversation(id);
       setConversationId(id);
       rememberConversation(bookId, id);
-      chat.hydrate(loaded.messages.map(toTurn));
+      hydrate(loaded.messages.map(toTurn));
     } catch (error) {
       // A pointer to a conversation that no longer exists — deleted from
       // another window, or by a reset. Drop it rather than fail on every open.
@@ -206,9 +203,17 @@ export function AskAiPanel({
     restored.current = true;
     const remembered = rememberedConversation(bookId);
     if (!remembered) return;
-    void open(remembered);
-    // oxlint-disable-next-line react-hooks/exhaustive-deps
-  }, [bookId]);
+    void loadConversation(remembered)
+      .then((loaded) => {
+        setConversationId(remembered);
+        rememberConversation(bookId, remembered);
+        hydrate(loaded.messages.map(toTurn));
+      })
+      .catch((error: unknown) => {
+        forgetConversation(bookId);
+        showToast("error", String(error));
+      });
+  }, [bookId, hydrate, loadConversation]);
 
   const ask = async (question: string) => {
     const trimmed = question.trim();
@@ -351,7 +356,9 @@ export function AskAiPanel({
             value={conversationId ?? ""}
             onChange={(event) => {
               setRenaming(false);
-              void open(event.target.value);
+              const id = event.target.value;
+              if (id) void open(id);
+              else startNew();
             }}
             aria-label="对话"
             className="min-w-0 flex-1"

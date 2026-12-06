@@ -461,8 +461,7 @@ fn install_tray(app: &tauri::App) -> tauri::Result<()> {
     let icon = tauri::image::Image::from_bytes(include_bytes!("../icons/trayTemplate.png"))?;
 
     TrayIconBuilder::with_id("fangce")
-        .icon(icon)
-        .icon_as_template(true)
+        .icon_templated(icon)
         .tooltip("方册")
         .menu(&menu)
         .show_menu_on_left_click(true)
