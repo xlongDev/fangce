@@ -88,9 +88,10 @@ export const commands = {
   /**
    *  `ai.digest` — streams a reading guide for one book.
    *
-   *  The cache is consulted first, and a hit is replayed as a single delta: the
-   *  panel then has exactly one code path whether or not a guide already existed.
-   *  `refresh` skips the cache and writes a new one over the old.
+   *  The cache is consulted before the model config, and a hit is replayed as a
+   *  single delta: the panel then has exactly one code path whether or not a guide
+   *  already existed, and a guide already on disk stays readable after the Key is
+   *  removed. `refresh` skips the cache and writes a new one over the old.
    *
    *  Only a complete answer is cached. A stream that failed half way through is
    *  left out, so the next open regenerates instead of showing the stump forever.

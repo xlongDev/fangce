@@ -677,9 +677,10 @@ pub(crate) async fn run_stream(
 
 /// `ai.digest` — streams a reading guide for one book.
 ///
-/// The cache is consulted first, and a hit is replayed as a single delta: the
-/// panel then has exactly one code path whether or not a guide already existed.
-/// `refresh` skips the cache and writes a new one over the old.
+/// The cache is consulted before the model config, and a hit is replayed as a
+/// single delta: the panel then has exactly one code path whether or not a guide
+/// already existed, and a guide already on disk stays readable after the Key is
+/// removed. `refresh` skips the cache and writes a new one over the old.
 ///
 /// Only a complete answer is cached. A stream that failed half way through is
 /// left out, so the next open regenerates instead of showing the stump forever.
@@ -692,14 +693,14 @@ pub async fn ai_digest(
     book_id: String,
     refresh: bool,
 ) -> AppResult<()> {
-    let config = crate::ai::config(&state.library)?;
-    if !is_ready(&config) {
-        return Err(AppError::InvalidArgument(NOT_CONFIGURED.into()));
-    }
-
     if !refresh && let Some(cached) = state.library.with(|conn| guide::cached(conn, &book_id))? {
         replay(&app, &request_id, cached);
         return Ok(());
+    }
+
+    let config = crate::ai::config(&state.library)?;
+    if !is_ready(&config) {
+        return Err(AppError::InvalidArgument(NOT_CONFIGURED.into()));
     }
 
     let material = state.library.with(|conn| guide::material(conn, &book_id))?;
