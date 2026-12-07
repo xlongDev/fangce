@@ -580,6 +580,11 @@ export function demoAnnotationDelete(id: string): void {
  *  model. Only highlights that still have no note get one. */
 const DEMO_DRAFTS = ["防御本身，而不是疾病：值得回头看", "近因与远因：换个问法会找到什么"];
 
+/** The field's 「AI 写一句」 in a browser: a canned sentence, no model. */
+export function demoNoteDraftOne(_quote: string): string {
+  return DEMO_DRAFTS[0] ?? "值得回头再看一遍。";
+}
+
 export function demoNoteDrafts(ids: string[]): AiNoteRun {
   const suggestions = ids
     .map((id) => demoAnnotations.find((entry) => entry.id === id))

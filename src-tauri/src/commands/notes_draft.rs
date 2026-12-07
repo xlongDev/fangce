@@ -74,6 +74,25 @@ pub fn notes_draft_apply(state: State<'_, AppState>, items: Vec<AiNoteDraft>) ->
     note_draft::apply(&state.library, &items)
 }
 
+/// `notes.draftOne` — a draft for one passage the reader is writing about.
+/// The passage has no id yet, so this takes the text itself and returns a
+/// string. No row is touched: the note field is filled in and the reader's own
+/// 保存 is what eventually writes it.
+#[tauri::command]
+#[specta::specta]
+pub async fn notes_draft_one(state: State<'_, AppState>, quote: String) -> AppResult<String> {
+    let quote = quote.trim();
+    if quote.is_empty() {
+        return Err(AppError::InvalidArgument("先划一段文字再让 AI 写笔记".into()));
+    }
+    let config = crate::ai::config(&state.library)?;
+    if !is_ready(&config) {
+        return Err(AppError::InvalidArgument(super::ai::NOT_CONFIGURED.into()));
+    }
+    let client = super::ai::client()?;
+    note_draft::suggest_one(&client, &config, quote).await
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

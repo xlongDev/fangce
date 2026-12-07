@@ -1,6 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 
-import { demoEnabled, demoNoteDraftApply, demoNoteDrafts } from "@/lib/demo";
+import { demoEnabled, demoNoteDraftApply, demoNoteDraftOne, demoNoteDrafts } from "@/lib/demo";
 import { ipc, isDesktopRuntime } from "@/lib/ipc";
 import type { AiNoteDraft, AiNoteRun } from "@/types/ipc";
 
@@ -11,6 +11,15 @@ const demo = !isDesktopRuntime && demoEnabled();
 export function useSuggestNoteDrafts() {
   return useMutation<AiNoteRun, Error, string[]>({
     mutationFn: (ids) => (demo ? Promise.resolve(demoNoteDrafts(ids)) : ipc.notesDraftSuggest(ids)),
+  });
+}
+
+/** One draft for the passage under an open note field. The field is filled in;
+ *  nothing is written until the reader's own 保存 commits it. */
+export function useSuggestNoteDraftOne() {
+  return useMutation<string, Error, string>({
+    mutationFn: (quote) =>
+      demo ? Promise.resolve(demoNoteDraftOne(quote)) : ipc.notesDraftOne(quote),
   });
 }
 

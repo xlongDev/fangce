@@ -98,6 +98,7 @@ import {
   useUpdateAnnotation,
 } from "@/hooks/useAnnotations";
 import { useBookmarks, useCreateBookmark, useDeleteBookmark } from "@/hooks/useBookmarks";
+import { useSuggestNoteDraftOne } from "@/hooks/useAiNotes";
 import { useElementHeight } from "@/hooks/useElementHeight";
 import { usePageIsNight, useReadingSurface } from "@/hooks/useReadingSurface";
 import { useFonts } from "@/hooks/useFonts";
@@ -347,6 +348,10 @@ export function ReaderView({
   const updateAnnotation = useUpdateAnnotation(bookId);
   const anchorAnnotation = useAnchorAnnotation(bookId);
   const setAnnotationNote = useSetAnnotationNote(bookId);
+  // One draft for the passage under the note field. `mutateAsync` lets the
+  // toolbar await it and fill the field; the global MutationCache.onError
+  // reports failures, and nothing is written until the reader saves.
+  const suggestNoteDraft = useSuggestNoteDraftOne();
   const bookmarksQuery = useBookmarks(bookId);
   const createBookmark = useCreateBookmark(bookId);
   const deleteBookmark = useDeleteBookmark(bookId);
@@ -2898,6 +2903,10 @@ export function ReaderView({
                     restyleHighlight(pendingAnnotation.id, color, style);
                   },
                   onNote: noteOnSelection,
+                  onAiNote: () => {
+                    if (!pending) return Promise.reject(new Error("没有选中的文字"));
+                    return suggestNoteDraft.mutateAsync(pending.range.text);
+                  },
                   onDelete: () => {
                     if (!pendingAnnotation) return;
                     deleteAnnotation.mutate(pendingAnnotation.id);

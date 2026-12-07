@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { render, screen } from "@testing-library/react";
+import { act, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 
 import type { Annotation } from "@/types/ipc";
@@ -25,7 +25,12 @@ function highlight(note: string | null = null): Annotation {
 }
 
 /** The props a fresh selection hands the toolbar. */
-function toolbarProps(annotation: Annotation | null, onNote = vi.fn(), onHighlight = vi.fn()) {
+function toolbarProps(
+  annotation: Annotation | null,
+  onNote = vi.fn(),
+  onHighlight = vi.fn(),
+  onAiNote = vi.fn(() => Promise.resolve("模型给的草稿")),
+) {
   return {
     x: 400,
     y: 400,
@@ -41,22 +46,35 @@ function toolbarProps(annotation: Annotation | null, onNote = vi.fn(), onHighlig
     onHighlight,
     onRestyle: vi.fn(),
     onNote,
+    onAiNote,
     onDelete: vi.fn(),
     onClose: vi.fn(),
   };
 }
 
 /** Renders the toolbar and hands back the note spy. */
-function setup(annotation: Annotation | null = null) {
+function setup(
+  annotation: Annotation | null = null,
+  onAiNote = vi.fn(() => Promise.resolve("模型给的草稿")),
+) {
   const onNote = vi.fn();
   const onHighlight = vi.fn();
-  render(<SelectionToolbar {...toolbarProps(annotation, onNote, onHighlight)} />);
-  return { onNote };
+  render(<SelectionToolbar {...toolbarProps(annotation, onNote, onHighlight, onAiNote)} />);
+  return { onNote, onAiNote };
 }
 
 const field = () => screen.getByRole("textbox", { name: "笔记" });
 const openField = async (user: ReturnType<typeof userEvent.setup>) =>
   user.click(screen.getByRole("button", { name: "记笔记" }));
+
+/** A promise the test resolves by hand, so a late AI answer can be simulated. */
+function deferred<T>() {
+  let answer: ((value: T) => void) | undefined;
+  const promise = new Promise<T>((resolve) => {
+    answer = resolve;
+  });
+  return { promise, answer: (value: T) => answer?.(value) };
+}
 
 describe("SelectionToolbar note field", () => {
   it("stays closed until asked for", () => {
@@ -249,6 +267,70 @@ describe("SelectionToolbar note actions", () => {
     setup(highlight(null));
     await openField(user);
     expect(screen.queryByRole("button", { name: "删除笔记" })).not.toBeInTheDocument();
+  });
+});
+
+/**
+ * 「AI 写一句」fills the field with a suggestion. It never calls `onNote`:
+ * the reader still has to save, exactly as if they had typed it themselves.
+ */
+describe("SelectionToolbar AI draft", () => {
+  it("is off while the field already has words", async () => {
+    const user = userEvent.setup();
+    setup(highlight("第三章埋了伏笔"));
+    await openField(user);
+    expect(screen.getByRole("button", { name: "AI 写一句" })).toBeDisabled();
+  });
+
+  it("fills an empty field without writing anything", async () => {
+    const user = userEvent.setup();
+    const onAiNote = vi.fn(() => Promise.resolve("一句草稿"));
+    const { onNote } = setup(null, onAiNote);
+    await openField(user);
+    await user.click(screen.getByRole("button", { name: "AI 写一句" }));
+
+    await waitFor(() => expect(field()).toHaveValue("一句草稿"));
+    expect(onAiNote).toHaveBeenCalledTimes(1);
+    expect(onNote).not.toHaveBeenCalled();
+  });
+
+  it("writes the AI draft on 保存, not on generation", async () => {
+    const user = userEvent.setup();
+    const onAiNote = vi.fn(() => Promise.resolve("AI 起的头"));
+    const { onNote } = setup(null, onAiNote);
+    await openField(user);
+    await user.click(screen.getByRole("button", { name: "AI 写一句" }));
+    await waitFor(() => expect(field()).toHaveValue("AI 起的头"));
+    expect(onNote).not.toHaveBeenCalled();
+
+    await user.click(screen.getByRole("button", { name: "保存笔记" }));
+    expect(onNote).toHaveBeenCalledTimes(1);
+    expect(onNote).toHaveBeenCalledWith("AI 起的头");
+  });
+
+  it("drops a late answer when the passage changed while it was thinking", async () => {
+    const user = userEvent.setup();
+    const pending = deferred<string>();
+    const onAiNote = vi.fn(() => pending.promise);
+    const onNote = vi.fn();
+    const { rerender } = render(
+      <SelectionToolbar {...toolbarProps(null, onNote, vi.fn(), onAiNote)} />,
+    );
+    await openField(user);
+    await user.click(screen.getByRole("button", { name: "AI 写一句" }));
+    expect(screen.getByRole("button", { name: "AI 写一句" })).toBeDisabled();
+
+    // Same panel, new passage — the field closes and the old answer is stale.
+    rerender(
+      <SelectionToolbar
+        {...toolbarProps(null, onNote, vi.fn(), onAiNote)}
+        selectionKey="s:0:40:60"
+      />,
+    );
+    await act(async () => pending.answer("上一段的草稿"));
+
+    expect(screen.queryByRole("textbox", { name: "笔记" })).not.toBeInTheDocument();
+    expect(onNote).not.toHaveBeenCalled();
   });
 });
 

@@ -3,6 +3,7 @@ import {
   ArrowSquareOut,
   BookOpenText,
   Check,
+  CircleNotch,
   CopySimple,
   Eraser,
   GlobeHemisphereWest,
@@ -87,6 +88,9 @@ type Props = {
   /** Writes — or clears, with `null` — the reader's note on the selection. A
    *  bare selection gets a highlight created behind it (see `ReaderPage`). */
   onNote: (note: string | null) => void;
+  /** Asks the model for one draft sentence on the selected passage. Fills the
+   *  field only; the reader's own 保存 is still what writes it. */
+  onAiNote: () => Promise<string>;
   onDelete: () => void;
   onClose: () => void;
 };
@@ -185,6 +189,7 @@ export function SelectionToolbar({
   onHighlight,
   onRestyle,
   onNote,
+  onAiNote,
   onDelete,
   onClose,
   selectionKey,
@@ -207,7 +212,14 @@ export function SelectionToolbar({
   // rewinds, so the blur that closing triggers must not commit what it just
   // threw away.
   const [draft, setDraft] = useState<string | null>(null);
+  const [aiPending, setAiPending] = useState(false);
   const rewound = useRef(false);
+  /** Which passage an in-flight AI draft belongs to. A late answer must not
+   *  land on the passage the reader selected while it was thinking. */
+  const aiFor = useRef(selectionKey);
+  /** Set when an AI answer is about to land, so the caret effect knows to
+   *  move to the end of text React has not rendered yet at call time. */
+  const aiFilled = useRef(false);
   const field = useRef<HTMLTextAreaElement>(null);
   /** The panel itself — its measured height is what places it. */
   const panel = useRef<HTMLDivElement>(null);
@@ -236,7 +248,10 @@ export function SelectionToolbar({
     setSeenKey(selectionKey);
     // oxlint-disable-next-line react-hooks/refs -- the mark must exist before the commit
     if (draft !== null) rewound.current = true;
+    // oxlint-disable-next-line react-hooks/refs -- an answer already in flight must be stale before the next commit
+    aiFor.current = selectionKey;
     setDraft(null);
+    setAiPending(false);
   }
   const copiedTimer = useRef<number | null>(null);
   useEffect(
@@ -264,6 +279,20 @@ export function SelectionToolbar({
     el.setSelectionRange(end, end);
   }, [noting]);
 
+  // An AI answer lands in an already-open field, so the `noting` effect above
+  // does not re-run. Move the caret to the end of the fresh text here instead.
+  useEffect(() => {
+    if (!aiFilled.current) return;
+    aiFilled.current = false;
+    const el = field.current;
+    if (!el) return;
+    el.focus();
+    // The effect is keyed on the draft, so `draft` is the rendered text here —
+    // reading its length keeps the caret at the end of what just landed.
+    const end = draft?.length ?? 0;
+    el.setSelectionRange(end, end);
+  }, [draft]);
+
   /**
    * The one commit path: focus leaving the panel, its close button and
    * ⌘/Ctrl+Enter all land here. Esc deliberately does not — it closes
@@ -275,6 +304,28 @@ export function SelectionToolbar({
     const next = draft.trim();
     setDraft(null);
     if (next !== (annotation?.note ?? "").trim()) onNote(next === "" ? null : next);
+  };
+
+  /**
+   * Fills the field with one model sentence. The write is still the reader's
+   * — nothing here touches `onNote` — so this is a suggestion, not a save.
+   * `aiFor` is checked on return: the reader may have selected another passage
+   * while the model was thinking, and that answer belongs to the old words.
+   */
+  const askAiNote = async () => {
+    const key = selectionKey;
+    setAiPending(true);
+    try {
+      const note = await onAiNote();
+      if (aiFor.current !== key) return;
+      aiFilled.current = true;
+      setDraft(note);
+    } catch {
+      // The mutation's onError reports it; a failed draft just leaves the
+      // field as it was.
+    } finally {
+      if (aiFor.current === key) setAiPending(false);
+    }
   };
 
   const apply = (nextColor: string, nextStyle: AnnotationStyle) => {
@@ -353,7 +404,7 @@ export function SelectionToolbar({
       // Fixed like the old pill: the selection can sit inside a foliate
       // iframe's coordinate space, and the host window is the only frame both
       // rendering paths agree on.
-      className="glass-solid shadow-panel fixed z-40 flex flex-col gap-1 rounded-2xl p-1.5"
+      className="glass-liquid fixed z-40 flex flex-col gap-1 rounded-2xl p-1.5 [--liquid-density:98%] [--liquid-saturation:170%]"
       // `top` is deliberately absent: it depends on the measured height and is
       // written by the layout effect above.
       style={{ left, width }}
@@ -587,6 +638,20 @@ export function SelectionToolbar({
               onClick={() => setDraft("")}
             >
               <Eraser size={14} />
+            </NoteAction>
+            {/* Only on an empty field: the point is to start a note, not to
+                replace words the reader already wrote. */}
+            <NoteAction
+              label="AI 写一句"
+              text={aiPending ? "生成中" : "AI 写一句"}
+              disabled={aiPending || draft.trim() !== ""}
+              onClick={() => void askAiNote()}
+            >
+              {aiPending ? (
+                <CircleNotch size={14} className="animate-spin" />
+              ) : (
+                <Sparkle size={14} />
+              )}
             </NoteAction>
             {annotation?.note != null && (
               <NoteAction

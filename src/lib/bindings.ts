@@ -1273,6 +1273,14 @@ export const commands = {
   notesDraftApply: (items: AiNoteDraft[], options?: InvokeOptions) =>
     __TAURI_INVOKE<number>("notes_draft_apply", { items }, options),
   /**
+   *  `notes.draftOne` — a draft for one passage the reader is writing about.
+   *  The passage has no id yet, so this takes the text itself and returns a
+   *  string. No row is touched: the note field is filled in and the reader's own
+   *  保存 is what eventually writes it.
+   */
+  notesDraftOne: (quote: string, options?: InvokeOptions) =>
+    __TAURI_INVOKE<string>("notes_draft_one", { quote }, options),
+  /**
    *  `tts.edgeVoices` — every voice the service offers, plus the reader's own
    *  service when one is configured. The custom voice is an `EdgeVoice` too: the
    *  renderer's catalogue, picker and cache-invalidation rules then need no

@@ -643,6 +643,13 @@ button {
   }
 }
 
+[data-transparency="reduced"] .glass-liquid {
+  background-color: var(--surface-3) !important;
+  background-image: none !important;
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+}
+
 /* Reduced transparency turns the top-level material opaque and drops the blur,
    which is also the cheapest path on low-end GPUs. */
 @media (prefers-reduced-transparency: reduce) {

@@ -38,6 +38,16 @@ pub const PROMPT: &str = "\
 只输出一个 JSON 数组，不要代码块，不要解释，不要开场白；即使只有一条划线，也必须是数组。\
 每一项形如 {\"id\":\"<把该条前面的 id 原样抄过来，不要写成序号>\",\"note\":\"<一句话草稿>\"}。";
 
+/// 写笔记时就地起头的单条草稿。和上面的批量入口共用 parse 的容错，只是不
+/// 带 id —— 这段划线还没落库，本来就没有 id 可以给模型抄。
+pub const ONE_PROMPT: &str = "\
+下面是一位读者在书里划下的一段话。请写一句简短的中文笔记草稿，\
+帮他记下这段话值得回头看的地方：可以点出它在说什么，或者一个值得再想的问题。\
+只依据给出的原文，不推测书里没写的情节，不评价书的好坏，不替读者发表观点，\
+不要用「这句话说明」之类的模板开头。不超过 60 个字。
+
+只输出一个 JSON 对象，不要代码块，不要解释，不要开场白：{\"note\":\"<一句话草稿>\"}。";
+
 /// 一条建议，带着划线原文是为了预览里不用再查一次库。
 #[derive(specta::Type, Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -90,6 +100,13 @@ pub fn prompt_for(rows: &[Annotation]) -> String {
         out.push_str(&format!("   原文：{}\n", quote_of(row)));
     }
     out
+}
+
+/// The single-passage prompt, capped like the batch one so one long selection
+/// cannot eat the context window.
+pub fn prompt_for_text(quote: &str) -> String {
+    let short: String = quote.trim().chars().take(QUOTE_CHARS).collect();
+    format!("{ONE_PROMPT}\n\n--- 划线 ---\n{short}")
 }
 
 /// What one model answer is allowed to become: a trust boundary, not a
@@ -178,6 +195,43 @@ fn clean_note(note: &str) -> String {
         return note.chars().take(NOTE_CHARS).collect();
     }
     note.to_string()
+}
+
+/// The single-query shape: one JSON object, or a one-element array because
+/// models keep answering with the batch format out of habit. No id to match
+/// here — the passage has not been saved yet.
+pub fn parse_one(text: &str) -> Option<String> {
+    raw_drafts(text).into_iter().map(|item| clean_note(&item.note)).find(|note| !note.is_empty())
+}
+
+/// One passage, one call. Nothing is written: the caller fills the note field
+/// and the reader's own 保存 commits it through the normal path.
+pub async fn suggest_one(
+    client: &reqwest::Client,
+    config: &AiConfig,
+    quote: &str,
+) -> AppResult<String> {
+    let mut text = String::new();
+    chat::stream_chat(
+        client,
+        config,
+        vec![ChatMessage::new(Role::User, prompt_for_text(quote))],
+        None,
+        &mut |event| {
+            if let StreamEvent::Delta(delta) = event {
+                text.push_str(&delta);
+            }
+            true
+        },
+    )
+    .await?;
+
+    if crate::library::summary::looks_like_refusal(&text) {
+        return Err(AppError::Message(
+            "模型回答的不是笔记，换一个更擅长照格式输出的模型再试".into(),
+        ));
+    }
+    parse_one(&text).ok_or_else(|| AppError::Message("模型没有按笔记格式回答，再试一次".into()))
 }
 
 /// One batch of highlights, one model call.
@@ -369,6 +423,29 @@ mod tests {
         let conn = seeded();
         let rows = vec![row(&conn, "a1")];
         assert!(parse("好的，我帮你写一句笔记：这句话值得回头看。", &rows).is_empty());
+    }
+
+    #[test]
+    fn one_draft_accepts_the_object_and_the_array_shapes() {
+        assert_eq!(parse_one("{\"note\":\"值得回头看\"}").as_deref(), Some("值得回头看"));
+        assert_eq!(parse_one("[{\"note\":\"换个角度想\"}]").as_deref(), Some("换个角度想"));
+        assert_eq!(
+            parse_one("```json\n{\"draft\":\"包了一层\"}\n```").as_deref(),
+            Some("包了一层")
+        );
+        assert_eq!(parse_one("好的：{\"content\":\"带开场白\"}").as_deref(), Some("带开场白"));
+        assert_eq!(parse_one("   "), None);
+    }
+
+    #[test]
+    fn a_single_prompt_carries_the_quote_and_caps_it() {
+        let short = prompt_for_text("给岁月以文明");
+        assert!(short.contains("给岁月以文明"));
+        assert!(short.contains("{\"note\""));
+
+        let long = "啊".repeat(QUOTE_CHARS + 30);
+        let capped = prompt_for_text(&long);
+        assert!(!capped.contains(&"啊".repeat(QUOTE_CHARS + 1)), "超出上限的原文不进提示词");
     }
 
     #[test]
