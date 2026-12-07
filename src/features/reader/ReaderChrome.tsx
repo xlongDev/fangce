@@ -5,6 +5,7 @@ import {
   ArrowDown,
   ArrowLeft,
   ArrowsIn,
+  ArrowsLeftRight,
   ArrowsOut,
   BookmarkSimple,
   Books,
@@ -51,6 +52,7 @@ export type Panel =
   | "guide"
   | "graph"
   | "characters"
+  | "glossary"
   | "summary"
   | "toc"
   | "settings";
@@ -205,6 +207,14 @@ export function ReaderToolButtons({
         onClick={() => onTogglePanel("characters")}
       >
         <Users size={16} />
+      </GlassIconButton>
+      <GlassIconButton
+        label="译名表"
+        size="sm"
+        className={CHROME_BTN}
+        onClick={() => onTogglePanel("glossary")}
+      >
+        <ArrowsLeftRight size={16} />
       </GlassIconButton>
       {/* The assistant had no door of its own: it could only be opened by
           selecting text and picking 问 AI, so a reader who wanted to ask

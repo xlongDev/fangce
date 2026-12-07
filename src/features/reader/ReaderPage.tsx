@@ -436,6 +436,8 @@ export function ReaderView({
   const [lookup, setLookup] = useState<{
     kind: LookupKind;
     text: string;
+    /** Sentences around the selection, for translation disambiguation only. */
+    context: string;
     x: number;
     y: number;
   } | null>(null);
@@ -1839,7 +1841,13 @@ export function ReaderView({
   /** 词典 / 翻译 / 维基百科 popup anchored where the toolbar was. */
   const openLookup = (kind: LookupKind) => {
     if (!pending) return;
-    setLookup({ kind, text: pending.range.text.trim(), x: pending.x, y: pending.y });
+    setLookup({
+      kind,
+      text: pending.range.text.trim(),
+      context: pending.range.context ?? "",
+      x: pending.x,
+      y: pending.y,
+    });
     setPending(null);
   };
 
@@ -2922,6 +2930,7 @@ export function ReaderView({
               : null
           }
           lookup={lookup}
+          bookId={bookId}
           onLookupClose={() => setLookup(null)}
         />
       )}

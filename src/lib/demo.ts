@@ -576,6 +576,45 @@ export function demoAnnotationDelete(id: string): void {
   if (at >= 0) demoAnnotations.splice(at, 1);
 }
 
+/** Canned terminology so the glossary panel can be walked in a browser. */
+type DemoTerm = { source: string; target: string };
+let demoGlossaryRows: DemoTerm[] = [
+  { source: "防御", target: "defense" },
+  { source: "演化", target: "evolution" },
+  { source: "自然选择", target: "natural selection" },
+];
+
+export function demoGlossary(): DemoTerm[] {
+  return [...demoGlossaryRows];
+}
+
+export function demoGlossarySuggest(): DemoTerm[] {
+  return demoGlossaryRows.slice(0, 2);
+}
+
+export function demoGlossaryApply(terms: DemoTerm[]): number {
+  let written = 0;
+  for (const term of terms) {
+    if (!term.source.trim() || !term.target.trim()) continue;
+    const at = demoGlossaryRows.findIndex((row) => row.source === term.source);
+    if (at >= 0) demoGlossaryRows[at] = { ...term };
+    else demoGlossaryRows.push({ ...term });
+    written += 1;
+  }
+  demoGlossaryRows.sort((a, b) => a.source.localeCompare(b.source));
+  return written;
+}
+
+export function demoGlossarySet(source: string, target: string): DemoTerm[] {
+  demoGlossaryApply([{ source, target }]);
+  return demoGlossary();
+}
+
+export function demoGlossaryDelete(source: string): DemoTerm[] {
+  demoGlossaryRows = demoGlossaryRows.filter((row) => row.source !== source);
+  return demoGlossary();
+}
+
 /** Canned drafts, so the review sheet can be walked in a browser without a
  *  model. Only highlights that still have no note get one. */
 const DEMO_DRAFTS = ["防御本身，而不是疾病：值得回头看", "近因与远因：换个问法会找到什么"];

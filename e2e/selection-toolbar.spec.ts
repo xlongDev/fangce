@@ -339,6 +339,86 @@ test("a re-flow under an open toolbar re-anchors it instead of closing it", asyn
   ).toBeLessThanOrEqual(after.areaBottom);
 });
 
+/**
+ * Three consecutive frames with an identical box. The lookup body grows as
+ * its sources answer, and each growth re-runs the placement's layout effect —
+ * a single frame pair reads a panel that is still moving while the answer
+ * streams in. The popup has no entrance spring of its own beyond the shared
+ * one, so once it holds still for three frames it is done settling.
+ */
+async function lookupAtRest(page: Page) {
+  await page.evaluate(() => {
+    const slot = window as unknown as {
+      lookupRest?: { top: number; height: number };
+      lookupN?: number;
+    };
+    delete slot.lookupRest;
+    delete slot.lookupN;
+  });
+  await page.waitForFunction(
+    () => {
+      const el = document.querySelector("[data-lookup-panel]");
+      if (!el) return false;
+      const box = el.getBoundingClientRect();
+      const slot = window as unknown as {
+        lookupRest?: { top: number; height: number };
+        lookupN?: number;
+      };
+      const seen = slot.lookupRest;
+      slot.lookupRest = { top: box.top, height: box.height };
+      slot.lookupN =
+        seen && Math.abs(seen.top - box.top) < 0.5 && Math.abs(seen.height - box.height) < 0.5
+          ? (slot.lookupN ?? 0) + 1
+          : 0;
+      return slot.lookupN >= 2;
+    },
+    undefined,
+    { polling: "raf", timeout: 8000 },
+  );
+}
+
+test("the lookup popup stays inside the page near the foot and wears liquid glass", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1280, height: 500 });
+  await openBook(page);
+
+  const picked = await selectLowestParagraph(page);
+  expect(picked.ok, picked.ok ? "" : picked.why).toBe(true);
+  if (!picked.ok) return;
+  await panelSettled(page);
+
+  await page.getByRole("button", { name: "词典查询" }).click();
+  await page.waitForSelector("[data-lookup-panel]", { timeout: 5000 });
+  await lookupAtRest(page);
+
+  const box = await page.evaluate(() => {
+    const el = document.querySelector("[data-lookup-panel]");
+    const content = document.querySelector("[data-reading-content]");
+    if (!el || !content) return null;
+    const p = el.getBoundingClientRect();
+    const c = content.getBoundingClientRect();
+    return {
+      top: Math.round(p.top),
+      bottom: Math.round(p.bottom),
+      areaTop: Math.round(c.top),
+      areaBottom: Math.round(c.bottom),
+      liquid: el.classList.contains("glass-liquid"),
+    };
+  });
+  expect(box, "the lookup panel must be mounted").not.toBeNull();
+  if (!box) return;
+  expect(box.liquid, "all three lookups share the liquid material").toBe(true);
+  expect(
+    box.top,
+    `panel ${box.top}..${box.bottom}, area ${box.areaTop}..${box.areaBottom}`,
+  ).toBeGreaterThanOrEqual(box.areaTop);
+  expect(
+    box.bottom,
+    `panel ${box.top}..${box.bottom}, area ${box.areaTop}..${box.areaBottom}`,
+  ).toBeLessThanOrEqual(box.areaBottom);
+});
+
 test("a press on the panel's own controls does not count as leaving it", async ({ page }) => {
   await page.setViewportSize({ width: 1280, height: 820 });
   await openBook(page);

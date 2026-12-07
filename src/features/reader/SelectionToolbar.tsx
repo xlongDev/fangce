@@ -21,6 +21,7 @@ import { AnimatePresence, motion, useReducedMotion } from "motion/react";
 import { openUrl } from "@tauri-apps/plugin-opener";
 
 import { useAiChat, useAiConfig } from "@/hooks/useAi";
+import { useGlossary } from "@/hooks/useGlossary";
 import { ipc, isDesktopRuntime } from "@/lib/ipc";
 import { cn } from "@/lib/cn";
 import { activeReadingViewport } from "@/features/reader/readingViewport";
@@ -29,7 +30,7 @@ import type { WebDefinition } from "@/lib/bindings";
 import { AiSpeechButton } from "@/components/common/AiSpeechButton";
 import { AiSpeechText } from "@/components/common/AiSpeechText";
 import { OverlayPortal } from "@/components/glass/overlay";
-import type { Annotation, AnnotationStyle } from "@/types/ipc";
+import type { Annotation, AnnotationStyle, GlossaryTerm } from "@/types/ipc";
 import { HIGHLIGHT_COLORS } from "@/stores/reader";
 import { NoteAction } from "./AnnotationNote";
 import { inkWash } from "./selection";
@@ -717,8 +718,30 @@ export type LookupKind = "dict" | "translate" | "wiki";
 
 const DICT_PROMPT = (text: string) =>
   `解释下面的词或短语。若是外语，用简体中文给出音标、词性和释义，并附一个例句；若是中文，解释含义和常见用法。直接输出解释：\n\n${text}`;
-const TRANSLATE_PROMPT = (text: string) =>
-  `把下面的文本翻译成简体中文（若原文已是中文，则翻译成英文）。只输出译文：\n\n${text}`;
+/** Only pairs that occur in the passage or its context are sent: a long
+ *  glossary stated in full would dilute the instruction rather than help. */
+export function relevantTerms(terms: GlossaryTerm[], haystack: string): GlossaryTerm[] {
+  const found = terms
+    .filter((term) => term.source.trim() !== "" && haystack.includes(term.source))
+    .toSorted((a, b) => Array.from(b.source).length - Array.from(a.source).length);
+  let used = 0;
+  const out: GlossaryTerm[] = [];
+  for (const term of found) {
+    const cost = Array.from(term.source).length + Array.from(term.target).length + 3;
+    if (out.length >= 20 || used + cost > 800) break;
+    used += cost;
+    out.push(term);
+  }
+  return out;
+}
+
+export const TRANSLATE_PROMPT = (text: string, context: string, terms: GlossaryTerm[]) =>
+  `把下面的文本翻译成简体中文（若原文已是中文，则翻译成英文）。只输出译文。\n` +
+  (context ? `上下文仅用于消歧，不要翻译：\n${context}\n\n` : "") +
+  (terms.length
+    ? `以下专名必须按给定译法翻译，不要改写：\n${terms.map((term) => `${term.source}→${term.target}`).join("；")}\n\n`
+    : "") +
+  `待翻译：\n${text}`;
 
 /** Renders the backend error the way a reader can act on it. */
 function friendlyAiError(error: string): string {
@@ -730,41 +753,68 @@ function friendlyAiError(error: string): string {
 export function QuickLookup({
   kind,
   text,
+  context,
+  bookId,
   x,
   y,
   onClose,
 }: {
   kind: LookupKind;
   text: string;
+  /** Sentences around the selection; only the translate path uses it. */
+  context?: string;
+  /** Which book's terminology to honour. */
+  bookId: string;
   x: number;
   y: number;
   onClose: () => void;
 }) {
   if (kind === "wiki") return <WikiLookup text={text} x={x} y={y} onClose={onClose} />;
-  if (kind === "translate") return <TranslateLookup text={text} x={x} y={y} onClose={onClose} />;
+  if (kind === "translate")
+    return (
+      <TranslateLookup
+        text={text}
+        context={context ?? ""}
+        bookId={bookId}
+        x={x}
+        y={y}
+        onClose={onClose}
+      />
+    );
   return <DictLookup text={text} x={x} y={y} onClose={onClose} />;
 }
 
 /** Shared popup frame: title bar, scrollable body, anchored motion. */
 function LookupPanel({
   title,
+  source,
+  footer,
   x,
   y,
   onClose,
   children,
 }: {
   title: string;
+  /** Which engine produced the answer. Hidden until the config is known. */
+  source?: string;
+  /** A quiet line under the answer: detection, glossary hits, engine switch. */
+  footer?: React.ReactNode;
   x: number;
   y: number;
   onClose: () => void;
   children: React.ReactNode;
 }) {
   const reduce = useReducedMotion();
+  const panel = useRef<HTMLDivElement>(null);
   // Keep the panel over the page even near the edges — the page's own edges,
   // not the window's (see `readingViewport`). `x` is the anchor centre; clamp
   // the left edge so the whole panel stays inside the content area, and cap
   // its width by the page for the same reason the toolbar does.
   const PANEL_WIDTH = 380;
+  const PANEL_HEIGHT = 320;
+  /** Offset from the selection's top edge. `y` is the top, not the bottom —
+   *  using GAP here would sit the panel on the words. */
+  const BELOW = 16;
   const page = readingViewport();
   const frameLeft = page?.left ?? 0;
   const frameRight = page?.right ?? window.innerWidth;
@@ -774,17 +824,48 @@ function LookupPanel({
     Math.max(x - width / 2, minLeft),
     Math.max(frameRight - EDGE - width, minLeft),
   );
+  const maxHeight = Math.min(
+    PANEL_HEIGHT,
+    Math.max((page?.bottom ?? window.innerHeight) - (page?.top ?? 0) - EDGE * 2, 120),
+  );
+  // A fixed `top: y + 16` has no lower bound: a selection near the foot of the
+  // page pushed the dictionary panel past the window (and its scrollable body
+  // made the overhang worse as the answer grew). Same contract as the toolbar:
+  // measure the real height, sit below the words while that fits, flip above
+  // otherwise, then clamp inside the reading area either way. Written to the
+  // DOM rather than state so the first paint is already in the right place.
+  useLayoutEffect(() => {
+    const el = panel.current;
+    if (!el) return;
+    const frame = readingViewport();
+    const head = (frame?.top ?? 0) + EDGE;
+    const foot = (frame?.bottom ?? window.innerHeight) - EDGE;
+    const height = el.offsetHeight;
+    const wanted = y + BELOW + height <= foot ? y + BELOW : y - BELOW - height;
+    el.style.top = `${Math.min(Math.max(wanted, head), Math.max(foot - height, head))}px`;
+  });
   return (
     <motion.div
-      className="glass-solid shadow-panel fixed z-40 flex max-h-80 flex-col overflow-hidden rounded-2xl"
-      style={{ left, top: Math.max(y + 16, EDGE), width }}
+      ref={panel}
+      data-lookup-panel
+      className="glass-liquid fixed z-40 flex flex-col overflow-hidden rounded-2xl [--liquid-density:98%] [--liquid-saturation:170%]"
+      // `top` is written by the layout effect above; the height cap shrinks in
+      // a short window so the body scrolls instead of overflowing the page.
+      style={{ left, width, maxHeight }}
       initial={reduce ? false : { opacity: 0, scale: 0.95, y: 6 }}
       animate={{ opacity: 1, scale: 1, y: 0 }}
       exit={reduce ? undefined : { opacity: 0, scale: 0.95 }}
       transition={SPRING.enter}
     >
       <div className="border-hairline flex items-center justify-between border-b px-4 py-2">
-        <p className="text-text-1 text-xs font-medium">{title}</p>
+        <p className="text-text-1 text-xs font-medium">
+          {title}
+          {source && (
+            <span data-lookup-source className="text-text-3 ml-1.5 font-normal">
+              · {source}
+            </span>
+          )}
+        </p>
         <button
           type="button"
           aria-label="关闭"
@@ -797,6 +878,11 @@ function LookupPanel({
       <div className="text-text-2 overflow-y-auto px-4 py-3 text-sm leading-relaxed whitespace-pre-wrap">
         {children}
       </div>
+      {footer && (
+        <div className="border-hairline text-text-3 flex flex-wrap items-center gap-x-2 gap-y-1 border-t px-4 py-2 text-xs">
+          {footer}
+        </div>
+      )}
     </motion.div>
   );
 }
@@ -808,6 +894,8 @@ function LookupPanel({
  */
 function AiLookup({
   title,
+  source,
+  footer,
   prompt,
   hint,
   x,
@@ -815,6 +903,8 @@ function AiLookup({
   onClose,
 }: {
   title: string;
+  source?: string;
+  footer?: React.ReactNode;
   prompt: string;
   hint?: string;
   x: number;
@@ -832,7 +922,7 @@ function AiLookup({
   }, [prompt, send, reset]);
 
   return (
-    <LookupPanel title={title} x={x} y={y} onClose={onClose}>
+    <LookupPanel title={title} source={source} footer={footer} x={x} y={y} onClose={onClose}>
       {hint && <p className="text-text-3 mb-1.5 text-xs leading-relaxed">{hint}</p>}
       {error ? (
         <p className="text-text-3">{friendlyAiError(error)}</p>
@@ -1081,48 +1171,123 @@ function DefinitionBlocks({ blocks }: { blocks: WebDefinition[] }) {
   );
 }
 
-/** 翻译 with a DeepL key: one fast round trip through the backend, no
- * streaming. Without a key the panel falls back to the AI path. */
-function TranslateLookup({
+/** The quiet line under a translation. Detection is a DeepL-only field; the
+ * glossary note is shared, and says "套用" rather than "已校正" because DeepL
+ * only treats the terms as a hint. */
+export function translationFooter(
+  detectedLang: string | null | undefined,
+  termCount: number,
+  useDeepl: boolean,
+): string {
+  return [
+    useDeepl && detectedLang ? `检测语言：${detectedLang}` : null,
+    termCount ? `套用译名 ${termCount} 处` : null,
+  ]
+    .filter(Boolean)
+    .join(" · ");
+}
+
+/** 翻译. Two engines, one panel: DeepL when a key exists, otherwise the
+ * configured model. The footer can flip the engine, which remounts the other
+ * path and forces a fresh answer — a cached rendering would defeat the point
+ * of asking for a second opinion. */
+export function TranslateLookup({
   text,
+  context,
+  bookId,
   x,
   y,
   onClose,
 }: {
   text: string;
+  context: string;
+  bookId: string;
   x: number;
   y: number;
   onClose: () => void;
 }) {
   const { data: config, isPending } = useAiConfig();
   const hasDeepl = (config?.deeplKey ?? "").trim() !== "";
+  // `auto` follows the key; an explicit choice is a request for *that* engine.
+  // The override is deliberately not persisted: the next selection starts fresh.
+  const [engine, setEngine] = useState<"auto" | "deepl" | "ai">("auto");
+  const useDeepl = engine === "deepl" || (engine === "auto" && hasDeepl);
+
+  const glossary = useGlossary(bookId);
+  // The glossary holds renderings *into* Chinese. Chinese source text means
+  // this lookup is going the other way, where those pairs would be wrong.
+  const toChinese = !/[\u3400-\u9fff]/u.test(text);
+  const terms = toChinese ? relevantTerms(glossary.data ?? [], `${text}\n${context}`) : [];
+  const termKey = terms.map((term) => `${term.source}=${term.target}`).join("|");
   const deepl = useQuery({
-    queryKey: ["deepl", text],
-    queryFn: () => ipc.lookupTranslate(text),
-    enabled: !isPending && hasDeepl,
+    // Engine, context and terminology are all part of the answer: the same
+    // sentence can translate differently in another chapter, after a term is
+    // edited, or when the reader switches to the other engine.
+    queryKey: ["deepl", engine, text, context, termKey],
+    queryFn: () => ipc.lookupTranslate(text, context, bookId),
+    enabled: !isPending && useDeepl,
     staleTime: 5 * 60_000,
     retry: false,
   });
 
-  if (isPending || hasDeepl) {
+  const meta = translationFooter(deepl.data?.detectedLang, terms.length, useDeepl);
+  const switcher = useDeepl ? (
+    <button
+      type="button"
+      className="focus-visible:focus-ring text-accent hover:underline"
+      onClick={() => setEngine("ai")}
+    >
+      换 AI 重译
+    </button>
+  ) : hasDeepl ? (
+    <button
+      type="button"
+      className="focus-visible:focus-ring text-accent hover:underline"
+      onClick={() => setEngine("deepl")}
+    >
+      换 DeepL 重译
+    </button>
+  ) : null;
+  const footer =
+    meta || switcher ? (
+      <>
+        {meta && <span>{meta}</span>}
+        {switcher}
+      </>
+    ) : undefined;
+
+  if (isPending || useDeepl) {
     return (
-      <LookupPanel title="翻译" x={x} y={y} onClose={onClose}>
+      <LookupPanel
+        title="翻译"
+        // The config is still loading: saying "DeepL" now would be a guess.
+        source={isPending ? undefined : "DeepL"}
+        footer={footer}
+        x={x}
+        y={y}
+        onClose={onClose}
+      >
         {deepl.error ? (
           <p className="text-text-3">{String(deepl.error)}</p>
         ) : deepl.data ? (
-          <>
-            {deepl.data.text}
-            {deepl.data.detectedLang && (
-              <p className="text-text-3 mt-2 text-xs">检测语言：{deepl.data.detectedLang}</p>
-            )}
-          </>
+          deepl.data.text
         ) : (
           <span className="text-text-3">正在翻译…</span>
         )}
       </LookupPanel>
     );
   }
-  return <AiLookup title="翻译" prompt={TRANSLATE_PROMPT(text)} x={x} y={y} onClose={onClose} />;
+  return (
+    <AiLookup
+      title="翻译"
+      source="AI"
+      footer={footer}
+      prompt={TRANSLATE_PROMPT(text, context, terms)}
+      x={x}
+      y={y}
+      onClose={onClose}
+    />
+  );
 }
 
 /** 维基百科: the article summary for the selected term. */
@@ -1191,7 +1356,8 @@ function WikiLookup({
  */
 export function SelectionOverlay(props: {
   toolbar: Props | null;
-  lookup: { kind: LookupKind; text: string; x: number; y: number } | null;
+  lookup: { kind: LookupKind; text: string; context: string; x: number; y: number } | null;
+  bookId: string;
   onLookupClose: () => void;
 }) {
   return (
@@ -1199,7 +1365,12 @@ export function SelectionOverlay(props: {
       <AnimatePresence>
         {props.toolbar && <SelectionToolbar key="toolbar" {...props.toolbar} />}
         {props.lookup && (
-          <QuickLookup key="lookup" {...props.lookup} onClose={props.onLookupClose} />
+          <QuickLookup
+            key="lookup"
+            {...props.lookup}
+            bookId={props.bookId}
+            onClose={props.onLookupClose}
+          />
         )}
       </AnimatePresence>
     </OverlayPortal>

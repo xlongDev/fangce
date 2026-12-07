@@ -13,6 +13,7 @@ import { TocPanel } from "@/features/reader/TocPanel";
 import type { Panel } from "@/features/reader/ReaderChrome";
 import { GraphPanel } from "@/features/graph/GraphPanel";
 import { CharacterPanel } from "@/features/graph/CharacterPanel";
+import { GlossaryPanel } from "@/features/graph/GlossaryPanel";
 import { SearchPanel } from "@/features/search/SearchPanel";
 import type { PdfOutlineItem } from "@/lib/pdf";
 import type { Annotation, Bookmark, ChapterMeta, RagHit, SearchHit } from "@/types/ipc";
@@ -33,6 +34,8 @@ export function panelTitle(panel: Exclude<Panel, "none">): string {
       return "知识图谱";
     case "characters":
       return "角色卡";
+    case "glossary":
+      return "译名表";
     case "guide":
       return "AI 导读";
     case "summary":
@@ -228,6 +231,7 @@ export function ReaderPanels({
             {panel === "characters" && (
               <CharacterPanel bookId={bookId} onAskAbout={graph.onAskAbout} />
             )}
+            {panel === "glossary" && <GlossaryPanel bookId={bookId} />}
             {panel === "ai" && (
               <AskAiPanel
                 bookId={bookId}

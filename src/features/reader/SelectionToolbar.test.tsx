@@ -5,7 +5,14 @@ import userEvent from "@testing-library/user-event";
 import type { Annotation } from "@/types/ipc";
 import type { PendingSelection } from "./selection";
 
-import { SelectionOverlay, SelectionToolbar, selectionKeyOf } from "./SelectionToolbar";
+import {
+  SelectionOverlay,
+  SelectionToolbar,
+  TRANSLATE_PROMPT,
+  relevantTerms,
+  selectionKeyOf,
+  translationFooter,
+} from "./SelectionToolbar";
 
 /** The highlight a tapped pill edits; `note` is what the field pre-fills from. */
 function highlight(note: string | null = null): Annotation {
@@ -334,6 +341,48 @@ describe("SelectionToolbar AI draft", () => {
   });
 });
 
+describe("TRANSLATE_PROMPT", () => {
+  it("quotes the context as a clue and still asks for translation only", () => {
+    const prompt = TRANSLATE_PROMPT("bank", "他走到河边，坐在 bank 上。", []);
+    expect(prompt).toContain("上下文仅用于消歧，不要翻译");
+    expect(prompt).toContain("他走到河边，坐在 bank 上。");
+    expect(prompt).toContain("待翻译：\nbank");
+    expect(prompt.indexOf("上下文")).toBeLessThan(prompt.indexOf("待翻译"));
+  });
+
+  it("keeps the old prompt shape when there is no context", () => {
+    const prompt = TRANSLATE_PROMPT("bank", "", []);
+    expect(prompt).not.toContain("上下文");
+    expect(prompt).toContain("只输出译文");
+    expect(prompt).toContain("bank");
+  });
+
+  it("pins the renderings of names that actually occur in the passage", () => {
+    const terms = [
+      { source: "林昭", target: "Lin Zhao" },
+      { source: "别处", target: "Elsewhere" },
+    ];
+    const kept = relevantTerms(terms, "林昭今天来了");
+    expect(kept).toEqual([terms[0]]);
+    const prompt = TRANSLATE_PROMPT("林昭来了", "", kept);
+    expect(prompt).toContain("林昭→Lin Zhao");
+    expect(prompt).not.toContain("别处");
+  });
+});
+
+describe("translationFooter", () => {
+  it("shows detection only on the DeepL path", () => {
+    expect(translationFooter("EN", 0, true)).toBe("检测语言：EN");
+    expect(translationFooter("EN", 0, false)).toBe("");
+  });
+
+  it("counts glossary hits on either path, without claiming they were enforced", () => {
+    expect(translationFooter("EN", 3, true)).toBe("检测语言：EN · 套用译名 3 处");
+    expect(translationFooter(null, 2, false)).toBe("套用译名 2 处");
+    expect(translationFooter(null, 0, false)).toBe("");
+  });
+});
+
 describe("SelectionOverlay", () => {
   it("portals the toolbar into the shell's overlay host", () => {
     // The reading pane carries a `backdrop-filter` for the glass, which makes
@@ -345,7 +394,14 @@ describe("SelectionOverlay", () => {
     host.setAttribute("data-overlay-host", "");
     document.body.append(host);
 
-    render(<SelectionOverlay toolbar={toolbarProps(null)} lookup={null} onLookupClose={vi.fn()} />);
+    render(
+      <SelectionOverlay
+        toolbar={toolbarProps(null)}
+        lookup={null}
+        bookId="b"
+        onLookupClose={vi.fn()}
+      />,
+    );
 
     const toolbar = document.querySelector("[data-toolbar-rev]");
     expect(toolbar).not.toBeNull();
@@ -355,7 +411,7 @@ describe("SelectionOverlay", () => {
   });
 
   it("renders nothing while there is no selection and no lookup", () => {
-    render(<SelectionOverlay toolbar={null} lookup={null} onLookupClose={vi.fn()} />);
+    render(<SelectionOverlay toolbar={null} lookup={null} bookId="b" onLookupClose={vi.fn()} />);
     expect(document.querySelector("[data-toolbar-rev]")).toBeNull();
   });
 });
