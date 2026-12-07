@@ -74,7 +74,7 @@ async function pickRelinkPath(): Promise<string | null> {
  * own; what this component acts on is a change *we* caused.
  */
 const injectedVertical = (style: FoliateStyle): boolean => style.writingMode === "vertical";
-import { inkWash, selectionBottom } from "./selection";
+import { contextAround, inkWash, selectionBottom } from "./selection";
 import { bookPageFromLocation } from "./progress";
 import { findInSections, findRange, indexText } from "./textAnchor";
 import type { TextIndex } from "./textAnchor";
@@ -138,6 +138,9 @@ export type FoliateSelection = {
    *  line that carries text, not the range's bounding box (see
    *  `selectionBottom`). */
   bottom: number;
+  /** Surrounding section text for translation disambiguation, measured in the
+   *  same offsets as `startChar`/`endChar`. */
+  context?: string;
 };
 
 /** One full-text match, with the words around it for the hit list. */
@@ -1260,12 +1263,22 @@ const FoliateBookView = forwardRef<FoliateHandle, Props>(function FoliateBookVie
     head.selectNodeContents(owner.body ?? owner.documentElement);
     head.setEnd(range.startContainer, range.startOffset);
     const startChar = head.toString().length;
+    // The whole section in the same UTF-16 space as `startChar`, so the
+    // translation popup can quote the surrounding sentences without a second
+    // DOM walk after the selection has been cleared.
+    const whole = owner.createRange();
+    whole.selectNodeContents(owner.body ?? owner.documentElement);
     selectReport.current?.({
       cfi: view.getCFI(index, range),
       text: text.trim(),
       section: index,
       startChar,
       endChar: startChar + text.length,
+      context: contextAround(whole.toString(), {
+        start: startChar,
+        end: startChar + text.length,
+        text,
+      }),
       ...box,
     });
   }, []);

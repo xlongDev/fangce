@@ -1,6 +1,6 @@
 import type { Annotation } from "@/types/ipc";
 
-import { inkWash } from "./selection";
+import { contextAround, inkWash } from "./selection";
 import type { TextRange } from "./selection";
 
 /**
@@ -92,7 +92,13 @@ export function resolveLayerSelection(
   const start = joinedOffset(nodes, range.startContainer, range.startOffset);
   const end = joinedOffset(nodes, range.endContainer, range.endOffset);
   if (start === null || end === null || end <= start) return null;
-  return { start, end, text: text.slice(start, end) };
+  const selected = text.slice(start, end);
+  return {
+    start,
+    end,
+    text: selected,
+    context: contextAround(text, { start, end, text: selected }),
+  };
 }
 
 /** UTF-16 offset in the layer's joined text under a viewport point, or `null`

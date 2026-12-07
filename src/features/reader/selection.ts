@@ -37,6 +37,58 @@ export interface TextRange {
   start: number;
   end: number;
   text: string;
+  /** Surrounding text for translation disambiguation, computed at capture
+   *  time while the source text is still at hand. Never persisted. */
+  context?: string;
+}
+
+/** How much text on each side of a selection reaches the translation prompt. */
+export const TRANSLATION_CONTEXT_RADIUS = 250;
+
+/**
+ * The text around a selection, for translation disambiguation only. `full` must
+ * be the same UTF-16 string the range offsets measure into (joined paragraphs,
+ * a foliate section's body, or one PDF text layer).
+ *
+ * Both edges are pulled back to the nearest sentence break so the model never
+ * sees a half-sentence as a "context" clue; a break farther than half the
+ * radius away is ignored, so a long sentence still yields useful context.
+ */
+export function contextAround(
+  full: string,
+  range: TextRange,
+  radius = TRANSLATION_CONTEXT_RADIUS,
+): string {
+  const before = full.slice(Math.max(0, range.start - radius), range.start);
+  // The punctuation closing the selection's own sentence belongs to the
+  // selection, not to the sentences after it.
+  const after = full
+    .slice(range.end, Math.min(full.length, range.end + radius))
+    .replace(/^[。！？!?；;.\s]+/, "");
+  const end = /[。！？!?；;.\n]/;
+
+  // Keep the one whole sentence immediately before the selection: start after
+  // the second-to-last break, or keep the whole window when it holds fewer.
+  let startCut = 0;
+  let breaks = 0;
+  for (let i = before.length - 1; i >= 0; i -= 1) {
+    if (end.test(before[i]!)) {
+      breaks += 1;
+      if (breaks === 2) {
+        startCut = i + 1;
+        break;
+      }
+    }
+  }
+  // On the right, finish the first whole sentence after the selection.
+  let endCut = after.length;
+  for (let i = 0; i < after.length; i += 1) {
+    if (end.test(after[i]!)) {
+      endCut = i + 1;
+      break;
+    }
+  }
+  return before.slice(startCut) + after.slice(0, endCut);
 }
 
 /**
@@ -114,13 +166,14 @@ export function resolveSelection(selection: Selection, paragraphs: string[]): Te
   const endPara = paragraphFor(range.endContainer);
   if (!startPara || !endPara) return null;
 
-  return charRange(
+  const found = charRange(
     paragraphs,
     Number(startPara.dataset.paraIdx),
     offsetIn(startPara, range.startContainer, range.startOffset),
     Number(endPara.dataset.paraIdx),
     offsetIn(endPara, range.endContainer, range.endOffset),
   );
+  return found && { ...found, context: contextAround(joinedText(paragraphs), found) };
 }
 
 /**

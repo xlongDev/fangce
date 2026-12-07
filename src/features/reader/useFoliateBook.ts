@@ -167,7 +167,12 @@ export function useFoliateBook({
         return;
       }
       setPending({
-        range: { start: selection.startChar, end: selection.endChar, text: selection.text },
+        range: {
+          start: selection.startChar,
+          end: selection.endChar,
+          text: selection.text,
+          context: selection.context,
+        },
         x: selection.x,
         y: selection.y,
         bottom: selection.bottom,

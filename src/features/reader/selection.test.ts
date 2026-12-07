@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import {
   charRange,
+  contextAround,
   highlightSegments,
   joinedText,
   matchRanges,
@@ -61,6 +62,39 @@ describe("charRange", () => {
   it("rejects empty and inverted ranges", () => {
     expect(charRange(paragraphs, 0, 1, 0, 1)).toBeNull();
     expect(charRange(paragraphs, 1, 3, 1, 0)).toBeNull();
+  });
+});
+
+describe("contextAround", () => {
+  it("keeps whole sentences on both sides of the selection", () => {
+    const full = "第一句。第二句。目标句子。第四句。第五句。";
+    const start = full.indexOf("目标");
+    const range = { start, end: start + 4, text: "目标句子" };
+    expect(contextAround(full, range)).toBe("第二句。第四句。");
+  });
+
+  it("drops the fragment the radius cuts into, not the whole window", () => {
+    const full = `甲${"字".repeat(240)}。前文尾巴。目标。后文开头。${"字".repeat(240)}乙`;
+    const start = full.indexOf("目标");
+    const range = { start, end: start + 2, text: "目标" };
+    // The last break before `start` is right after 尾巴; the first after the
+    // selection closes 后文开头 — neither side leaks the padded filler.
+    expect(contextAround(full, range)).toBe("前文尾巴。后文开头。");
+  });
+
+  it("keeps a long sentence whole rather than returning nothing", () => {
+    const full = `${"长".repeat(300)}目标${"文".repeat(300)}`;
+    const range = { start: 300, end: 302, text: "目标" };
+    expect(contextAround(full, range)).toBe(`${"长".repeat(250)}${"文".repeat(250)}`);
+  });
+
+  it("handles boundaries and UTF-16 offsets without clipping a surrogate pair", () => {
+    expect(contextAround("目标。后文。", { start: 0, end: 2, text: "目标" })).toBe("后文。");
+    expect(contextAround("前文。目标", { start: 3, end: 5, text: "目标" })).toBe("前文。");
+    const full = "🎉前文。目标。";
+    // "🎉" is two UTF-16 units: offsets must stay in the same unit space, and
+    // the leading surrogate pair must not be sliced in half.
+    expect(contextAround(full, { start: 5, end: 7, text: "目标" })).toBe("🎉前文。");
   });
 });
 
