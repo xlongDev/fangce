@@ -1,26 +1,55 @@
-import { useEffect, useState } from "react";
-import { ArrowClockwise } from "@phosphor-icons/react";
+import { useCallback, useEffect, useState } from "react";
+import { ArrowClockwise, CircleNotch, Sparkle } from "@phosphor-icons/react";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 
 import { AiErrorCard } from "@/components/common/AiErrorCard";
 import { AiSpeechButton } from "@/components/common/AiSpeechButton";
 import { AiSpeechText } from "@/components/common/AiSpeechText";
+import { EmptyState } from "@/components/common/EmptyState";
 import { useAiChat } from "@/hooks/useAi";
+import { isDesktopRuntime, ipc } from "@/lib/ipc";
 
 /**
  * The AI reading guide for one book: a summary written from the book's own
  * metadata, table of contents and chapter openings.
  *
- * Opening the drawer *is* the request. The backend answers from its cache when
- * a guide was written before, so there is no "nothing here yet, press generate"
- * state to design: either a guide arrives, or no model is configured and the
- * error says exactly that.
+ * Opening the drawer only reads a guide that is already cached. With no cache
+ * the reader asks for it explicitly — opening a panel is not consent to spend
+ * tokens. The backend replays a cache hit as one delta, so the panel still has
+ * exactly one code path for the text itself.
  */
 export function GuidePanel({ bookId }: { bookId: string }) {
-  const { text, streaming, error, sendDigest } = useAiChat();
+  const queryClient = useQueryClient();
+  const { text, streaming, error, sendDigest, cancel } = useAiChat();
+  const cached = useQuery({
+    queryKey: ["ai", "guide-status"],
+    queryFn: () => ipc.aiGuideStatus(),
+    enabled: isDesktopRuntime,
+  });
+  const hasGuide = cached.data?.includes(bookId) ?? false;
+  // Outside the desktop shell the status query never runs: there is no cache
+  // to find, so the empty state is the truth from the first frame.
+  const known = !isDesktopRuntime || cached.data !== undefined;
 
   useEffect(() => {
-    sendDigest(bookId);
-  }, [bookId, sendDigest]);
+    if (!hasGuide || text) return;
+    void sendDigest(bookId);
+  }, [bookId, hasGuide, text, sendDigest]);
+
+  const request = useCallback(
+    (refresh = false) => {
+      void sendDigest(bookId, refresh).then(() => {
+        void queryClient.invalidateQueries({ queryKey: ["ai", "guide-status"] });
+      });
+    },
+    [bookId, queryClient, sendDigest],
+  );
+
+  const hasText = text.trim().length > 0;
+  // The footer only belongs to a state with something to act on. In the empty
+  // and loading states the single action lives in the state itself, where the
+  // reader is already looking.
+  const showFooter = hasText || error !== null;
 
   return (
     <div className="flex min-h-0 flex-1 flex-col">
@@ -29,39 +58,65 @@ export function GuidePanel({ bookId }: { bookId: string }) {
           <AiErrorCard message={error} />
         ) : text ? (
           <AiSpeechText id={`guide:${bookId}`} text={text} />
+        ) : !known || hasGuide || streaming ? (
+          <Waiting onCancel={cancel} />
         ) : (
-          <Waiting />
+          <EmptyGuide onGenerate={() => request(false)} />
         )}
       </div>
 
-      <div className="border-hairline flex items-center justify-between gap-3 border-t px-3 py-2">
-        <p className="text-text-3 text-[11px] leading-snug">
-          由书名、目录与章节开头生成，缓存在本机
-        </p>
-        {/* The answer is only worth speaking once it has stopped growing:
-            the engine fixes its queue at play time and cannot append deltas. */}
-        <div className="flex shrink-0 items-center gap-1.5">
+      {showFooter && (
+        /* The source was already stated in the empty state. Keeping it here
+           as well squeezed the last two characters onto a second line in the
+           320px drawer and crowded the two controls. The tip moves to the
+           button's title, where it is there when asked for and nothing else. */
+        <div className="border-hairline flex items-center justify-end gap-1.5 border-t px-3 py-2">
+          {/* The answer is only worth speaking once it has stopped growing:
+              the engine fixes its queue at play time and cannot append deltas. */}
           <AiSpeechButton
             id={`guide:${bookId}`}
             text={text}
             title="AI 导读"
             chapter="全书"
-            disabled={streaming || error !== null}
+            disabled={streaming || !hasText || error !== null}
             streaming={streaming}
             label="朗读这份导读"
           />
           <button
             type="button"
             disabled={streaming}
-            onClick={() => sendDigest(bookId, true)}
-            className="glass-liquid text-text-2 hover:text-text-1 focus-visible:focus-ring flex shrink-0 items-center gap-1 rounded-full px-2.5 py-1 text-[12px] transition-colors disabled:opacity-60"
+            onClick={() => request(true)}
+            title="基于书名、目录与章节开头重新生成，结果保存在本机"
+            className="glass-liquid text-text-1 hover:text-accent focus-visible:focus-ring press flex shrink-0 items-center gap-1 rounded-full px-2.5 py-1 text-[12px] disabled:opacity-60"
           >
             <ArrowClockwise size={12} />
-            {streaming ? "生成中" : "重新生成"}
+            {error ? "重试生成" : "重新生成"}
           </button>
         </div>
-      </div>
+      )}
     </div>
+  );
+}
+
+/** No guide yet: state the scope and cost before the reader commits to it. */
+function EmptyGuide({ onGenerate }: { onGenerate: () => void }) {
+  return (
+    <EmptyState
+      className="mx-auto max-w-[280px]"
+      icon={<Sparkle size={22} className="text-accent" />}
+      title="尚未生成导读"
+      description="导读基于书名、目录与精选章节开头撰写，预计消耗约 1 万 tokens。生成结果保存在本机，可随时查看与朗读。"
+      action={
+        <button
+          type="button"
+          onClick={onGenerate}
+          className="glass-liquid text-text-1 hover:text-accent focus-visible:focus-ring press flex items-center gap-1.5 rounded-full px-3.5 py-1.5 text-[12px] font-medium"
+        >
+          <Sparkle size={13} />
+          生成导读
+        </button>
+      }
+    />
   );
 }
 
@@ -69,7 +124,8 @@ export function GuidePanel({ bookId }: { bookId: string }) {
 const QUIET_MS = 250;
 
 /**
- * What the panel shows while the guide is being written.
+ * What the panel shows while the guide is arriving, from the cache or from the
+ * model.
  *
  * Two things were wrong with the single grey line this replaced. It arrived on
  * the first frame, so a cached guide — the common case — flashed a placeholder
@@ -78,10 +134,16 @@ const QUIET_MS = 250;
  * moves is the cheapest possible proof that something is still happening, and
  * it is honest about how long the reader has actually waited.
  *
- * The bars are shaped like prose rather than like a loading bar, because what
- * is coming is prose.
+ * The skeleton follows the answer's own shape — a heading, then prose — so the
+ * swap to streamed text is a change of ink, not of layout. The travelling band
+ * is the project's existing `.skeleton`; reduced motion holds a steady tint.
+ *
+ * Stopping is offered only here, where the wait is visible. It is a quiet text
+ * control, not a second primary action: the reader pressed generate a moment
+ * ago and may simply want out. The backend drops the partial answer instead of
+ * caching it, and the hook resets to the empty state.
  */
-function Waiting() {
+function Waiting({ onCancel }: { onCancel: () => void }) {
   const [visible, setVisible] = useState(false);
   const [seconds, setSeconds] = useState(0);
 
@@ -99,20 +161,34 @@ function Waiting() {
   if (!visible) return null;
 
   return (
-    <div aria-live="polite">
+    <div aria-live="polite" className="space-y-5">
       <div className="space-y-2.5">
-        {[88, 96, 72, 92, 58].map((width) => (
-          <div
-            key={width}
-            className="bg-hairline h-2.5 animate-pulse rounded-full"
-            style={{ width: `${width}%` }}
-          />
-        ))}
+        <div className="skeleton h-3 w-[38%] rounded-full" />
+        <div className="space-y-2.5 pt-1.5">
+          {[96, 88, 94, 64].map((width) => (
+            <div
+              key={width}
+              className="skeleton h-2.5 rounded-full"
+              style={{ width: `${width}%` }}
+            />
+          ))}
+        </div>
       </div>
-      <p className="text-text-3 mt-5 text-[12px]">
-        正在读目录与章节开头
-        {seconds > 0 ? ` · ${seconds} 秒` : "…"}
-      </p>
+      <div className="flex items-center gap-2 text-[12px] leading-snug">
+        <CircleNotch
+          size={13}
+          className="text-accent shrink-0 animate-spin motion-reduce:animate-none"
+        />
+        <span className="text-text-2 shrink-0">正在生成导读</span>
+        {seconds > 0 && <span className="text-text-3 tabular-nums">· 已等待 {seconds} 秒</span>}
+        <button
+          type="button"
+          onClick={onCancel}
+          className="text-text-3 hover:text-text-1 focus-visible:focus-ring press ml-auto shrink-0 rounded px-1 py-0.5"
+        >
+          取消生成
+        </button>
+      </div>
     </div>
   );
 }

@@ -172,8 +172,11 @@ test("去设置 lands on the AI group, not the top of the page", async ({ page }
   await page.waitForTimeout(800);
 
   await page.getByRole("button", { name: "AI 导读" }).first().click();
-  await page.waitForTimeout(1200);
   const drawer = page.locator("[data-reading-viewport] aside");
+  const generate = drawer.getByRole("button", { name: "生成导读" });
+  await expect(generate).toBeVisible();
+  await expect(drawer.getByRole("button", { name: /去设置/ })).toHaveCount(0);
+  await generate.click();
   await drawer.getByRole("button", { name: /去设置/ }).click();
 
   await expect(page.getByRole("heading", { name: "设置", level: 1 })).toBeVisible();

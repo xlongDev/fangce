@@ -161,7 +161,9 @@ export function useAiChat() {
     const requestId = crypto.randomUUID();
     activeRequest.current = requestId;
     setState({ text: "", streaming: true, error: null, citations: [] });
-    run(requestId).catch((err: unknown) => {
+    // Returned so a caller can refresh a cache-status query once the command
+    // settles; the catch keeps that promise resolved even on a failed answer.
+    return run(requestId).catch((err: unknown) => {
       if (activeRequest.current !== requestId) return;
       setState({ text: "", streaming: false, error: String(err), citations: [] });
     });
@@ -241,11 +243,17 @@ export function useAiChat() {
    * Asks the single answer in flight to stop, then forgets its id: the stream's
    * late `done`/`error` must not land on whatever the reader asks next, and a
    * second call must not cancel that new turn either.
+   *
+   * The state has to go back to idle here, not later: dropping the id also
+   * drops the backend's `done`/`error` and the command's rejection, so nothing
+   * else would clear a streaming flag and the panel would sit on its skeleton
+   * forever. The backend writes no cache for a cancelled turn.
    */
   const cancel = useCallback(() => {
     const id = activeRequest.current;
     if (!id) return;
     activeRequest.current = null;
+    setState(IDLE);
     void ipc.aiCancel(id).catch(() => {});
   }, []);
 
