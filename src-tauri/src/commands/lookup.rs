@@ -8,6 +8,7 @@ use tauri::State;
 
 use crate::ai::lookup::{self, Translation, WebDefinition, WikiSummary};
 use crate::error::AppResult;
+use crate::library::glossary;
 use crate::state::AppState;
 
 /// `lookup.translate` — one DeepL round trip, no streaming: a paragraph comes
@@ -16,10 +17,27 @@ use crate::state::AppState;
 /// signal to fall back to the streaming AI translation instead.
 #[tauri::command]
 #[specta::specta]
-pub async fn lookup_translate(state: State<'_, AppState>, text: String) -> AppResult<Translation> {
+pub async fn lookup_translate(
+    state: State<'_, AppState>,
+    text: String,
+    context: Option<String>,
+    book_id: String,
+) -> AppResult<Translation> {
     let config = crate::ai::config(&state.library)?;
+    let mut guidance = context.unwrap_or_default();
+    // Only pairs that actually occur here go into DeepL's context: it is a
+    // free-text hint, so a long unrelated glossary would dilute the passage.
+    let terms = state.library.with(|conn| glossary::list(conn, &book_id))?;
+    let relevant = glossary::relevant(&terms, &format!("{text}\n{guidance}"));
+    let line = glossary::context_line(&relevant);
+    if !line.is_empty() {
+        if !guidance.is_empty() {
+            guidance.push('\n');
+        }
+        guidance.push_str(&line);
+    }
     let client = super::ai::client()?;
-    lookup::deepl_translate(&client, &config.deepl_key, &text).await
+    lookup::deepl_translate(&client, &config.deepl_key, &text, &guidance).await
 }
 
 /// `lookup.wikipedia` — best-matching article summary for a term, zh wiki

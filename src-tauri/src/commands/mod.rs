@@ -15,6 +15,7 @@ pub mod covers;
 pub mod dictionary;
 pub mod export;
 pub mod font;
+pub mod glossary;
 pub mod graph;
 pub mod kindle;
 pub mod lookup;

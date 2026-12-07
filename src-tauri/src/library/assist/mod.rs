@@ -4,6 +4,7 @@
 pub mod brief;
 pub mod character_bio;
 pub mod conversation;
+pub mod glossary;
 pub mod graph;
 pub mod guide;
 pub mod note_draft;

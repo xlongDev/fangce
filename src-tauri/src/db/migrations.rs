@@ -801,6 +801,23 @@ CREATE TABLE external_books (
 );
 "#,
     },
+    Migration {
+        version: 32,
+        name: "translation_terms",
+        // Preferred renderings for one book's proper names. Kept locally, not
+        // in DeepL's account-level glossary: a free key gets exactly one of
+        // those, while a shelf has many books. Keyed by the source spelling so
+        // a new suggestion overwrites the old rendering instead of adding a
+        // second, conflicting rule.
+        sql: r#"
+CREATE TABLE translation_terms (
+  book_id TEXT NOT NULL REFERENCES books (id) ON DELETE CASCADE,
+  source  TEXT NOT NULL,
+  target  TEXT NOT NULL,
+  PRIMARY KEY (book_id, source)
+);
+"#,
+    },
 ];
 
 /// Applies every pending migration and returns the resulting schema version.

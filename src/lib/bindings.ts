@@ -933,6 +933,30 @@ export const commands = {
    */
   notesStructuredGet: (bookId: string, options?: InvokeOptions) =>
     __TAURI_INVOKE<string | null>("notes_structured_get", { bookId }, options),
+  /**  `glossary.list` — every pair saved for this book. */
+  glossaryList: (bookId: string, options?: InvokeOptions) =>
+    __TAURI_INVOKE<GlossaryTerm[]>("glossary_list", { bookId }, options),
+  /**
+   *  `glossary.suggest` — model-proposed renderings from the book's own graph.
+   *  Read-only: the reader still has to press 应用 before anything is stored.
+   */
+  glossarySuggest: (bookId: string, options?: InvokeOptions) =>
+    __TAURI_INVOKE<GlossaryTerm[]>("glossary_suggest", { bookId }, options),
+  /**
+   *  `glossary.apply` — writes only the pairs the reader kept. The log source is
+   *  `ai`: the model drafted them, this click is what made them rules.
+   */
+  glossaryApply: (bookId: string, terms: GlossaryTerm[], options?: InvokeOptions) =>
+    __TAURI_INVOKE<number>("glossary_apply", { bookId, terms }, options),
+  /**
+   *  `glossary.set` — one pair typed by the reader. Same table as the AI path,
+   *  different log source, so 操作记录 can tell who chose the rendering.
+   */
+  glossarySet: (bookId: string, source: string, target: string, options?: InvokeOptions) =>
+    __TAURI_INVOKE<GlossaryTerm[]>("glossary_set", { bookId, source, target }, options),
+  /**  `glossary.delete` — drops one rule. */
+  glossaryDelete: (bookId: string, source: string, options?: InvokeOptions) =>
+    __TAURI_INVOKE<GlossaryTerm[]>("glossary_delete", { bookId, source }, options),
   /**
    *  `graph.query` — all entities when `entity` is `null`, otherwise the
    *  neighborhood of that one entity.
@@ -1010,8 +1034,13 @@ export const commands = {
    *  in the same settings row as the AI config; an empty key is the frontend's
    *  signal to fall back to the streaming AI translation instead.
    */
-  lookupTranslate: (text: string, options?: InvokeOptions) =>
-    __TAURI_INVOKE<Translation_Serialize>("lookup_translate", { text }, options),
+  lookupTranslate: (
+    text: string,
+    context: string | null,
+    bookId: string,
+    options?: InvokeOptions,
+  ) =>
+    __TAURI_INVOKE<Translation_Serialize>("lookup_translate", { text, context, bookId }, options),
   /**
    *  `lookup.wikipedia` — best-matching article summary for a term, zh wiki
    *  first for CJK selections with the English edition as fallback.
@@ -3291,6 +3320,11 @@ export type Font_Serialize = {
    *  rather than derived from the id, for the same reason `file` is.
    */
   license?: string;
+};
+
+export type GlossaryTerm = {
+  source: string;
+  target: string;
 };
 
 /**

@@ -37,8 +37,8 @@ pub mod metadata;
 pub mod ops;
 
 pub use assist::{
-    brief, character_bio, conversation, graph, guide, note_draft, note_recap, note_structured, ocr,
-    summary, tagging,
+    brief, character_bio, conversation, glossary, graph, guide, note_draft, note_recap,
+    note_structured, ocr, summary, tagging,
 };
 pub use io::{
     batch, calibre, calibre_fill, catalog, characters, clippings, export, folder, import, pack,

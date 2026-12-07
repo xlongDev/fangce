@@ -65,6 +65,19 @@ struct DeeplTranslation {
     text: String,
 }
 
+/// The DeepL request body. `context` is DeepL's own disambiguation field: it
+/// steers the translation but is not itself translated or billed. Cap it well
+/// under the API's 128 KiB request limit — a sentence or two is all that helps.
+pub(crate) fn deepl_request_body(text: &str, context: &str) -> serde_json::Value {
+    let passage: String = text.chars().take(5000).collect();
+    let context: String = context.chars().take(1000).collect();
+    let mut body = serde_json::json!({ "text": [passage], "target_lang": deepl_target(&passage) });
+    if !context.trim().is_empty() {
+        body["context"] = serde_json::Value::String(context);
+    }
+    body
+}
+
 /// Translates one passage with DeepL. The key is validated only by the API:
 /// any non-empty string is worth a round trip, and the status code tells the
 /// reader whether the key or the quota is the problem.
@@ -72,6 +85,7 @@ pub async fn deepl_translate(
     client: &reqwest::Client,
     key: &str,
     text: &str,
+    context: &str,
 ) -> AppResult<Translation> {
     let key = key.trim();
     if key.is_empty() {
@@ -79,11 +93,10 @@ pub async fn deepl_translate(
             "先在设置里填写 DeepL API Key，或留空使用 AI 翻译".into(),
         ));
     }
-    let passage: String = text.chars().take(5000).collect();
     let response = client
         .post(format!("{}/v2/translate", deepl_endpoint(key)))
         .header("Authorization", format!("DeepL-Auth-Key {key}"))
-        .json(&serde_json::json!({ "text": [passage], "target_lang": deepl_target(&passage) }))
+        .json(&deepl_request_body(text, context))
         .send()
         .await
         .map_err(|err| AppError::Message(format!("DeepL 连接失败：{err}")))?;
@@ -529,6 +542,27 @@ mod tests {
         assert_eq!(deepl_target("你好，世界"), "EN");
         assert_eq!(deepl_target("这是一本关于 Rust 的书。"), "EN", "夹几个英文词不改判");
         assert_eq!(deepl_target("a book about 阅读"), "ZH", "英文为主仍译成中文");
+    }
+
+    #[test]
+    fn deepl_body_carries_context_without_sending_it_as_text() {
+        let body = deepl_request_body("bank", "他去了河边的 bank。");
+        assert_eq!(body["text"][0], "bank");
+        assert_eq!(body["target_lang"], "ZH");
+        assert_eq!(body["context"], "他去了河边的 bank。");
+
+        // Empty context must be omitted, not sent as an empty field — DeepL
+        // treats a present-but-blank context as no clue anyway, and the body
+        // should stay byte-identical to the old one for callers without it.
+        let plain = deepl_request_body("bank", "   ");
+        assert!(plain.get("context").is_none());
+    }
+
+    #[test]
+    fn deepl_context_is_capped_without_splitting_a_char() {
+        let context = "河".repeat(1200);
+        let body = deepl_request_body("bank", &context);
+        assert_eq!(body["context"].as_str().unwrap().chars().count(), 1000);
     }
 
     #[test]
