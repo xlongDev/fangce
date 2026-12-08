@@ -87,18 +87,47 @@ async function watchOffsets(page: Page) {
   await page.evaluate(() => {
     const w = window as unknown as { seen?: Record<string, number> };
     w.seen = {};
+    /**
+     * The inline transform when motion wrote one, the computed one otherwise.
+     *
+     * The arriving page is now born *already wearing* its offset (`initial=
+     * false`, so React puts it in the `style` attribute as the element is
+     * created) and asked to animate one frame later. That is deliberate — see
+     * the comment in `AppShell` — but it means an insertion carries no style
+     * mutation, and a computed read at that instant still answers identity
+     * because the animation has not been created yet. Reading the inline value
+     * is also the more direct measurement of what the comment below promises:
+     * the offset the element is born with.
+     */
     const read = (element: Element) => {
       const path = element.getAttribute("data-page-swap");
       if (path === null) return;
-      const y = Math.round(new DOMMatrix(getComputedStyle(element).transform).m42);
+      const inline = (element as HTMLElement).style.transform;
+      const source = inline && inline !== "none" ? inline : getComputedStyle(element).transform;
+      const y = Math.round(new DOMMatrix(source).m42);
       if (Math.abs(y) > Math.abs(w.seen![path] ?? 0)) w.seen![path] = y;
+    };
+    const scan = (node: Node) => {
+      if (!(node instanceof Element)) return;
+      read(node);
+      for (const inner of node.querySelectorAll("[data-page-swap]")) read(inner);
     };
     new MutationObserver((records) => {
       for (const record of records) {
+        // Insertions, because the offset above arrives with the element.
+        if (record.type === "childList") {
+          for (const node of record.addedNodes) scan(node);
+          continue;
+        }
         const target = record.target;
         if (target instanceof Element && target.hasAttribute("data-page-swap")) read(target);
       }
-    }).observe(document.body, { attributes: true, attributeFilter: ["style"], subtree: true });
+    }).observe(document.body, {
+      attributes: true,
+      attributeFilter: ["style"],
+      childList: true,
+      subtree: true,
+    });
   });
 }
 

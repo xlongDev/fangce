@@ -1,4 +1,12 @@
-import { Suspense, lazy, useEffect, useMemo, type CSSProperties } from "react";
+import {
+  Suspense,
+  lazy,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useState,
+  type CSSProperties,
+} from "react";
 import { useLocation, useOutlet } from "react-router-dom";
 import { AnimatePresence, motion, useReducedMotion, type Variants } from "motion/react";
 
@@ -200,6 +208,32 @@ export function AppShell() {
   const step = stepOf(state);
 
   /**
+   * The swap's identity: the shelf's four views share one page, everything
+   * else is its own.
+   *
+   * It is also the key the enter animation is held on. `motion` builds an
+   * animation the moment it is asked for, and that moment is not always the
+   * moment the element reaches the document: measured here, shelf → 统计 took
+   * **265ms** to commit (500 covers unmounting), the enter animation was
+   * created **228ms before** the element appeared, and by then its 220ms had
+   * already elapsed — `getAnimations()` answered `finished` on the first
+   * frame, so the arriving page simply appeared. The heavier the page, the
+   * more certain the animation is spent before it can be seen, which is the
+   * one case the swap exists for.
+   *
+   * So the page is mounted already wearing `enter` (`initial={false}`: no
+   * animation, just the offset) and asked for `center` one frame later, once
+   * it is definitely in the document. Same duration, same curve, same
+   * direction — it just cannot be spent before the page exists.
+   */
+  const swapKey = SHELF_VIEWS.has(pathname) ? "shelf" : pathname;
+  const [settled, setSettled] = useState(swapKey);
+  useLayoutEffect(() => {
+    const id = requestAnimationFrame(() => setSettled(swapKey));
+    return () => cancelAnimationFrame(id);
+  }, [swapKey]);
+
+  /**
    * The route element, resolved here rather than by an `<Outlet/>` in the tree.
    *
    * `AnimatePresence` keeps rendering the child it is sending out long after the
@@ -395,12 +429,12 @@ export function AppShell() {
                   viewport as their containing block. */}
                 <AnimatePresence mode="popLayout" initial={false} custom={step}>
                   <motion.div
-                    key={SHELF_VIEWS.has(pathname) ? "shelf" : pathname}
+                    key={swapKey}
                     data-page-swap={pathname}
                     custom={step}
                     variants={swap}
-                    initial={reduce ? false : "enter"}
-                    animate="center"
+                    initial={false}
+                    animate={reduce || settled === swapKey ? "center" : "enter"}
                     exit={reduce ? undefined : "exit"}
                     // Leaving is quicker than arriving. Both pages are mounted for
                     // as long as the exit runs, and the page being left is the
