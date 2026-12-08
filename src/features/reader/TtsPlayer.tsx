@@ -435,6 +435,12 @@ export function TtsPlayer({
                 box is a transform, and a transform on a box that is changing
                 height stretches what is inside it. See `VIEW_FADE`. */}
             <SpeechCard
+              // A fresh instance per open, because that is what `initialView`
+              // and the card's own state assume. Without it, reopening inside
+              // the exit animation reused the outgoing card — same view, same
+              // fold — and the reader landed back on the sub-view they had
+              // just closed.
+              key={session.openSeq}
               className="max-h-[min(68vh,520px)] w-[min(92vw,420px)]"
               title={session.title}
               chapter={session.chapter}

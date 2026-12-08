@@ -70,6 +70,19 @@ interface SpeechSessionState {
    *  said rather than derived. Reset to `main` on every open that does not name
    *  a view, so the shortcut never becomes where the next reader lands too. */
   openAt: SpeechView;
+  /**
+   * Bumped every time the card is opened, and nothing else.
+   *
+   * `SpeechCard` reads `openAt` once, on mount — which is only true if it
+   * really does mount. `AnimatePresence` reuses a child that is still playing
+   * its exit, so closing the card and reopening it inside the ~300ms exit
+   * (which is what a reader does when they press 收起 and change their mind)
+   * kept the old instance and its old view: the card came back on 语速
+   * instead of its tiles. This is the key that makes "mounts fresh each time
+   * it opens" true, without an effect that would paint the old view for a
+   * frame first.
+   */
+  openSeq: number;
   /** Which of the two origins owns the voice right now. */
   origin: SpeechOrigin;
   /** The answer being read, or `null` while the voice belongs to a book. */
@@ -104,11 +117,19 @@ export const useSpeechSession = create<SpeechSessionState>()((set) => ({
   controls: null,
   open: false,
   openAt: "main",
+  openSeq: 0,
   origin: "book",
   activeId: null,
   publish: (patch) => set(patch),
   setControls: (controls) => set({ controls }),
-  setOpen: (open, at = "main") => set({ open, openAt: at }),
+  setOpen: (open, at = "main") =>
+    set((state) => ({
+      open,
+      openAt: at,
+      // Only an open is a new card. Closing must not move the key, or the
+      // element being sent out would be replaced by a fresh one mid-exit.
+      openSeq: open ? state.openSeq + 1 : state.openSeq,
+    })),
   startAi: (patch) =>
     set((state) => ({
       origin: "ai",
