@@ -167,27 +167,34 @@ function Waiting({ onCancel }: { onCancel: () => void }) {
   if (!visible) return null;
 
   return (
-    <div aria-live="polite" className="relative space-y-5">
+    <div aria-live="polite" className="space-y-5">
       {/* 霞 replaces the spinner that used to sit in the status row. A spinner
           turns at a fixed rate and therefore claims a rhythm it cannot know;
           the rail is anchored to the block the words will land in, and it
-          slows when the model does. */}
-      <span aria-hidden="true" className="ai-rail -left-3" />
-      <div className="space-y-2.5">
-        <div className="skeleton h-3 w-[38%] rounded-full" />
-        <div className="space-y-2.5 pt-1.5">
-          {[96, 88, 94, 64].map((width) => (
-            <div
-              key={width}
-              className="skeleton h-2.5 rounded-full"
-              style={{ width: `${width}%` }}
-            />
-          ))}
+          slows when the model does. It belongs to the skeleton, not to the
+          status row below it. */}
+      <div className="relative">
+        <span aria-hidden="true" className="ai-rail -left-3" />
+        <div className="space-y-2.5">
+          <div className="skeleton h-3 w-[38%] rounded-full" />
+          <div className="space-y-2.5 pt-1.5">
+            {[96, 88, 94, 64].map((width) => (
+              <div
+                key={width}
+                className="skeleton h-2.5 rounded-full"
+                style={{ width: `${width}%` }}
+              />
+            ))}
+          </div>
         </div>
       </div>
       <div className="flex items-center gap-2 text-[12px] leading-snug">
         <span className="text-text-2 shrink-0">正在生成导读</span>
-        {seconds > 0 && <span className="text-text-3 tabular-nums">· 已等待 {seconds} 秒</span>}
+        {seconds > 0 && (
+          <span aria-hidden="true" className="text-text-3 tabular-nums">
+            · 已等待 {seconds} 秒
+          </span>
+        )}
         <button
           type="button"
           onClick={onCancel}
