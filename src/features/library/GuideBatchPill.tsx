@@ -1,6 +1,7 @@
 import { AnimatePresence, motion } from "motion/react";
 import { CaretRight, Sparkle } from "@phosphor-icons/react";
 
+import { SpectrumBar } from "@/components/common/SpectrumBar";
 import { GlassButton } from "@/components/glass/button";
 import { OverlayPortal } from "@/components/glass/overlay";
 import { cn } from "@/lib/cn";
@@ -84,7 +85,7 @@ export function GuideBatchPill() {
               }
               title={collapsed ? "展开生成进度" : undefined}
               className={cn(
-                "glass-2 shadow-panel text-text-1 overflow-hidden",
+                "glass-2 shadow-panel text-text-1 relative overflow-hidden",
                 collapsed ? "rounded-full" : "rounded-2xl",
                 collapsed && "focus-visible:focus-ring cursor-default",
               )}
@@ -92,12 +93,18 @@ export function GuideBatchPill() {
               <div
                 className="flex items-center"
                 style={{
-                  padding: collapsed ? "4px 8px" : "8px 12px 8px 14px",
+                  padding: collapsed ? "4px 8px" : "8px 12px 12px 14px",
                   gap: collapsed ? "5px" : "10px",
                   transition: surface,
                 }}
               >
-                <Sparkle size={collapsed ? 11 : 14} className="text-accent shrink-0" aria-hidden />
+                {/* 霞: the ramp owns the colour while the run is live. The
+                    folded badge keeps its original accent sparkle. */}
+                <Sparkle
+                  size={collapsed ? 11 : 14}
+                  className={cn("shrink-0", collapsed ? "text-accent" : "text-text-2")}
+                  aria-hidden
+                />
 
                 {/* The body and the actions fold away inside `1fr → 0fr` grid
                   columns; only the counter peeks out on hover. The negative
@@ -216,6 +223,18 @@ export function GuideBatchPill() {
                   </div>
                 </div>
               </div>
+              {/* 霞: a readout, not a control, so the spectrum sits on the
+                  bottom edge rather than ringing the capsule. The folded badge
+                  stays exactly as it was: a line that short says nothing. */}
+              {!collapsed && (
+                <div className="pointer-events-none absolute inset-x-6 bottom-1.5">
+                  <SpectrumBar
+                    percent={run.total > 0 ? (run.generated / run.total) * 100 : 0}
+                    label="批量导读生成进度"
+                    className="h-0.5"
+                  />
+                </div>
+              )}
             </div>
           </motion.div>
         )}
