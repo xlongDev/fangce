@@ -84,8 +84,14 @@ export function BatchFillDialog({
 
   const close = () => {
     setConfirmedFor(null);
-    // A finished run is dismissed here; a running one keeps going.
-    if (!run.running) run.reset();
+    // A finished run is dismissed here; a running one keeps going — and keeps
+    // its pill. This is the hand-off `FillRunStatus`' own comment already
+    // promised ("关掉弹窗后，右下角胶囊显示的是同一组数字"): without it the
+    // dialog closed, the pill stayed hidden, and the run went on filling with
+    // no progress and no 停止 anywhere.
+    const live = useFillRun.getState().running;
+    if (live) useFillRun.getState().setBackground(true);
+    else run.reset();
     onClose();
   };
 

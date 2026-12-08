@@ -610,7 +610,24 @@ const createAudiobookRun: StateCreator<AudiobookRunState> = (set, get) => ({
       background: isLive(current) && !sameRun ? get().background : false,
     });
   },
-  closeForeground: () => set({ foregroundOpen: false }),
+  /**
+   * Closes the dialog — and hands a live run to the pill.
+   *
+   * Closing is not cancelling: the run lives in this store and keeps
+   * synthesising. This used to leave `background` false, so a reader who
+   * dismissed the dialog with a click outside (or Escape) was left with a job
+   * still running and nothing on screen saying so — no progress, no 停止. The
+   * pill only ever appeared after pressing 后台运行, which is the same hand-off
+   * spelled out. A finished run leaves nothing behind: the dialog was the
+   * result view, and closing it dismisses the result.
+   */
+  closeForeground: () => {
+    const current = get().run;
+    set({
+      foregroundOpen: false,
+      background: current !== null && current.status !== "done",
+    });
+  },
   collapsed: false,
   setCollapsed: (collapsed) => set({ collapsed }),
   openBatchSheet: () => set({ batchSheetOpen: true }),

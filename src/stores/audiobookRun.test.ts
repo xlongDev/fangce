@@ -213,7 +213,7 @@ it("reports automatic voice switches in the toast and last export", async () => 
   expect(state().lastExport?.voiceSwitches).toBe(5);
 });
 
-it("keeps the pill hidden until the reader explicitly goes background", async () => {
+it("keeps the pill hidden until the reader hands the run over", async () => {
   startExport.mockImplementation(() => new Promise(() => {}));
 
   state().start(request);
@@ -225,6 +225,42 @@ it("keeps the pill hidden until the reader explicitly goes background", async ()
   // 胶囊的「返回界面」回到对话框：前台有完整进度，右下角该让位。
   state().openForeground();
   expect(state()).toMatchObject({ foregroundOpen: true, background: false });
+});
+
+it("hands a live run to the pill when the dialog is closed", () => {
+  startExport.mockImplementation(() => new Promise(() => {}));
+
+  state().start(request);
+  state().openForeground();
+  expect(state()).toMatchObject({ foregroundOpen: true, background: false });
+
+  // A click outside the dialog, or Escape, lands here. The run is not
+  // cancelled by closing, so the pill has to take it — otherwise it keeps
+  // synthesising with nothing on screen saying so, and no way to stop it.
+  state().closeForeground();
+  expect(state()).toMatchObject({ foregroundOpen: false, background: true });
+});
+
+it("leaves no pill behind when the dialog closes on a finished run", async () => {
+  startExport.mockResolvedValue({
+    bookId: "b1",
+    path: "/tmp/看见",
+    chapters: 23,
+    bytes: 3_000_000,
+    skipped: 0,
+    skippedSentences: [],
+    voiceSwitches: 0,
+    cancelled: false,
+  });
+
+  state().start(request);
+  await waitFor(() => expect(run()?.status).toBe("done"));
+  state().openForeground();
+  state().closeForeground();
+
+  // The dialog was the result view; closing it dismisses the result rather
+  // than parking a "已完成" capsule in the corner.
+  expect(state()).toMatchObject({ foregroundOpen: false, background: false });
 });
 
 it("leaves the open foreground dialog alone when a run starts", async () => {

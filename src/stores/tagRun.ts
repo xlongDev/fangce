@@ -124,7 +124,21 @@ export const useTagRun = create<TagRunState>((set, get) => ({
     // 回到对话框就有完整进度界面了，右下角那条该收起来（同 fillRun.openSheet）。
     if (review) set({ reviewSheetOpen: true, background: false });
   },
-  closeReviewSheet: () => set({ reviewSheetOpen: false }),
+  /**
+   * Closes the review sheet — and gives the pill back.
+   *
+   * Opening the sheet hands the progress over and turns the pill off; without
+   * the reverse a review that is still running (or still waiting for the
+   * reader to apply it) ends up reachable from nowhere: no sheet, no pill,
+   * and `requestReview` is only wired to the pill's own 返回界面. A review
+   * object outlives its sheet — it is dismissed, not closed — so its presence
+   * is what says there is still something to come back to.
+   */
+  closeReviewSheet: () =>
+    set((state) => ({
+      reviewSheetOpen: false,
+      background: state.running || state.review !== null,
+    })),
   /** 只撤掉胶囊入口；对话框的成功态由它自己显示，读者点「完成」再关窗。 */
   clearReview: () => set({ review: null }),
   /** 胶囊上的「关闭」：整批丢弃，顺手把可能开着的对话框也关掉。 */

@@ -317,3 +317,28 @@ describe("the whole-shelf run", () => {
     expect(useFillRun.getState().total).toBe(CHUNK * 2);
   });
 });
+
+/** 面板与胶囊是同一份进度的两个视图：关掉面板必须把胶囊交回来。
+ *  否则正在跑的补全既没有面板、也没有胶囊 —— 看不见，也停不掉。 */
+it("关掉补全面板时把胶囊交还给还在跑的任务", () => {
+  propose.mockImplementation(() => new Promise(() => {}));
+  useFillRun.getState().start(ids(1));
+  useFillRun.getState().setBackground(true);
+
+  useFillRun.getState().openSheet();
+  expect(useFillRun.getState()).toMatchObject({ sheetOpen: true, background: false });
+
+  useFillRun.getState().closeSheet();
+  expect(useFillRun.getState()).toMatchObject({ sheetOpen: false, background: true });
+});
+
+it("跑完且没有待补的书，关掉面板就不留胶囊", async () => {
+  useFillRun.getState().start(ids(1));
+  await vi.waitFor(() => expect(useFillRun.getState().running).toBe(false));
+  useFillRun.getState().setBackground(true);
+
+  useFillRun.getState().openSheet();
+  useFillRun.getState().closeSheet();
+  // 面板就是结果视图，关掉它就是关掉结果。
+  expect(useFillRun.getState().background).toBe(false);
+});

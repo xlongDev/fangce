@@ -250,3 +250,17 @@ it("一批没有可写入的标签就停下", async () => {
   expect(suggest).toHaveBeenCalledTimes(1);
   expect(useTagRun.getState().stopped).toMatch(/没有可写入的标签/);
 });
+
+/** 审阅面板与胶囊是同一份进度的两个视图，而且「返回界面」只挂在胶囊上。
+ *  关掉面板不把胶囊交回来，正在跑的审阅就再也进不去了。 */
+it("关掉审阅面板时把胶囊交还给还没结束的审阅", async () => {
+  suggest.mockResolvedValue(answer(0));
+  useTagRun.getState().startReview(ids);
+  useTagRun.getState().setBackground(true);
+
+  useTagRun.getState().requestReview();
+  expect(useTagRun.getState()).toMatchObject({ reviewSheetOpen: true, background: false });
+
+  useTagRun.getState().closeReviewSheet();
+  expect(useTagRun.getState()).toMatchObject({ reviewSheetOpen: false, background: true });
+});

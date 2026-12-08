@@ -138,7 +138,20 @@ export const useFillRun = create<FillRun>((set, get) => ({
   setCollapsed: (collapsed) => set({ collapsed }),
   // 回到完整界面就把常驻条收起来：进度又有了落脚处，不必占着右下角。
   openSheet: () => set({ sheetOpen: true, background: false }),
-  closeSheet: () => set({ sheetOpen: false }),
+  /**
+   * Closes the sheet — and gives the pill back while the run still needs it.
+   *
+   * `openSheet` hands the progress to the sheet and turns the pill off; the
+   * reverse has to happen on the way out, or a run that is still filling ends
+   * up with neither: no sheet, no pill, and no 停止 anywhere. A run that
+   * finished with nothing left to answer keeps no pill — the sheet was the
+   * result view, and closing it dismisses the result.
+   */
+  closeSheet: () =>
+    set((state) => ({
+      sheetOpen: false,
+      background: state.running || state.pending.length > 0,
+    })),
   setBackground: (background) => set({ background }),
   cancel: () => {
     set({ cancelled: true });
