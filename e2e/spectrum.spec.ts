@@ -42,6 +42,8 @@ test("the rim spins, the halo holds still, and light paper stays legible", async
   await mountProbe(page);
 
   const dark = await page.evaluate((selector) => {
+    // The app's theme effect can overwrite the attribute set in mountProbe.
+    document.documentElement.setAttribute("data-theme", "dark");
     const rim = document.querySelector(`${selector} .ai-live`)!;
     const halo = document.querySelector(`${selector} .ai-halo`)!;
     return {
@@ -71,6 +73,22 @@ test("the rim spins, the halo holds still, and light paper stays legible", async
   for (const stop of light.stops) {
     expect(contrast(stop, "#fcfdfe")).toBeGreaterThanOrEqual(3);
   }
+});
+
+test("the rim's gradient advances, not just its animation clock", async ({ page }) => {
+  await mountProbe(page);
+  const background = () =>
+    page.evaluate(
+      (selector) =>
+        getComputedStyle(document.querySelector(`${selector} .ai-live`)!, "::after")
+          .backgroundImage,
+      PROBE,
+    );
+
+  const before = await background();
+  expect(before).toContain("conic-gradient");
+  await page.waitForTimeout(500);
+  expect(await background()).not.toBe(before);
 });
 
 test("reduced motion stops the rim but keeps the rail breathing", async ({ page }) => {

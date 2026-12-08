@@ -142,19 +142,10 @@
   --spectrum-6: #ffc46b;
   --spectrum-bloom: 0.9;
   --spectrum-blur: 9px;
-  /* The ramp is a token so the three carriers cannot drift apart. `var()`
-     inside a custom property resolves where the property is *used*, so
-     `--spectrum-angle` still comes from the animated element. */
-  --spectrum-ramp: conic-gradient(
-    from var(--spectrum-angle),
-    var(--spectrum-1),
-    var(--spectrum-2),
-    var(--spectrum-3),
-    var(--spectrum-4),
-    var(--spectrum-5),
-    var(--spectrum-6),
-    var(--spectrum-1)
-  );
+  /* The conic ramp is declared on the two animated pseudos, not here. An
+     unregistered custom property is substituted where it is declared, so a
+     root-level ramp froze `--spectrum-angle` at 0deg and the rim never moved.
+     The six stops still live here so the carriers cannot drift apart. */
   /* The same six stops laid out linearly, for anything wider than it is tall.
      A conic ramp on a 6px × 300px track rotates its hues around a centre that
      is nowhere near the pixels you can see, so the bar reads as two colours. */
@@ -741,6 +732,24 @@ button {
   to {
     --spectrum-angle: 360deg;
   }
+}
+
+/* Declared on the animated element on purpose: `--spectrum-angle` is registered
+   with `inherits: false`, so a ramp inherited from :root resolved it at 0deg
+   once and stayed there. Measured: the animation clock advanced while the
+   computed backgroundImage was byte-identical. */
+.ai-live::after,
+.ai-halo::before {
+  --spectrum-ramp: conic-gradient(
+    from var(--spectrum-angle),
+    var(--spectrum-1),
+    var(--spectrum-2),
+    var(--spectrum-3),
+    var(--spectrum-4),
+    var(--spectrum-5),
+    var(--spectrum-6),
+    var(--spectrum-1)
+  );
 }
 
 @keyframes spectrum-run {
