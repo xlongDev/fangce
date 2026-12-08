@@ -88,8 +88,15 @@ export function SummaryPanel({
             type="button"
             disabled={building || missing === 0}
             onClick={() => build.mutate()}
-            className="glass-liquid text-accent focus-visible:focus-ring shrink-0 rounded-full px-3 py-1 text-[11.5px] font-medium transition-opacity hover:opacity-90 disabled:opacity-45"
+            className={cn(
+              "glass-liquid focus-visible:focus-ring shrink-0 rounded-full px-3 py-1 text-[11.5px] font-medium transition-colors hover:opacity-90",
+              // 霞: while the model is filling chapters the accent steps back
+              // and the rim carries the status. The dim is dropped with it —
+              // a running job's progress should not be shown at 45%.
+              building ? "ai-live text-text-1" : "text-accent disabled:opacity-45",
+            )}
           >
+            {building ? <span aria-hidden="true" className="ai-halo" /> : null}
             {building
               ? progress
                 ? `${progress.done}/${progress.total} 章`
@@ -108,7 +115,12 @@ export function SummaryPanel({
               setKind("recap");
               ai.sendRecap(bookId, currentIdx);
             }}
-            className="border-hairline text-text-2 hover:text-text-1 focus-visible:focus-ring flex-1 rounded-lg border px-2 py-1.5 text-[12px] transition-colors disabled:opacity-45"
+            className={cn(
+              "border-hairline text-text-2 hover:text-text-1 focus-visible:focus-ring flex-1 rounded-lg border px-2 py-1.5 text-[12px] transition-colors disabled:opacity-45",
+              // Only the kind actually running lights up: both buttons are
+              // disabled during a stream, and two rims would say two jobs.
+              kind === "recap" && ai.streaming && "ai-live text-text-1",
+            )}
           >
             {kind === "recap" && ai.streaming
               ? "正在整理前情…"
@@ -123,7 +135,10 @@ export function SummaryPanel({
               setKind("brief");
               ai.sendBrief(bookId, currentIdx);
             }}
-            className="border-hairline text-text-2 hover:text-text-1 focus-visible:focus-ring flex-1 rounded-lg border px-2 py-1.5 text-[12px] transition-colors disabled:opacity-45"
+            className={cn(
+              "border-hairline text-text-2 hover:text-text-1 focus-visible:focus-ring flex-1 rounded-lg border px-2 py-1.5 text-[12px] transition-colors disabled:opacity-45",
+              kind === "brief" && ai.streaming && "ai-live text-text-1",
+            )}
           >
             {kind === "brief" && ai.streaming
               ? "正在生成简报…"
@@ -157,7 +172,10 @@ export function SummaryPanel({
           {ai.error ? (
             <AiErrorCard message={ai.error} />
           ) : (
-            <div className="flex items-start gap-2">
+            <div className={cn("flex items-start gap-2", ai.streaming && "relative")}>
+              {/* In the panel's own padding gutter, so the paragraph does not
+                  move when the stream ends — same rule as the assistant. */}
+              {ai.streaming ? <span aria-hidden="true" className="ai-rail -left-2.5" /> : null}
               <div className="min-w-0 flex-1 [&_p]:text-[12.5px] [&_p]:leading-relaxed">
                 <AiSpeechText id={speechId} text={ai.text} />
               </div>

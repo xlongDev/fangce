@@ -198,6 +198,7 @@ export function NoteAction({
   text,
   disabled,
   danger,
+  live,
   onClick,
   children,
 }: {
@@ -205,6 +206,15 @@ export function NoteAction({
   text: string;
   disabled?: boolean;
   danger?: boolean;
+  /**
+   * 霞: a model is working for this button right now.
+   *
+   * Edge only, no bloom — this strip is a row of bare words with no surface
+   * under them, and a halo around one of four words would make it the loudest
+   * object on the page. The 1px rim is enough to say which one is running, and
+   * it is the same rim every other generating control wears.
+   */
+  live?: boolean;
   onClick: () => void;
   children: React.ReactNode;
 }) {
@@ -227,6 +237,10 @@ export function NoteAction({
         "text-text-2 hover:text-text-1 hover:bg-(--glass-btn)",
         danger && "hover:text-red-400",
         "disabled:pointer-events-none disabled:opacity-40",
+        // The rim draws the surface this row does not otherwise have, so it
+        // also has to keep the label at full strength: a generating control
+        // shown at 40% is a status shown at 40%.
+        live && "ai-live text-text-1 disabled:opacity-90",
       )}
     >
       {children}

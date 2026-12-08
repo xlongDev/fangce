@@ -265,6 +265,7 @@ function TagDialogBody({ single, startTags, allTags, busy, onCancel, onSave }: T
             variant="subtle"
             onClick={() => void askAi()}
             disabled={busy || aiBusy}
+            live={aiBusy}
           >
             {aiBusy ? <CircleNotch size={13} className="animate-spin" /> : <Sparkle size={13} />}
             {aiBusy ? "正在生成建议" : "AI 生成标签"}

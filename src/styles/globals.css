@@ -126,6 +126,47 @@
      its artwork; on a near-white glass card that is invisible, so light gets
      a warm pass instead. */
   --card-sheen: rgba(255, 255, 255, 0.12);
+
+  /* 霞 — the spectrum that means "a model is working". Six stops, fixed on
+     purpose: the accent is the app's own voice and the reader may repaint it,
+     but this ramp has to read the same in every install because it is a
+     status signal, not a brand colour. The two never compete either — while a
+     model runs, an accent-filled button steps back to glass and the ramp owns
+     the edge; when the answer lands the ramp leaves and the accent returns.
+     Dark is *emission*: a lit edge with a bloom around it. */
+  --spectrum-1: #ff7ab8;
+  --spectrum-2: #c07bff;
+  --spectrum-3: #6f9dff;
+  --spectrum-4: #4fe0d2;
+  --spectrum-5: #9fe870;
+  --spectrum-6: #ffc46b;
+  --spectrum-bloom: 0.9;
+  --spectrum-blur: 9px;
+  /* The ramp is a token so the three carriers cannot drift apart. `var()`
+     inside a custom property resolves where the property is *used*, so
+     `--spectrum-angle` still comes from the animated element. */
+  --spectrum-ramp: conic-gradient(
+    from var(--spectrum-angle),
+    var(--spectrum-1),
+    var(--spectrum-2),
+    var(--spectrum-3),
+    var(--spectrum-4),
+    var(--spectrum-5),
+    var(--spectrum-6),
+    var(--spectrum-1)
+  );
+  /* The same six stops laid out linearly, for anything wider than it is tall.
+     A conic ramp on a 6px × 300px track rotates its hues around a centre that
+     is nowhere near the pixels you can see, so the bar reads as two colours. */
+  --spectrum-line: linear-gradient(
+    90deg,
+    var(--spectrum-1),
+    var(--spectrum-2),
+    var(--spectrum-3),
+    var(--spectrum-4),
+    var(--spectrum-5),
+    var(--spectrum-6)
+  );
 }
 
 /* -- light ----------------------------------------------------------
@@ -205,6 +246,20 @@
   /* Pure white on the near-white card measured invisible; a faint warm pass
      is the same light cue and actually reads on paper. */
   --card-sheen: rgba(255, 248, 232, 0.6);
+
+  /* 霞 on paper is not the same light dimmed. Emission needs a dark backdrop
+     to bleed into; on a near-white pane a real glow turns to grey haze. So the
+     light theme is *thin-film interference* instead — the same six hues,
+     darkened to keep the ring readable against #dfe3ec, with the bloom cut to
+     a hint. It reads as the back of a CD, not as a light source. */
+  --spectrum-1: #e2559a;
+  --spectrum-2: #9a5ce0;
+  --spectrum-3: #4a7fe0;
+  --spectrum-4: #1fae9f;
+  --spectrum-5: #5aa832;
+  --spectrum-6: #cf9020;
+  --spectrum-bloom: 0.16;
+  --spectrum-blur: 7px;
 }
 
 /* -- reduced transparency (system or user opt-out) ------------------ */
@@ -220,6 +275,10 @@
        looks worse than either extreme. */
     --glass-sheen: transparent;
     --glass-sheen-soft: transparent;
+    /* A bloom is a blurred layer that costs a full-surface composite. Someone
+       who asked for less transparency asked for less of exactly this; the 1px
+       rim survives and still says the model is running. */
+    --spectrum-bloom: 0;
   }
   [data-theme="light"] {
     --surface-1: rgba(255, 255, 255, 0.94);
@@ -234,6 +293,7 @@
   --surface-3: rgba(28, 31, 38, 0.98);
   --glass-sheen: transparent;
   --glass-sheen-soft: transparent;
+  --spectrum-bloom: 0;
 }
 [data-transparency="reduced"][data-theme="light"] {
   --surface-1: rgba(255, 255, 255, 0.94);
@@ -420,6 +480,67 @@ button {
   border-radius: 9999px;
 }
 
+/* -- 霞 · the bar ------------------------------------------------------
+   Determinate progress for a model's job — the third carrier.
+
+   The ramp is anchored to the **track**, and the fill is a window over it.
+   That is the whole point: at 25% you see the first quarter of the spectrum
+   (rose → violet), at 75% three quarters of it, so the colour at the leading
+   edge is a function of progress and nothing is ever compressed. A gradient
+   sized to the *fill* instead puts all six hues into however many pixels have
+   filled — at 24% of a 132px capsule that is a 30px candy stripe, which is
+   exactly how this looked before.
+
+   Unlayered rules rather than `@utility`: `.progress-round` is unlayered too,
+   and an unlayered rule beats anything in `@layer utilities` regardless of
+   order. Height is left to the caller (`h-1.5` / `h-1`) for the same reason —
+   a height here would outrank the utility and pin every bar to 6px. */
+@property --spectrum-progress {
+  syntax: "<percentage>";
+  initial-value: 0%;
+  inherits: false;
+}
+
+.spectrum-track {
+  position: relative;
+  width: 100%;
+  overflow: hidden;
+  border-radius: 9999px;
+  background-color: var(--surface-2);
+  /* A groove, not a stripe: the bar has to read as something filling. */
+  box-shadow: inset 0 1px 2px rgb(0 0 0 / 0.22);
+}
+
+[data-theme="light"] .spectrum-track {
+  box-shadow: inset 0 1px 2px rgb(16 20 28 / 0.08);
+}
+
+.spectrum-fill {
+  position: absolute;
+  inset: 0;
+  border-radius: 9999px;
+  background-image: var(--spectrum-line);
+  /* The same lit top edge every glass surface in this app carries. */
+  box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.3);
+  clip-path: inset(0 calc(100% - var(--spectrum-progress)) 0 0 round 9999px);
+  transition: --spectrum-progress 220ms var(--ease-out);
+}
+
+/* The accent tone: the same bar, in the app's ordinary progress language.
+   Used when the job's product leaves the app (an MP3 folder, a backup) rather
+   than being read here — see `SpectrumBar` for why the test is the product and
+   not the engine. */
+.spectrum-fill--accent {
+  background-image: none;
+  background-color: var(--accent);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .spectrum-fill {
+    transition: none;
+  }
+}
+
 /* -- surfaces the browser draws and we did not ----------------------
    Caret, scrollbars, placeholder, underline offset and the native control
    accent all ship with UA defaults that belong to no design system. These
@@ -592,6 +713,205 @@ button {
   background-color: var(--surface-3);
   border: 1px solid var(--hairline);
   box-shadow: var(--shadow-panel);
+}
+
+/* -- 霞 · the carriers ------------------------------------------------
+   Nothing glows at rest. An AI button that always shimmers has spent the
+   signal before it is needed, and three jobs running at once would read as a
+   fairground. Four carriers share the tokens above — edge (a submit button),
+   rail (an answer being written), orbit (a background run), field (a
+   whole-page job) — and only the carriers on screen animate.
+
+   `@property` is what makes the rotation animatable at all: a conic gradient
+   only interpolates if its start angle is a registered `<angle>`. Without it
+   the browser swaps between two discrete values and the ring steps. */
+@property --spectrum-angle {
+  syntax: "<angle>";
+  initial-value: 0deg;
+  inherits: false;
+}
+
+@keyframes spectrum-spin {
+  to {
+    --spectrum-angle: 360deg;
+  }
+}
+
+@keyframes spectrum-run {
+  from {
+    transform: translateY(-100%);
+  }
+  to {
+    transform: translateY(200%);
+  }
+}
+
+@keyframes spectrum-breathe {
+  0%,
+  100% {
+    opacity: 0.4;
+  }
+  50% {
+    opacity: 1;
+  }
+}
+
+/* The rim. The mask keeps only a 1px ring, so the fill and the label on it are
+   never touched: a spectrum behind a word costs contrast, and every one of
+   these buttons carries a word. `isolation` traps the negative z-index inside
+   the host, which is also what keeps the ring from sliding under the glass
+   behind it. */
+@utility ai-live {
+  position: relative;
+  isolation: isolate;
+
+  &::after {
+    content: "";
+    position: absolute;
+    inset: -1px;
+    padding: 1px;
+    border-radius: inherit;
+    z-index: -1;
+    pointer-events: none;
+    background: var(--spectrum-ramp);
+    -webkit-mask:
+      linear-gradient(#000 0 0) content-box,
+      linear-gradient(#000 0 0);
+    -webkit-mask-composite: xor;
+    mask:
+      linear-gradient(#000 0 0) content-box,
+      linear-gradient(#000 0 0);
+    mask-composite: exclude;
+    animation: spectrum-spin 6.4s linear infinite;
+  }
+}
+
+/* The bloom needs its own node, not a second pseudo-element. `mask` is applied
+   *after* `filter`, so one node carrying both blurs the ring and then cuts the
+   blur straight back to a hard 1px edge. Measured, not assumed: the first
+   preview drew no halo at all until the two were split, and the crop only
+   looked right at 6x. Hence one `<span class="ai-halo">` inside the host. */
+@utility ai-halo {
+  position: absolute;
+  inset: -3px;
+  border-radius: inherit;
+  z-index: -1;
+  pointer-events: none;
+  filter: blur(var(--spectrum-blur));
+  opacity: var(--spectrum-bloom);
+
+  &::before {
+    content: "";
+    position: absolute;
+    inset: 0;
+    padding: 2px;
+    border-radius: inherit;
+    background: var(--spectrum-ramp);
+    -webkit-mask:
+      linear-gradient(#000 0 0) content-box,
+      linear-gradient(#000 0 0);
+    -webkit-mask-composite: xor;
+    mask:
+      linear-gradient(#000 0 0) content-box,
+      linear-gradient(#000 0 0);
+    mask-composite: exclude;
+    animation: spectrum-spin 6.4s linear infinite;
+  }
+}
+
+/* Wide surfaces do not get a rim. A six-hue ring around a 400px card reads as
+   a neon frame rather than as a lit edge — the same reason every reference
+   image only ever rings a small control. A 1px line across the top, faded at
+   both ends, is the same signal at a size that stays quiet. Static on
+   purpose: the words arriving inside the card are already the motion. */
+@utility ai-field {
+  position: relative;
+  isolation: isolate;
+
+  &::before {
+    content: "";
+    position: absolute;
+    top: 0;
+    left: 12%;
+    right: 12%;
+    height: 1px;
+    pointer-events: none;
+    background: var(--spectrum-line);
+    -webkit-mask-image: linear-gradient(90deg, transparent, #000 18%, #000 82%, transparent);
+    mask-image: linear-gradient(90deg, transparent, #000 18%, #000 82%, transparent);
+  }
+}
+
+/* The rail: a stream is not a progress bar, so it carries no percentage. It
+   runs at the speed of the tokens — a stationary rail is the honest signal
+   that the model has stalled, which a spinner can never say. Placement is the
+   caller's (`left-0` on a flush block, `-left-2.5` in a padded gutter), so
+   the utility deliberately sets no `left`. */
+@utility ai-rail {
+  position: absolute;
+  top: 2px;
+  bottom: 2px;
+  width: 2.5px;
+  border-radius: 2px;
+  overflow: hidden;
+  pointer-events: none;
+
+  /* The track. The comet alone was the whole rail at first, and on a long
+     answer it meant the indicator existed only wherever the comet happened to
+     be — for most of a 500px column there was nothing to see, which reads as
+     "this has no indicator at all". The track keeps the line present; the
+     comet is what makes it alive. */
+  &::before {
+    content: "";
+    position: absolute;
+    inset: 0;
+    border-radius: inherit;
+    background: linear-gradient(
+      180deg,
+      transparent,
+      var(--spectrum-3) 28%,
+      var(--spectrum-5) 72%,
+      transparent
+    );
+    opacity: 0.38;
+  }
+
+  &::after {
+    content: "";
+    position: absolute;
+    inset: 0 0 auto 0;
+    height: 52%;
+    background: linear-gradient(
+      180deg,
+      transparent,
+      var(--spectrum-3) 28%,
+      var(--spectrum-5) 68%,
+      transparent
+    );
+    animation: spectrum-run 2.6s cubic-bezier(0.4, 0, 0.6, 1) infinite;
+  }
+}
+
+/* A still ring is the film on a soap bubble and reads fine; a still rail is a
+   tick mark that reads as broken. So under reduced motion the rail keeps one
+   quiet signal — a slow breath, no travel. */
+@media (prefers-reduced-motion: reduce) {
+  .ai-live::after,
+  .ai-halo::before {
+    animation: none;
+  }
+
+  /* The comet stops travelling and the whole rail takes its place: one still
+     line, breathing, so the block is still marked as working. */
+  .ai-rail::after {
+    height: 100%;
+    background: linear-gradient(180deg, transparent, var(--spectrum-4), transparent);
+    animation: spectrum-breathe 2.4s ease-in-out infinite;
+  }
+
+  .ai-rail::before {
+    opacity: 0;
+  }
 }
 
 /* -- liquid glass, for the surfaces that float over something ------------

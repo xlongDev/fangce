@@ -701,6 +701,7 @@ function BookSection({
             disabled={blocked !== undefined || recap.streaming}
             onClick={() => recap.sendNotesRecap(book.id)}
             className="h-7 rounded-full px-2.5 text-[11.5px]"
+            live={recap.streaming}
           >
             {recap.streaming ? "AI 整理中…" : review ? "重新整理" : "AI 整理成一段"}
           </GlassButton>
@@ -709,7 +710,15 @@ function BookSection({
       </header>
 
       {(review || recap.error) && (
-        <div className="border-hairline mb-2 rounded-lg border px-3 py-2.5">
+        <div
+          className={cn(
+            "border-hairline mb-2 rounded-lg border px-3 py-2.5",
+            // 霞: the same field line the structured-notes card wears — the
+            // card is what the model is writing into, and a rim on a card this
+            // wide reads as a neon frame rather than as a lit edge.
+            recap.streaming && "ai-field",
+          )}
+        >
           {recap.error ? (
             <AiErrorCard message={recap.error} />
           ) : (

@@ -14,6 +14,19 @@ interface GlassButtonProps extends Omit<HTMLMotionProps<"button">, "ref" | "chil
   size?: Size;
   leading?: ReactNode;
   trailing?: ReactNode;
+  /**
+   * 霞: a model is working right now, so draw the spectrum rim and its bloom.
+   *
+   * This only draws it — the caller owns the state. Nothing glows at rest: a
+   * button that always shimmers has spent the signal before it is needed, and
+   * a screen with three running jobs would read as a fairground.
+   *
+   * Pair it with `variant="subtle"` while live. The accent is the app's own
+   * voice; during a generation the ramp is, and two colours competing on one
+   * button is the one arrangement this system refuses. The accent returns
+   * with the answer.
+   */
+  live?: boolean;
   children?: ReactNode;
 }
 
@@ -53,6 +66,7 @@ export const GlassButton = forwardRef<HTMLButtonElement, GlassButtonProps>(funct
     children,
     type = "button",
     disabled,
+    live = false,
     ...rest
   },
   ref,
@@ -73,13 +87,21 @@ export const GlassButton = forwardRef<HTMLButtonElement, GlassButtonProps>(funct
         // `nowrap` also makes min-content == full label width, so `min-width:
         // auto` stops the flex squeeze from ever getting that far.
         "inline-flex items-center justify-center gap-2 border font-medium whitespace-nowrap",
-        "focus-visible:focus-ring transition-colors disabled:pointer-events-none disabled:opacity-50",
+        "focus-visible:focus-ring transition-colors disabled:pointer-events-none",
+        // A live button is a status readout first and a control second: the
+        // caller has already disabled it, and the rim is the only thing saying
+        // the job is still alive. Half opacity would halve the signal.
+        live ? "disabled:opacity-90" : "disabled:opacity-50",
         VARIANT[variant],
         SIZE[size],
+        live && "ai-live",
         className,
       )}
       {...rest}
     >
+      {/* Out of flow and behind the fill, so it neither shifts the label nor
+          dims it. `ai-halo` carries the blur; `ai-live` carries the rim. */}
+      {live ? <span aria-hidden="true" className="ai-halo" /> : null}
       {leading}
       {children}
       {trailing}

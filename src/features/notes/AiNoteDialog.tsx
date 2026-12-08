@@ -128,8 +128,11 @@ export function AiNoteDialog({
             )}
             <div className="flex items-center gap-2">
               <GlassButton
-                variant="primary"
+                variant={suggest.isPending ? "subtle" : "primary"}
                 size="md"
+                // 霞: accent steps back while the model reads, so the ramp
+                // owns the edge; the label still says what it is doing.
+                live={suggest.isPending}
                 disabled={suggest.isPending || ids.length === 0}
                 onClick={ask}
               >

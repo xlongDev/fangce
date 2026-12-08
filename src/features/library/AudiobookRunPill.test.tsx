@@ -210,9 +210,21 @@ describe("有声书导出的常驻胶囊", () => {
 
     const track = document.querySelector<HTMLElement>("[data-audiobook-run-progress]");
     expect(track).not.toBeNull();
-    const fill = track?.querySelector<HTMLElement>(".bg-accent");
+    // The fill is a window over a track-anchored spectrum now, so its width is
+    // the whole track and the progress is the clip — a `width: 25%` fill would
+    // squeeze all six hues into 25% of the bar, which is what made this look
+    // like a candy stripe.
+    const fill = track?.querySelector<HTMLElement>(".spectrum-fill");
     expect(fill).not.toBeNull();
-    expect(fill?.style.width).toBe("25%");
+    expect(fill?.style.getPropertyValue("--spectrum-progress")).toBe("25%");
+    // An export's product leaves the app, so the bar wears the accent — the
+    // same language as backup's. Not because the engine isn't a model: the
+    // reader picks Edge or their own `/audio/speech` endpoint, and a colour
+    // that followed a dropdown would be a colour nobody could learn.
+    expect(fill?.classList.contains("spectrum-fill--accent")).toBe(true);
+    // …and the semantics are still a real <progress>.
+    const bar = track?.querySelector("progress");
+    expect(bar?.value).toBe(25);
   });
 
   it("「返回界面」回阅读页并开原对话框，胶囊让位", async () => {

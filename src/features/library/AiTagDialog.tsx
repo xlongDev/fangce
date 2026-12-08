@@ -4,6 +4,7 @@ import { CircleNotch, PencilSimple, Sparkle, Tag, X } from "@phosphor-icons/reac
 import { GlassButton } from "@/components/glass/button";
 import { GlassInput, GlassSwitch } from "@/components/glass/input";
 import { GlassDialog } from "@/components/glass/overlay";
+import { SpectrumBar } from "@/components/common/SpectrumBar";
 import { useApplySuggestedTags, useSuggestTags } from "@/hooks/useTags";
 import { useTagRun, type TagReview } from "@/stores/tagRun";
 import type { TagAdd, TagRun as TagRunData } from "@/types/ipc";
@@ -396,6 +397,16 @@ export function AiTagDialog({
               正在生成全部建议 · 第 {review!.done}/{review!.total} 批 · 已收集 {review!.rows.length}{" "}
               本
             </p>
+            {/* 霞 · the bar, because this job has a denominator: batches are
+                counted, so the spectrum can show how far along it is instead
+                of only spinning. The 生成全部建议 button is gone by now — the
+                run replaced it with this card — and a spinner alone was the
+                one surface in the app where a model works and nothing said so. */}
+            <SpectrumBar
+              percent={review!.total > 0 ? (review!.done / review!.total) * 100 : 0}
+              label="标签建议生成进度"
+              className="mt-2 h-1.5"
+            />
             <p className="text-text-3 mt-1.5 text-[11.5px] leading-relaxed">
               全程不写入。中途停止会保留已生成的建议供审阅；关掉窗口也会继续在后台生成，进度见右下角。
             </p>
@@ -403,6 +414,9 @@ export function AiTagDialog({
               <GlassButton
                 size="sm"
                 variant="subtle"
+                // 霞: this is the control that owns the running job now, so it
+                // wears the edge — the same rule as every other 停止 in the app.
+                live
                 onClick={() => useTagRun.getState().cancelReview()}
               >
                 停在这里并审阅
@@ -461,8 +475,13 @@ export function AiTagDialog({
             </p>
             <div className="flex items-center gap-2">
               <GlassButton
-                variant="primary"
+                variant={suggest.isPending ? "subtle" : "primary"}
                 size="md"
+                // 霞: the accent steps back while the model reads, so the two
+                // colours never sit on one button. Disabled, so it also dims —
+                // the rim still says the run is alive, the label says what it
+                // is doing.
+                live={suggest.isPending}
                 disabled={busy || ids.length === 0}
                 onClick={ask}
               >
@@ -657,7 +676,13 @@ export function AiTagDialog({
               完成
             </GlassButton>
             {remaining > 0 && (
-              <GlassButton variant="primary" size="md" disabled={suggest.isPending} onClick={ask}>
+              <GlassButton
+                variant={suggest.isPending ? "subtle" : "primary"}
+                size="md"
+                live={suggest.isPending}
+                disabled={suggest.isPending}
+                onClick={ask}
+              >
                 {suggest.isPending ? "正在看下一批…" : `继续下一批（还剩 ${remaining} 本）`}
               </GlassButton>
             )}

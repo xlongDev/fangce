@@ -769,6 +769,12 @@ function Turn({
   // failed; the second is already reported by the error card below it.
   if (!turn.content && !streaming) return null;
   const thinking = streaming && !turn.content;
+  // `streaming` reaches every turn on purpose — they all have to see the same
+  // falling edge — so it cannot decide who glows: a ten-turn history would
+  // light up ten rails at once. `canAutoPlay` is the same fact under another
+  // name (only the newest answer is the one being written into), and the rail
+  // needs exactly that.
+  const writing = streaming && canAutoPlay;
 
   return (
     <div className="mb-4">
@@ -797,11 +803,26 @@ function Turn({
       ))}
 
       {thinking ? (
-        <p className="text-text-3 text-[12.5px]">正在思考…</p>
+        // The wait before the first token is the one stretch with nothing to
+        // show, and it is usually the longest. Same rail, same gutter, so the
+        // hand-off to the answer is a change of ink rather than of layout.
+        <div className="relative">
+          <span aria-hidden="true" className="ai-rail -left-2.5" />
+          <p className="text-text-3 text-[12.5px]">正在思考…</p>
+        </div>
       ) : (
-        // The same id as this turn's speaker: the wash follows the voice only
-        // while this answer is the one being read.
-        <AiSpeechText id={`turn:${turn.id}`} text={turn.content} />
+        // The rail sits in the transcript's own padding gutter rather than
+        // inside the answer, so the text does not shift a pixel when the
+        // stream ends and the light goes out. It also has to be the answer
+        // block, not the drawer: an outline around a 272px drawer would read
+        // as a neon tube, and a 2.5px edge beside the prose reads as a
+        // cursor the model is still holding.
+        <div className={writing ? "relative" : undefined}>
+          {writing ? <span aria-hidden="true" className="ai-rail -left-2.5" /> : null}
+          {/* The same id as this turn's speaker: the wash follows the voice only
+              while this answer is the one being read. */}
+          <AiSpeechText id={`turn:${turn.id}`} text={turn.content} />
+        </div>
       )}
 
       {/* One control per answer, not one for the drawer: the queue belongs to

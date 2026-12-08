@@ -646,6 +646,7 @@ export function SelectionToolbar({
               label="AI 写一句"
               text={aiPending ? "生成中" : "AI 写一句"}
               disabled={aiPending || draft.trim() !== ""}
+              live={aiPending}
               onClick={() => void askAiNote()}
             >
               {aiPending ? (

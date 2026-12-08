@@ -5,6 +5,7 @@ import { CaretDown, SpeakerHigh } from "@phosphor-icons/react";
 
 import { GlassButton } from "@/components/glass/button";
 import { GlassDialog } from "@/components/glass/overlay";
+import { SpectrumBar } from "@/components/common/SpectrumBar";
 import { formatBytes } from "@/features/library/format";
 import { ipc } from "@/lib/ipc";
 import { useAudiobookRun } from "@/stores/audiobookRun";
@@ -261,16 +262,25 @@ export function ExportAudiobookDialog({
         ) : (
           mine && (
             <div aria-live="polite">
-              <div className="text-text-3 mb-1.5 flex justify-between text-xs">
-                <span className="truncate">{mine.label}</span>
-                <span className="tabular-nums">
+              <div className="text-text-3 mb-1.5 flex justify-between gap-3 text-xs">
+                {/* The chapter used to be a line of its own under the bar, and
+                    a book whose chapters are titled "07" left a bare number
+                    floating there with nothing saying what it was. It is the
+                    same sentence as the state, so it is the same line. */}
+                <span className="truncate">
+                  {mine.label}
+                  {mine.chapterTitle ? ` · ${mine.chapterTitle}` : ""}
+                </span>
+                <span className="shrink-0 tabular-nums">
                   {mine.total > 0 ? `${mine.done} / ${mine.total}` : "准备中"}
                 </span>
               </div>
-              <progress className="progress-round" value={Math.round(percent)} max={100} />
-              {mine.chapterTitle && (
-                <p className="text-text-3 mt-1.5 truncate text-xs">{mine.chapterTitle}</p>
-              )}
+              <SpectrumBar
+                percent={percent}
+                label="有声书导出进度"
+                tone="accent"
+                className="h-1.5"
+              />
             </div>
           )
         )}
@@ -351,12 +361,12 @@ export function ExportAudiobookDialog({
             <>
               <GlassButton
                 variant="subtle"
-                onClick={() => {
-                  // 与 AI 生成对话框同款交接：显式点「后台运行」才把进度
-                  // 交给右下角胶囊；直接关窗不算，前台进度随窗一起消失。
-                  useAudiobookRun.getState().setBackground(true);
-                  onCancel();
-                }}
+                // Closing the dialog *is* the hand-off now: `closeForeground`
+                // gives a live run to the pill, so this button and a click
+                // outside do the same thing. Before, only this button did,
+                // and a reader who dismissed the dialog with a click outside
+                // kept synthesising with nothing on screen saying so.
+                onClick={onCancel}
               >
                 后台运行
               </GlassButton>

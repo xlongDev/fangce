@@ -4,8 +4,10 @@ import { ArrowUUpLeft } from "@phosphor-icons/react";
 import { AiErrorCard } from "@/components/common/AiErrorCard";
 import { AiSpeechButton } from "@/components/common/AiSpeechButton";
 import { AiSpeechText } from "@/components/common/AiSpeechText";
+import { SpectrumBar } from "@/components/common/SpectrumBar";
 import { useAiChat, useAiConfig } from "@/hooks/useAi";
 import { useCharacterBio, useGraphBuild, useGraphQuery, useGraphStatus } from "@/hooks/useGraph";
+import { cn } from "@/lib/cn";
 import { PortraitCard } from "@/features/graph/PortraitCard";
 import { neighbors } from "@/features/graph/neighbors";
 import type { GraphEntity, GraphProgress, GraphRelation } from "@/types/ipc";
@@ -70,11 +72,10 @@ function BuildProgressLine({ progress }: { progress: GraphProgress | null }) {
           <span className="shrink-0 tabular-nums">{percent}%</span>
         )}
       </div>
-      <progress
-        className="progress-round"
-        value={percent}
-        max={100}
-        aria-label="图谱抽取进度"
+      <SpectrumBar
+        percent={percent}
+        label="图谱抽取进度"
+        className="h-1.5"
         // Four chapters run at once, so "第 N 章" is not a cursor — but naming
         // the one that just settled explains why the count can jump by four.
         title={progress?.chapterIdx != null ? `刚完成第 ${progress.chapterIdx + 1} 章` : undefined}
@@ -145,8 +146,15 @@ export function GraphPanel({
           <button
             type="button"
             onClick={() => (building ? build.cancel() : build.build.mutate())}
-            className="glass-liquid text-accent focus-visible:focus-ring w-full rounded-full px-4 py-1.5 text-xs font-medium transition-opacity hover:opacity-90"
+            className={cn(
+              "glass-liquid focus-visible:focus-ring w-full rounded-full px-4 py-1.5 text-xs font-medium transition-colors hover:opacity-90",
+              // 霞: the accent steps back while the model reads and the ramp
+              // owns the edge; the dim goes with it, because this button is a
+              // status readout for as long as it says 停止.
+              building ? "ai-live text-text-1" : "text-accent",
+            )}
           >
+            {building ? <span aria-hidden="true" className="ai-halo" /> : null}
             {building ? "停止" : "抽取全书"}
           </button>
           {building && <BuildProgressLine progress={build.progress} />}
@@ -274,7 +282,10 @@ export function GraphPanel({
           <button
             type="button"
             onClick={() => (building ? build.cancel() : build.build.mutate())}
-            className="focus-visible:focus-ring text-text-3 hover:text-text-1 shrink-0 text-[12px] transition-colors"
+            className={cn(
+              "focus-visible:focus-ring shrink-0 rounded-md px-1.5 py-0.5 text-[12px] transition-colors",
+              building ? "ai-live text-text-1" : "text-text-3 hover:text-text-1",
+            )}
           >
             {building ? "停止" : "重新抽取"}
           </button>

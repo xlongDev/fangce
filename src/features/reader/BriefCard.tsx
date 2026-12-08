@@ -6,6 +6,7 @@ import { AiSpeechButton } from "@/components/common/AiSpeechButton";
 import { AiSpeechText } from "@/components/common/AiSpeechText";
 import { useAiChat } from "@/hooks/useAi";
 import { useChapterSummaries } from "@/hooks/useSummary";
+import { cn } from "@/lib/cn";
 import { useMotion } from "@/lib/motion";
 import { useReaderSettings } from "@/stores/reader";
 
@@ -76,7 +77,14 @@ export function BriefCard({ bookId, upto }: { bookId: string; upto: number }) {
             transition={m.enter}
             // `glass` would let the book's own lines read through this card —
             // it is a paragraph, so it needs ReaderDrawer's denser fill.
-            className="glass-liquid pointer-events-auto rounded-2xl px-4 py-3 [--liquid-density:96%]"
+            className={cn(
+              "glass-liquid pointer-events-auto rounded-2xl px-4 py-3 [--liquid-density:96%]",
+              // 霞: a wide card gets the field line, not the rim — a six-hue
+              // ring around a 300px card reads as a neon frame. The speaker
+              // and close buttons beside it are exits, and an exit must never
+              // look like a running job.
+              streaming && "ai-field",
+            )}
           >
             {/* Both controls live on the title row: a short label cannot be
                 squeezed, so the paragraph below keeps the card's full width

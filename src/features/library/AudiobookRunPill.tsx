@@ -3,6 +3,7 @@ import { CaretRight, CheckCircle, SpeakerHigh } from "@phosphor-icons/react";
 
 import { GlassButton } from "@/components/glass/button";
 import { OverlayPortal } from "@/components/glass/overlay";
+import { SpectrumBar } from "@/components/common/SpectrumBar";
 import { navigateTo } from "@/features/command/registerCoreCommands";
 import { formatBytes } from "@/features/library/format";
 import { cn } from "@/lib/cn";
@@ -271,12 +272,12 @@ export function AudiobookRunPill() {
                         style={{ gridTemplateRows: !collapsed ? "1fr" : "0fr", transition: fold }}
                       >
                         <div data-audiobook-run-progress className="min-h-0 overflow-hidden">
-                          <div className="bg-surface-2 mt-1.5 h-1 w-full overflow-hidden rounded-full">
-                            <div
-                              className="bg-accent h-full rounded-full transition-[width] duration-200"
-                              style={{ width: `${percent}%` }}
-                            />
-                          </div>
+                          <SpectrumBar
+                            percent={percent}
+                            label="有声书导出进度"
+                            tone="accent"
+                            className="mt-1.5 h-1"
+                          />
                         </div>
                       </div>
                     )}

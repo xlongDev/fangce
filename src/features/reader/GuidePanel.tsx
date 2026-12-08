@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
-import { ArrowClockwise, CircleNotch, Sparkle } from "@phosphor-icons/react";
+import { ArrowClockwise, Sparkle } from "@phosphor-icons/react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 
 import { AiErrorCard } from "@/components/common/AiErrorCard";
@@ -57,7 +57,13 @@ export function GuidePanel({ bookId }: { bookId: string }) {
         {error ? (
           <AiErrorCard message={error} />
         ) : text ? (
-          <AiSpeechText id={`guide:${bookId}`} text={text} />
+          // The rail follows the words once they start arriving: the skeleton
+          // only covers the wait before the first token, and that wait is the
+          // short half of a guide.
+          <div className={streaming ? "relative" : undefined}>
+            {streaming ? <span aria-hidden="true" className="ai-rail -left-3" /> : null}
+            <AiSpeechText id={`guide:${bookId}`} text={text} />
+          </div>
         ) : !known || hasGuide || streaming ? (
           <Waiting onCancel={cancel} />
         ) : (
@@ -161,7 +167,12 @@ function Waiting({ onCancel }: { onCancel: () => void }) {
   if (!visible) return null;
 
   return (
-    <div aria-live="polite" className="space-y-5">
+    <div aria-live="polite" className="relative space-y-5">
+      {/* 霞 replaces the spinner that used to sit in the status row. A spinner
+          turns at a fixed rate and therefore claims a rhythm it cannot know;
+          the rail is anchored to the block the words will land in, and it
+          slows when the model does. */}
+      <span aria-hidden="true" className="ai-rail -left-3" />
       <div className="space-y-2.5">
         <div className="skeleton h-3 w-[38%] rounded-full" />
         <div className="space-y-2.5 pt-1.5">
@@ -175,10 +186,6 @@ function Waiting({ onCancel }: { onCancel: () => void }) {
         </div>
       </div>
       <div className="flex items-center gap-2 text-[12px] leading-snug">
-        <CircleNotch
-          size={13}
-          className="text-accent shrink-0 animate-spin motion-reduce:animate-none"
-        />
         <span className="text-text-2 shrink-0">正在生成导读</span>
         {seconds > 0 && <span className="text-text-3 tabular-nums">· 已等待 {seconds} 秒</span>}
         <button

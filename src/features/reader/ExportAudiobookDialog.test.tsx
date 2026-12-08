@@ -183,11 +183,15 @@ describe("ExportAudiobookDialog", () => {
 
     emit(base);
     expect(screen.getByText("3 / 12")).toBeTruthy();
-    expect(screen.getByText("第二章")).toBeTruthy();
+    // The chapter rides on the state line now. It used to be a paragraph of
+    // its own under the bar, and a book whose chapters are titled "07" left a
+    // bare number floating there with nothing saying what it was.
+    expect(screen.getByText(/正在合成 · 第二章/)).toBeTruthy();
     const bar = screen.getByRole("progressbar") as HTMLProgressElement;
     expect(bar.value).toBe(25);
-    // 原生标签留住语义，圆角由全局 .progress-round 接管。
-    expect(bar.classList.contains("progress-round")).toBe(true);
+    // The native element keeps the semantics; the spectrum is painted by a
+    // decorative layer above it, which is why this one is visually hidden.
+    expect(bar.classList.contains("sr-only")).toBe(true);
   });
 
   it("继承系统音色时退回默认在线音色，而不是堵死导出", async () => {
@@ -261,16 +265,24 @@ describe("ExportAudiobookDialog", () => {
     expect(useAudiobookRun.getState()).toMatchObject({ foregroundOpen: true, background: false });
   });
 
-  it("only 后台运行 hands the progress to the corner pill", async () => {
+  it("hands the progress to the corner pill however the dialog is closed", async () => {
     const user = userEvent.setup();
-    const { onCancel } = setup();
+    // The real wiring, not a spy: `onCancel` is `closeForeground`, which is
+    // what a click outside the dialog and Escape also reach. The button used
+    // to be the only path that set `background`, so a reader who dismissed
+    // the dialog kept synthesising with nothing on screen saying so.
+    act(() => useAudiobookRun.setState({ foregroundOpen: true }));
+    renderWithClient(<StoreHost />);
+
     await user.click(screen.getByRole("button", { name: "选择保存位置" }));
     await waitFor(() => expect(ttsExportBook).toHaveBeenCalled());
     expect(useAudiobookRun.getState().background).toBe(false);
 
     await user.click(screen.getByRole("button", { name: "后台运行" }));
-    expect(onCancel).toHaveBeenCalledTimes(1);
-    expect(useAudiobookRun.getState().background).toBe(true);
+    expect(useAudiobookRun.getState()).toMatchObject({
+      foregroundOpen: false,
+      background: true,
+    });
     expect(useAudiobookRun.getState().run?.status).toBe("running");
   });
 

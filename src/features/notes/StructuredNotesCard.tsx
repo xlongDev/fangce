@@ -57,7 +57,16 @@ export function StructuredNotesCard({
   const foldable = text.length > 160;
 
   return (
-    <div className="border-hairline mb-2 rounded-lg border px-3 py-2.5">
+    <div
+      className={cn(
+        "border-hairline mb-2 rounded-lg border px-3 py-2.5",
+        // 霞: the mark is on the card, not on the button — the button has
+        // already flipped to 停止, and a stop control that glows reads as a
+        // second "keep going" affordance. A wide card gets the field line,
+        // not the rim.
+        chat.streaming && "ai-field",
+      )}
+    >
       <div className="flex items-center justify-between gap-2">
         <span className="text-text-3 text-[11px]">AI 结构化笔记 · 按节引用划线原文</span>
         <div className="flex shrink-0 items-center gap-2">
@@ -67,6 +76,11 @@ export function StructuredNotesCard({
             disabled={!isDesktopRuntime || disabled}
             onClick={() => (chat.streaming ? chat.cancel() : chat.sendNotesStructured(bookId))}
             className="h-7 rounded-full px-2.5 text-[11.5px]"
+            // 霞: the rim stays on this control even once it says 停止. It is
+            // the same button that started the run, it sits where the eye
+            // already is, and the card's own top line says the same thing at
+            // a width where a rim would read as a neon frame.
+            live={chat.streaming}
           >
             {chat.streaming ? "停止" : text ? "重新结构化" : "AI 整理成数节"}
           </GlassButton>

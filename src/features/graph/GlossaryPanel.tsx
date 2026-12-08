@@ -76,7 +76,13 @@ export function GlossaryPanel({ bookId }: { bookId: string }) {
           type="button"
           disabled={suggest.isPending}
           onClick={ask}
-          className="focus-visible:focus-ring border-hairline hover:bg-surface-2 flex items-center gap-1 rounded-lg border px-2 py-1 text-[11px] transition-colors disabled:opacity-50"
+          className={cn(
+            "focus-visible:focus-ring border-hairline hover:bg-surface-2 flex items-center gap-1 rounded-lg border px-2 py-1 text-[11px] transition-colors",
+            // 霞: the label stays "生成中…" so this is still the generating
+            // control, not an exit — the rim belongs here. The dim goes with
+            // it; a running job's status is not shown at 50%.
+            suggest.isPending ? "ai-live text-text-1" : "disabled:opacity-50",
+          )}
         >
           <Sparkle size={12} />
           {suggest.isPending ? "生成中…" : "AI 建议"}
