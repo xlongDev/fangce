@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { CircleNotch, NotePencil, Sparkle } from "@phosphor-icons/react";
+import { NotePencil, Sparkle } from "@phosphor-icons/react";
 
 import { GlassButton } from "@/components/glass/button";
 import { GlassDialog } from "@/components/glass/overlay";
@@ -137,9 +137,7 @@ export function AiNoteDialog({
                 onClick={ask}
               >
                 {suggest.isPending ? (
-                  <>
-                    <CircleNotch size={14} className="animate-spin" /> 正在看这 {ids.length} 条…
-                  </>
+                  <>正在看这 {ids.length} 条…</>
                 ) : (
                   <>
                     <Sparkle size={14} /> 开始建议

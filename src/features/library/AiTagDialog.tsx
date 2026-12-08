@@ -393,7 +393,6 @@ export function AiTagDialog({
         {reviewing && (
           <div className="glass rounded-xl border px-3 py-3">
             <p className="text-text-2 flex items-center gap-2 text-[12.5px]">
-              <CircleNotch size={14} className="text-accent animate-spin" />
               正在生成全部建议 · 第 {review!.done}/{review!.total} 批 · 已收集 {review!.rows.length}{" "}
               本
             </p>
@@ -486,9 +485,7 @@ export function AiTagDialog({
                 onClick={ask}
               >
                 {suggest.isPending ? (
-                  <>
-                    <CircleNotch size={14} className="animate-spin" /> 正在看这 {ids.length} 本…
-                  </>
+                  <>正在看这 {ids.length} 本…</>
                 ) : autoApply ? (
                   <>
                     <Sparkle size={14} /> 生成全部建议

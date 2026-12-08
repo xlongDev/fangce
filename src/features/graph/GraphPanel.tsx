@@ -2,6 +2,7 @@ import { useState } from "react";
 import { ArrowUUpLeft } from "@phosphor-icons/react";
 
 import { AiErrorCard } from "@/components/common/AiErrorCard";
+import { LiveHalo } from "@/components/glass/button";
 import { AiSpeechButton } from "@/components/common/AiSpeechButton";
 import { AiSpeechText } from "@/components/common/AiSpeechText";
 import { SpectrumBar } from "@/components/common/SpectrumBar";
@@ -154,7 +155,7 @@ export function GraphPanel({
               building ? "ai-live text-text-1" : "text-accent",
             )}
           >
-            {building ? <span aria-hidden="true" className="ai-halo" /> : null}
+            {building ? <LiveHalo /> : null}
             {building ? "停止" : "抽取全书"}
           </button>
           {building && <BuildProgressLine progress={build.progress} />}
@@ -287,6 +288,7 @@ export function GraphPanel({
               building ? "ai-live text-text-1" : "text-text-3 hover:text-text-1",
             )}
           >
+            {building ? <LiveHalo /> : null}
             {building ? "停止" : "重新抽取"}
           </button>
         </div>

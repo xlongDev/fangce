@@ -3,7 +3,6 @@ import {
   ArrowSquareOut,
   BookOpenText,
   Check,
-  CircleNotch,
   CopySimple,
   Eraser,
   GlobeHemisphereWest,
@@ -649,11 +648,7 @@ export function SelectionToolbar({
               live={aiPending}
               onClick={() => void askAiNote()}
             >
-              {aiPending ? (
-                <CircleNotch size={14} className="animate-spin" />
-              ) : (
-                <Sparkle size={14} />
-              )}
+              {!aiPending && <Sparkle size={14} />}
             </NoteAction>
             {annotation?.note != null && (
               <NoteAction

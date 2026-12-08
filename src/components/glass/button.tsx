@@ -55,6 +55,11 @@ const SIZE: Record<Size, string> = {
   lg: "h-11 px-5 text-[15px] rounded-lg",
 };
 
+/** The bloom layer. Shared so a caller cannot draw the rim without it. */
+export function LiveHalo() {
+  return <span aria-hidden="true" className="ai-halo" />;
+}
+
 /** Pill-shaped glass button. Use `motion` for tap feedback, gated by reduced motion. */
 export const GlassButton = forwardRef<HTMLButtonElement, GlassButtonProps>(function GlassButton(
   {
@@ -101,7 +106,7 @@ export const GlassButton = forwardRef<HTMLButtonElement, GlassButtonProps>(funct
     >
       {/* Out of flow and behind the fill, so it neither shifts the label nor
           dims it. `ai-halo` carries the blur; `ai-live` carries the rim. */}
-      {live ? <span aria-hidden="true" className="ai-halo" /> : null}
+      {live ? <LiveHalo /> : null}
       {leading}
       {children}
       {trailing}

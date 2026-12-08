@@ -251,15 +251,21 @@
      to bleed into; on a near-white pane a real glow turns to grey haze. So the
      light theme is *thin-film interference* instead — the same six hues,
      darkened to keep the ring readable against #dfe3ec, with the bloom cut to
-     a hint. It reads as the back of a CD, not as a light source. */
+     a hint. It reads as the back of a CD, not as a light source.
+     Measured against #fcfdfe, stops 4/5/6 were 2.71/2.91/2.69, so they are
+     darkened further to ~3.15 while 1-3 already cleared 3:1. */
   --spectrum-1: #e2559a;
   --spectrum-2: #9a5ce0;
   --spectrum-3: #4a7fe0;
-  --spectrum-4: #1fae9f;
-  --spectrum-5: #5aa832;
-  --spectrum-6: #cf9020;
+  --spectrum-4: #1da092;
+  --spectrum-5: #56a130;
+  --spectrum-6: #be841d;
   --spectrum-bloom: 0.16;
   --spectrum-blur: 7px;
+  /* The rail's track is a guide, not the signal: at 0.38 over paper it blends
+     to ~1.5:1 and the "still present" promise disappears. The comet stays at
+     full strength; only this quiet layer needs more weight on white. */
+  --spectrum-rail-track: 0.72;
 }
 
 /* -- reduced transparency (system or user opt-out) ------------------ */
@@ -790,7 +796,8 @@ button {
    *after* `filter`, so one node carrying both blurs the ring and then cuts the
    blur straight back to a hard 1px edge. Measured, not assumed: the first
    preview drew no halo at all until the two were split, and the crop only
-   looked right at 6x. Hence one `<span class="ai-halo">` inside the host. */
+   looked right at 6x. Hence one `<span class="ai-halo">` inside the host.
+   It stays still; the rim beneath it carries the motion. */
 @utility ai-halo {
   position: absolute;
   inset: -3px;
@@ -815,7 +822,9 @@ button {
       linear-gradient(#000 0 0) content-box,
       linear-gradient(#000 0 0);
     mask-composite: exclude;
-    animation: spectrum-spin 6.4s linear infinite;
+    /* The rim carries the motion. A second rotating conic under a blur costs
+       another rasterisation every frame for a halo nobody reads as moving. */
+    --spectrum-angle: 0deg;
   }
 }
 
@@ -873,7 +882,7 @@ button {
       var(--spectrum-5) 72%,
       transparent
     );
-    opacity: 0.38;
+    opacity: var(--spectrum-rail-track, 0.38);
   }
 
   &::after {
@@ -896,8 +905,7 @@ button {
    tick mark that reads as broken. So under reduced motion the rail keeps one
    quiet signal — a slow breath, no travel. */
 @media (prefers-reduced-motion: reduce) {
-  .ai-live::after,
-  .ai-halo::before {
+  .ai-live::after {
     animation: none;
   }
 

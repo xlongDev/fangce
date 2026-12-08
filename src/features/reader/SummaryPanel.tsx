@@ -1,6 +1,7 @@
 import { useState } from "react";
 
 import { AiErrorCard } from "@/components/common/AiErrorCard";
+import { LiveHalo } from "@/components/glass/button";
 import { AiSpeechButton } from "@/components/common/AiSpeechButton";
 import { AiSpeechText } from "@/components/common/AiSpeechText";
 import { useAiChat } from "@/hooks/useAi";
@@ -96,7 +97,7 @@ export function SummaryPanel({
               building ? "ai-live text-text-1" : "text-accent disabled:opacity-45",
             )}
           >
-            {building ? <span aria-hidden="true" className="ai-halo" /> : null}
+            {building ? <LiveHalo /> : null}
             {building
               ? progress
                 ? `${progress.done}/${progress.total} 章`
@@ -122,6 +123,7 @@ export function SummaryPanel({
               kind === "recap" && ai.streaming && "ai-live text-text-1",
             )}
           >
+            {kind === "recap" && ai.streaming ? <LiveHalo /> : null}
             {kind === "recap" && ai.streaming
               ? "正在整理前情…"
               : kind === "recap" && ai.text
@@ -140,6 +142,7 @@ export function SummaryPanel({
               kind === "brief" && ai.streaming && "ai-live text-text-1",
             )}
           >
+            {kind === "brief" && ai.streaming ? <LiveHalo /> : null}
             {kind === "brief" && ai.streaming
               ? "正在生成简报…"
               : kind === "brief" && ai.text

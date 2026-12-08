@@ -2,6 +2,7 @@ import { useState } from "react";
 import { Check, Plus, Sparkle, Trash } from "@phosphor-icons/react";
 
 import { AiErrorCard } from "@/components/common/AiErrorCard";
+import { LiveHalo } from "@/components/glass/button";
 import {
   useApplyGlossary,
   useDeleteGlossaryTerm,
@@ -84,6 +85,7 @@ export function GlossaryPanel({ bookId }: { bookId: string }) {
             suggest.isPending ? "ai-live text-text-1" : "disabled:opacity-50",
           )}
         >
+          {suggest.isPending ? <LiveHalo /> : null}
           <Sparkle size={12} />
           {suggest.isPending ? "生成中…" : "AI 建议"}
         </button>

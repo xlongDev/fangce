@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { Check, CircleNotch, Sparkle } from "@phosphor-icons/react";
+import { Check, Sparkle } from "@phosphor-icons/react";
 
 import { GlassButton } from "@/components/glass/button";
 import { GlassInput } from "@/components/glass/input";
@@ -267,7 +267,7 @@ function TagDialogBody({ single, startTags, allTags, busy, onCancel, onSave }: T
             disabled={busy || aiBusy}
             live={aiBusy}
           >
-            {aiBusy ? <CircleNotch size={13} className="animate-spin" /> : <Sparkle size={13} />}
+            {!aiBusy && <Sparkle size={13} />}
             {aiBusy ? "正在生成建议" : "AI 生成标签"}
           </GlassButton>
           {aiNote && <p className="text-text-3 text-[11.5px] leading-relaxed">{aiNote}</p>}
