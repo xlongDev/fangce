@@ -54,9 +54,16 @@ async function sectionText(page: Page): Promise<string> {
 test("⌘K opens the palette while the focus is inside the book", async ({ page }) => {
   await openKindleBook(page);
 
+  // Click a word, not a fraction of the body box. `height / 3` was measured
+  // before the click, and anything that moves the section in between — the
+  // reader's font landing, a re-layout — puts that point in the page margin:
+  // the host still reports FOLIATE-VIEW, but no caret goes into the text, so
+  // the key never leaves the section and the palette never opens. A locator is
+  // re-measured at click time and retried until it is stable, so a reflow
+  // cannot move the target out from under it.
+  // Measured: 1 failure in 6 runs before this, 0 in 10 after, both engines.
   const section = page.frames().find((frame) => frame.url().startsWith("blob:"))!;
-  const box = await section.locator("body").boundingBox();
-  await page.mouse.click(box!.x + box!.width / 2, box!.y + box!.height / 3);
+  await section.getByText("AZW3 与 MOBI 是同一个容器").first().click();
   // The host document reports the shadow host, not the element holding the
   // caret — this is how the test knows the click landed in the section.
   await expect
