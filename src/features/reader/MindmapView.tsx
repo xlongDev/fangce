@@ -1,11 +1,18 @@
 import { useEffect, useRef, useState } from "react";
 import { Transformer } from "markmap-lib";
 import { Markmap } from "markmap-view";
-import { ArrowsOut } from "@phosphor-icons/react";
+import { ArrowsOut, DownloadSimple } from "@phosphor-icons/react";
 
-import { GlassIconButton } from "@/components/glass/button";
+import { GlassButton, GlassIconButton } from "@/components/glass/button";
 import { GlassDialog } from "@/components/glass/overlay";
+import { useSavePath } from "@/hooks/useSavePath";
 import { cn } from "@/lib/cn";
+import { filename } from "@/lib/filename";
+import { ipc, isDesktopRuntime } from "@/lib/ipc";
+import { downloadBytes } from "@/lib/local/save";
+import { showToast } from "@/stores/toasts";
+
+import { mindmapSvgMarkup } from "./mindmapExport";
 
 /** Parsing the same Markdown twice is pure cost, and a conversation may redraw
  *  the same map on every render. */
@@ -27,9 +34,12 @@ const transformer = new Transformer();
 export function MindmapCanvas({
   markdown,
   compact = false,
+  mapRef,
 }: {
   markdown: string;
   compact?: boolean;
+  /** Lets the enlarged view export the map it is actually showing. */
+  mapRef?: React.MutableRefObject<Markmap | null>;
 }) {
   const svgRef = useRef<SVGSVGElement>(null);
 
@@ -54,9 +64,13 @@ export function MindmapCanvas({
       },
       root,
     );
+    if (mapRef) mapRef.current = map;
 
-    return () => map.destroy();
-  }, [markdown, compact]);
+    return () => {
+      map.destroy();
+      if (mapRef) mapRef.current = null;
+    };
+  }, [markdown, compact, mapRef]);
 
   return (
     <svg
@@ -96,6 +110,49 @@ export function MindmapView({
   compact?: boolean;
 }) {
   const [open, setOpen] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const [saveError, setSaveError] = useState<string | null>(null);
+  const mapRef = useRef<Markmap | null>(null);
+  const { choose, error: panelError } = useSavePath();
+
+  const save = async () => {
+    const map = mapRef.current;
+    const svg = map?.svg.node();
+    if (!map || !svg) return;
+    setSaveError(null);
+    setSaving(true);
+    try {
+      const style = getComputedStyle(svg);
+      const markup = mindmapSvgMarkup(
+        svg as SVGSVGElement,
+        map.state.rect,
+        style.color,
+        style.getPropertyValue("--surface-3").trim() || "#fff",
+      );
+      const blob = new Blob([markup], { type: "image/svg+xml;charset=utf-8" });
+      const name = `${filename(markdown.match(/^#\s+(.+)$/m)?.[1]?.trim() ?? "", "思维导图")}.svg`;
+
+      if (!isDesktopRuntime) {
+        downloadBytes(blob, name, "image/svg+xml;charset=utf-8");
+        showToast("success", `已下载 ${name}`);
+        return;
+      }
+      const path = await choose({
+        title: "保存思维导图",
+        defaultPath: name,
+        filters: [{ name: "SVG 图片", extensions: ["svg"] }],
+      });
+      if (path === null) return;
+      // The card's save command is a plain byte write; the SVG's bytes are
+      // already rendered here, exactly as the card's PNG bytes are.
+      await ipc.cardSave(path, [...new Uint8Array(await blob.arrayBuffer())]);
+      showToast("success", `已保存到 ${path}`);
+    } catch (error) {
+      setSaveError(String(error instanceof Error ? error.message : error));
+    } finally {
+      setSaving(false);
+    }
+  };
 
   return (
     <>
@@ -120,8 +177,22 @@ export function MindmapView({
         title="思维导图"
         widthClass="w-[min(94vw,1100px)]"
       >
+        <div className="mb-2 flex items-center justify-end gap-2">
+          {(saveError ?? panelError) && (
+            <span className="text-danger mr-auto text-xs">{saveError ?? panelError}</span>
+          )}
+          <GlassButton
+            size="sm"
+            variant="subtle"
+            onClick={() => void save()}
+            disabled={saving}
+            aria-label="下载思维导图"
+          >
+            <DownloadSimple size={13} /> {saving ? "正在保存…" : "下载 SVG"}
+          </GlassButton>
+        </div>
         <div className="h-[70vh]">
-          <MindmapCanvas markdown={markdown} />
+          <MindmapCanvas markdown={markdown} mapRef={mapRef} />
         </div>
       </GlassDialog>
     </>
