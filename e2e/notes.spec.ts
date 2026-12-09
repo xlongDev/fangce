@@ -145,3 +145,25 @@ test("a row opens the book at the highlight it stands for", async ({ page }) => 
   });
   await expect(page.getByRole("heading", { name: "笔记", level: 1 })).toHaveCount(0);
 });
+
+test("the cover and the title open the book itself", async ({ page }) => {
+  await openNotes(page);
+
+  const section = page.locator("section").filter({
+    has: page.getByRole("heading", { name: "金色梦乡" }),
+  });
+  await section.getByRole("button", { name: "在书中打开《金色梦乡》" }).click();
+
+  // No annotation in the route: both header affordances are the book-level
+  // way in, while the passage rows keep their own deeper link. 返回 is the
+  // proof the reader came from notes rather than from the shelf.
+  await expect(page.locator("[data-reader-title]")).toHaveText("金色梦乡", { timeout: 15_000 });
+  const back = page.getByRole("button", { name: "返回笔记" });
+  await expect(back).toBeVisible();
+
+  await back.click();
+  await expect(page.locator("[data-notes-page]")).toBeVisible();
+  await section.getByRole("button", { name: "金色梦乡", exact: true }).click();
+  await expect(page.locator("[data-reader-title]")).toHaveText("金色梦乡", { timeout: 15_000 });
+  await expect(page.getByRole("button", { name: "返回笔记" })).toBeVisible();
+});

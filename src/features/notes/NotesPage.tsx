@@ -642,6 +642,8 @@ function BookSection({
   onAiDraft: (id: string) => void;
 }) {
   const { book, entries } = group;
+  const navigate = useNavigate();
+  const openBook = () => navigate(`/reader?book=${book.id}`);
   const recap = useAiChat();
   const saved = useSavedRecap(book.id);
   const saveRecap = useSaveRecap();
@@ -675,20 +677,36 @@ function BookSection({
   return (
     <section className="px-4 pt-4 first:pt-3">
       <header className="flex items-center gap-3 px-1 pb-2">
-        {book.coverUrl ? (
-          <img
-            src={book.coverUrl}
-            alt=""
-            className="border-hairline h-9 w-[27px] shrink-0 rounded-[3px] border object-cover"
-          />
-        ) : (
-          <span className="border-hairline text-text-3 flex h-9 w-[27px] shrink-0 items-center justify-center rounded-[3px] border">
-            <BookOpen size={13} />
-          </span>
-        )}
+        {/* The cover and the title open the book itself, not the first
+            highlight — the rows own the deeper link. Disabled in manage mode,
+            where nothing opens. */}
+        <button
+          type="button"
+          aria-label={`在书中打开《${displayTitle(book.title)}》`}
+          title="在书中打开"
+          disabled={managing}
+          onClick={openBook}
+          className="border-hairline focus-visible:focus-ring h-9 w-[27px] shrink-0 cursor-pointer overflow-hidden rounded-[3px] disabled:pointer-events-none"
+        >
+          {book.coverUrl ? (
+            <img src={book.coverUrl} alt="" className="h-full w-full object-cover" />
+          ) : (
+            <span className="text-text-3 flex h-full w-full items-center justify-center">
+              <BookOpen size={13} />
+            </span>
+          )}
+        </button>
         <div className="min-w-0 flex-1">
-          <h2 className="text-text-1 truncate text-[13.5px] font-medium" title={book.title}>
-            {displayTitle(book.title)}
+          <h2 className="text-text-1 min-w-0 text-[13.5px] font-medium">
+            <button
+              type="button"
+              title={book.title}
+              disabled={managing}
+              onClick={openBook}
+              className="focus-visible:focus-ring block w-full cursor-pointer truncate text-left hover:underline disabled:pointer-events-none disabled:no-underline"
+            >
+              {displayTitle(book.title)}
+            </button>
           </h2>
           <p className="text-text-3 truncate text-[11.5px]">{authorLine(book)}</p>
         </div>
