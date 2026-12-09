@@ -63,10 +63,12 @@ describe("formatCost", () => {
 });
 
 describe("formatUsage", () => {
-  it("mentions the cache only when something hit it", () => {
-    expect(formatUsage({ input: 1200, cached: 0, output: 340 })).toBe("输入 1200 · 输出 340");
+  it("groups thousands, labels each count, and mentions the cache only when something hit it", () => {
+    expect(formatUsage({ input: 23483, cached: 0, output: 2961 })).toBe(
+      "输入 23,483 token · 输出 2,961 token",
+    );
     expect(formatUsage({ input: 1200, cached: 1024, output: 340 })).toBe(
-      "输入 1200 · 缓存命中 1024 · 输出 340",
+      "输入 1,200 token · 缓存命中 1,024 token · 输出 340 token",
     );
   });
 });

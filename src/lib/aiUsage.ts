@@ -56,8 +56,8 @@ export function formatCost(cost: number): string {
  * on every answer is noise.
  */
 export function formatUsage(usage: TokenUsage): string {
-  const parts = [`输入 ${usage.input}`];
-  if (usage.cached > 0) parts.push(`缓存命中 ${usage.cached}`);
-  parts.push(`输出 ${usage.output}`);
+  const parts = [`输入 ${usage.input.toLocaleString()} token`];
+  if (usage.cached > 0) parts.push(`缓存命中 ${usage.cached.toLocaleString()} token`);
+  parts.push(`输出 ${usage.output.toLocaleString()} token`);
   return parts.join(" · ");
 }
