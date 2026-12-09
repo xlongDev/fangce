@@ -1,7 +1,7 @@
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { useEffect, useState } from "react";
 
-import { inkOn, rgbBytes } from "@/lib/color";
+import { ACCENT_GLASS_DENSITY, inkOn, inkOnGlass, rgbBytes } from "@/lib/color";
 import { isDesktopRuntime } from "@/lib/ipc";
 import {
   accentHex,
@@ -36,16 +36,23 @@ function applyTheme(mode: ThemeMode): void {
  */
 function applyAccent(choice: AccentChoice, mode: ThemeMode): void {
   const root = document.documentElement;
+  const theme = resolveTheme(mode);
+  // The fill and the ink read the one number, so changing the density cannot
+  // quietly break contrast for a custom colour.
+  root.style.setProperty("--accent-liquid-density", String(ACCENT_GLASS_DENSITY));
+  root.style.setProperty("--accent-liquid-density-hover", String(ACCENT_GLASS_DENSITY + 0.08));
   if (choice.kind === "preset" && choice.id === "amber") {
     root.style.removeProperty("--accent-rgb-custom");
     root.style.removeProperty("--on-accent-custom");
+    root.style.removeProperty("--on-accent-glass-custom");
     return;
   }
-  const hex = accentHex(choice, resolveTheme(mode));
+  const hex = accentHex(choice, theme);
   const bytes = rgbBytes(hex);
   if (!bytes) return;
   root.style.setProperty("--accent-rgb-custom", bytes.join(" "));
   root.style.setProperty("--on-accent-custom", inkOn(hex));
+  root.style.setProperty("--on-accent-glass-custom", inkOnGlass(hex, theme));
 }
 
 /** Sync the settings store to the document, including live system changes. */

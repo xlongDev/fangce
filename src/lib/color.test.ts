@@ -1,6 +1,32 @@
 import { describe, expect, it } from "vitest";
 
-import { hexToHsv, hsvToHex, inkOn, normalizeHex } from "./color";
+import { ACCENT_PRESETS, accentHex } from "@/stores/settings";
+
+import {
+  accentGlassComposite,
+  hexToHsv,
+  hsvToHex,
+  inkOn,
+  inkOnGlass,
+  normalizeHex,
+  rgbBytes,
+} from "./color";
+
+const luminance = (hex: string) => {
+  const [red, green, blue] = rgbBytes(hex)!.map((byte) => {
+    const channel = byte / 255;
+    return channel <= 0.04045 ? channel / 12.92 : ((channel + 0.055) / 1.055) ** 2.4;
+  }) as [number, number, number];
+  return 0.2126 * red + 0.7152 * green + 0.0722 * blue;
+};
+
+const contrast = (left: string, right: string) => {
+  const [high, low] = [luminance(left), luminance(right)].toSorted((x, y) => y - x) as [
+    number,
+    number,
+  ];
+  return (high + 0.05) / (low + 0.05);
+};
 
 describe("the pickers' colour space", () => {
   it("loses nothing on the way there and back", () => {
@@ -72,5 +98,24 @@ describe("the accent's own ink", () => {
     expect(inkOn("#e9a13b")).toBe("#17120a");
     expect(inkOn("#96591a")).toBe("#fff8ec");
     expect(inkOn("nope")).toBe("#17120a");
+  });
+
+  it("reads the glass ink on the composite, not on the raw accent", () => {
+    // Light amber wants light ink as a solid fill, but over the pale glass
+    // pane the 70% tint is light enough for the dark ink instead.
+    expect(inkOnGlass("#96591a", "light")).toBe("#17120a");
+    expect(inkOnGlass("#e9a13b", "dark")).toBe("#17120a");
+    expect(inkOnGlass("nope", "dark")).toBe("#17120a");
+  });
+
+  it("clears AA for every preset in both themes", () => {
+    for (const preset of ACCENT_PRESETS) {
+      for (const theme of ["light", "dark"] as const) {
+        const accent = accentHex({ kind: "preset", id: preset.id }, theme);
+        expect(
+          contrast(accentGlassComposite(accent, theme), inkOnGlass(accent, theme)),
+        ).toBeGreaterThanOrEqual(4.5);
+      }
+    }
   });
 });

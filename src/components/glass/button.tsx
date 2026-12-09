@@ -31,10 +31,12 @@ interface GlassButtonProps extends Omit<HTMLMotionProps<"button">, "ref" | "chil
 }
 
 const VARIANT: Record<Variant, string> = {
-  primary: "bg-accent text-on-accent border-transparent shadow-glass",
-  // The shelf's own primary: the liquid-glass material with an accent tint.
-  // Kept separate from `primary` so the flat CTA in dialogs is untouched.
-  "accent-glass": "glass-accent text-accent",
+  // Dialog and batch confirmations: the strong accent pane, with ink measured
+  // on the composite by useTheme. Toolbar entries are not this loud.
+  primary: "glass-accent-liquid",
+  // The shelf's import entry and the reader's relink action: same lit material,
+  // but only a thin accent tint and accent-coloured text.
+  "accent-glass": "glass-accent-quiet text-accent",
   // `glass` is the default now. Every surface in this app is a lit pane, so a
   // flat `bg-surface-1 + border-hairline` fill reads as a hole cut in one —
   // the sidebar footer, the shelf toolbar and the header buttons each had to
@@ -118,9 +120,9 @@ interface GlassIconButtonProps extends Omit<HTMLMotionProps<"button">, "ref" | "
   /** Required for a11y; the visible content is decorative. */
   label: string;
   size?: Size;
-  /** Defaults to `ghost`, which is now the glass material. Only worth passing
-   *  for `primary` (a solid accent action) or `subtle` (a button inside a row
-   *  that should stay flat). */
+  /** Defaults to `ghost`, the neutral glass. Only worth passing for `primary`
+   *  (the strong accent action), `accent-glass` (the quiet accent action) or
+   *  `subtle` (a button inside a row that should stay flat). */
   variant?: Variant;
   children?: ReactNode;
 }

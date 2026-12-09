@@ -105,7 +105,12 @@ export function GlassSwitch({
       aria-label={ariaLabel}
       className={cn(
         "glass relative inline-flex h-6 w-11 shrink-0 cursor-pointer items-center rounded-full",
-        "data-[state=checked]:bg-accent transition-colors",
+        // A 44x24 track is too small to read a radial highlight or a blur —
+        // the strong pane just muddies the accent. The on state is a lit solid:
+        // no sweep, one top highlight and a shaded underside.
+        "data-[state=checked]:bg-accent data-[state=checked]:border-transparent data-[state=checked]:[background-image:none]",
+        "data-[state=checked]:shadow-[inset_0_1px_0_var(--highlight),inset_0_-1px_0_var(--glass-edge)]",
+        "transition-colors",
         "focus-visible:focus-ring disabled:pointer-events-none disabled:opacity-50",
       )}
     >

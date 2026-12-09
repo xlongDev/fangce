@@ -55,6 +55,17 @@ const relativeLuminance = (bytes: [number, number, number]): number => {
 const DARK_INK: [number, number, number] = [23, 18, 10];
 const LIGHT_INK: [number, number, number] = [255, 248, 236];
 
+/** How much accent the primary's glass carries. Duplicated in CSS only as a
+ *  fallback; `useTheme` writes the same number so the ink and the fill cannot
+ *  drift apart. */
+export const ACCENT_GLASS_DENSITY = 0.7;
+const GLASS_BACKDROP: Record<"light" | "dark", [number, number, number]> = {
+  // The representative glass pane, not the page. A button usually sits on a
+  // panel; measuring against the page would pick the wrong ink at this tint.
+  light: [238, 240, 246],
+  dark: [58, 61, 68],
+};
+
 /**
  * The readable ink on an accent fill. A custom colour can be any lightness;
  * picking the ink by WCAG contrast instead of by theme keeps a pale accent from
@@ -69,6 +80,32 @@ export function inkOn(hex: string): string {
   const contrast = (other: number) =>
     (Math.max(luminance, other) + 0.05) / (Math.min(luminance, other) + 0.05);
   return contrast(dark) >= contrast(light) ? "#17120a" : "#fff8ec";
+}
+
+/** The colour the label actually sits on: accent over the glass pane. */
+export function accentGlassComposite(hex: string, theme: "light" | "dark"): string {
+  const accent = rgbBytes(hex);
+  if (!accent) return "#17120a";
+  const backdrop = GLASS_BACKDROP[theme];
+  const density = ACCENT_GLASS_DENSITY;
+  const mixed: [number, number, number] = [
+    Math.round(accent[0] * density + backdrop[0] * (1 - density)),
+    Math.round(accent[1] * density + backdrop[1] * (1 - density)),
+    Math.round(accent[2] * density + backdrop[2] * (1 - density)),
+  ];
+  return `#${mixed.map((byte) => byte.toString(16).padStart(2, "0")).join("")}`;
+}
+
+/**
+ * The readable ink on the primary's accent glass. `inkOn` reads the raw accent,
+ * which is wrong once the fill is translucent: what the label actually sits on
+ * is the accent composited with the glass pane behind it, often a different
+ * lightness altogether. Measuring the composite is what keeps all five presets
+ * and any custom colour readable in both themes.
+ */
+export function inkOnGlass(hex: string, theme: "light" | "dark"): string {
+  if (!rgbBytes(hex)) return "#17120a";
+  return inkOn(accentGlassComposite(hex, theme));
 }
 
 export function hexToHsv(hex: string): Hsv {
