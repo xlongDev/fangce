@@ -5,6 +5,7 @@ import { desktopQuery, ipc, isDesktopRuntime, onDeleteProgress, onImportProgress
 import { demoBooks, demoEnabled, demoFacets, demoLibraryStats } from "@/lib/demo";
 import { useTauriEvent } from "@/hooks/useTauriEvent";
 import { renderFirstPagePng } from "@/lib/pdf";
+import { useBackupRun } from "@/stores/backupRun";
 import { showToast } from "@/stores/toasts";
 import type {
   BookInfoSummary,
@@ -20,6 +21,12 @@ import type {
   Operation,
   StorageSummary,
 } from "@/types/ipc";
+
+/** A pre-delete snapshot borrows the backup pill; drop it when the delete settles. */
+function settleDelete(invalidate: () => void) {
+  useBackupRun.getState().clear();
+  invalidate();
+}
 
 /** Shelf contents for one filter/sort/search combination. */
 export function useBooks(query: BookQuery) {
@@ -351,7 +358,7 @@ export function useDeleteBooks() {
   const invalidate = useInvalidateShelf();
   return useMutation({
     mutationFn: (ids: string[]) => ipc.bookDeleteMany(ids),
-    onSettled: invalidate,
+    onSettled: () => settleDelete(invalidate),
   });
 }
 
@@ -370,7 +377,7 @@ export function usePurgeBook() {
   const invalidate = useInvalidateShelf();
   return useMutation({
     mutationFn: (id: string) => ipc.bookPurge(id),
-    onSettled: invalidate,
+    onSettled: () => settleDelete(invalidate),
   });
 }
 
@@ -378,7 +385,7 @@ export function usePurgeBooks() {
   const invalidate = useInvalidateShelf();
   return useMutation({
     mutationFn: (ids: string[]) => ipc.bookPurgeMany(ids),
-    onSettled: invalidate,
+    onSettled: () => settleDelete(invalidate),
   });
 }
 
@@ -387,7 +394,7 @@ export function useEmptyTrash() {
   const invalidate = useInvalidateShelf();
   return useMutation({
     mutationFn: () => ipc.bookEmptyTrash(),
-    onSettled: invalidate,
+    onSettled: () => settleDelete(invalidate),
   });
 }
 

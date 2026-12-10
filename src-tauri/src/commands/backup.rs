@@ -19,8 +19,9 @@ use crate::state::AppState;
 pub const BACKUP_PROGRESS_EVENT: &str = "backup://progress";
 
 /// One emitter per run: a fresh id lets a late event from a finished run be
-/// told apart from the current one.
-fn progress_of(
+/// told apart from the current one. Delete commands borrow it for their
+/// pre-delete snapshot, which is the same disk work under a different label.
+pub(crate) fn progress_of(
     app: AppHandle,
 ) -> impl Fn(BackupPhase, u64, u64, u64, u64, &str) + Send + Sync + 'static {
     let run_id = uuid::Uuid::new_v4().to_string();

@@ -65,11 +65,12 @@ const PREVIOUS_DB: &str = "-previous-db.sqlite3";
 /// Snapshots of irreversible deletes. A sibling, not a subdirectory: a whole
 /// library backup must not drag every past snapshot along with it.
 const SNAPSHOTS: &str = "-snapshots";
-/// Default to keeping three: one snapshot only covers the latest mistake.
-/// Stored in the library so the delete commands read what the settings page
-/// shows, without a renderer being involved.
+/// Default to one: each snapshot carries the whole database, so three copies
+/// are a real disk cost. Stored in the library so the delete commands read
+/// what the settings page shows, without a renderer being involved.
 const SNAPSHOT_LIMIT_KEY: &str = "backup.snapshotLimit";
-const DEFAULT_SNAPSHOT_LIMIT: usize = 3;
+const DEFAULT_SNAPSHOT_LIMIT: usize = 1;
+const MAX_SNAPSHOT_LIMIT: usize = 3;
 
 /// Sibling directory a restore is unpacked into.
 const STAGING: &str = "-restore";
@@ -120,7 +121,8 @@ pub struct BackupProgress {
 /// tests). Six plain arguments beat a struct the only consumer builds once.
 pub type ProgressFn<'a> = dyn Fn(BackupPhase, u64, u64, u64, u64, &str) + Send + Sync + 'a;
 
-/// Snapshots are written before a delete, where no backup UI is showing.
+/// Only tests need a sink that throws progress away.
+#[cfg(test)]
 fn no_progress(_: BackupPhase, _: u64, _: u64, _: u64, _: u64, _: &str) {}
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -290,12 +292,12 @@ pub fn snapshot_limit(library: &Library) -> AppResult<usize> {
     let Some(raw) = raw else { return Ok(DEFAULT_SNAPSHOT_LIMIT) };
     // A hand-edited or older value must not turn into an unbounded writer.
     let limit: usize = serde_json::from_str(&raw).unwrap_or(DEFAULT_SNAPSHOT_LIMIT);
-    Ok(limit.min(DEFAULT_SNAPSHOT_LIMIT))
+    Ok(limit.min(MAX_SNAPSHOT_LIMIT))
 }
 
 /// The same three choices the settings page offers: off, one, three.
 pub fn set_snapshot_limit(library: &Library, limit: usize) -> AppResult<()> {
-    if !matches!(limit, 0 | 1 | DEFAULT_SNAPSHOT_LIMIT) {
+    if !matches!(limit, 0 | 1 | MAX_SNAPSHOT_LIMIT) {
         return Err(AppError::InvalidArgument("快照份数只能是 0、1 或 3".into()));
     }
     library.with(|conn| {
@@ -314,8 +316,13 @@ pub fn set_snapshot_limit(library: &Library, limit: usize) -> AppResult<()> {
 
 /// A snapshot taken just before an irreversible delete: the lightweight
 /// archive, kept in a sibling directory with a bounded history. `None` means
-/// the reader switched the feature off, not that writing failed.
-pub fn snapshot_before_delete(library: &Library, data_dir: &Path) -> AppResult<Option<PathBuf>> {
+/// the reader switched the feature off, not that writing failed. The caller's
+/// progress is the only thing telling the reader the delete is not stuck.
+pub fn snapshot_before_delete(
+    library: &Library,
+    data_dir: &Path,
+    progress: &ProgressFn<'_>,
+) -> AppResult<Option<PathBuf>> {
     let limit = snapshot_limit(library)?;
     if limit == 0 {
         return Ok(None);
@@ -327,7 +334,14 @@ pub fn snapshot_before_delete(library: &Library, data_dir: &Path) -> AppResult<O
         .map(|since| since.as_nanos())
         .unwrap_or_default();
     let path = dir.join(format!("snapshot-{nanos}.zip"));
-    export_database(library, data_dir, &path, &no_progress)?;
+    export_database(
+        library,
+        data_dir,
+        &path,
+        &|phase, done, total, bytes_done, bytes_total, label| {
+            progress(phase, done, total, bytes_done, bytes_total, &format!("删前快照 · {label}"));
+        },
+    )?;
     prune_snapshots(&dir, limit);
     Ok(Some(path))
 }
@@ -611,11 +625,9 @@ fn walk(root: &Path) -> AppResult<Vec<(String, PathBuf)>> {
     Ok(found)
 }
 
-// ponytail: no zip64. A member over 4 GB makes `finish` fail, and these are
-// book files plus one SQLite database — a realistic library is hundreds of MB.
-// Add `SimpleFileOptions::large_file(true)` if anyone actually hits it.
 fn options(method: CompressionMethod) -> SimpleFileOptions {
-    SimpleFileOptions::default().compression_method(method)
+    // The chapters table alone can outgrow 4 GiB; ZIP64 is the format for that.
+    SimpleFileOptions::default().compression_method(method).large_file(true)
 }
 
 /// The directory next to `dir` carrying `suffix`, on the same volume — which is
@@ -724,7 +736,14 @@ mod tests {
         fs::create_dir_all(dir.join(COVERS_DIR)).expect("covers");
         fs::write(dir.join(COVERS_DIR).join("one.dl.jpg"), b"cover").expect("cover");
 
-        let path = snapshot_before_delete(&library, &dir).expect("snapshot").expect("enabled");
+        let labels = Arc::new(Mutex::new(Vec::new()));
+        let sink = labels.clone();
+        let path = snapshot_before_delete(&library, &dir, &|_, _, _, _, _, label| {
+            sink.lock().expect("lock").push(label.to_string());
+        })
+        .expect("snapshot")
+        .expect("enabled");
+        assert!(labels.lock().expect("lock").iter().any(|label| label.starts_with("删前快照 ·")));
         assert_eq!(path.parent(), Some(sibling(&dir, SNAPSHOTS).as_path()));
         assert_eq!(stage(&dir, &path, &no_progress).expect("stage").files, 2);
 
@@ -735,21 +754,26 @@ mod tests {
         prune_snapshots(&store, DEFAULT_SNAPSHOT_LIMIT);
         assert_eq!(snapshot_files(&store).len(), DEFAULT_SNAPSHOT_LIMIT);
         let latest = latest_snapshot(&dir).expect("latest").expect("one");
-        assert_eq!(latest.file_name().unwrap().to_string_lossy(), "snapshot-4.zip");
+        let newest = format!("snapshot-{}.zip", DEFAULT_SNAPSHOT_LIMIT + 1);
+        assert_eq!(latest.file_name().unwrap().to_string_lossy(), newest);
     }
 
     #[test]
     fn a_snapshot_level_of_zero_writes_nothing_but_keeps_old_snapshots() {
         let (dir, library) = data("snapshot-off");
         fs::create_dir_all(dir.join(COVERS_DIR)).expect("covers");
+        assert_eq!(snapshot_limit(&library).expect("default"), DEFAULT_SNAPSHOT_LIMIT);
+        set_snapshot_limit(&library, MAX_SNAPSHOT_LIMIT).expect("set three");
+        assert_eq!(snapshot_limit(&library).expect("three"), MAX_SNAPSHOT_LIMIT);
         set_snapshot_limit(&library, 1).expect("set one");
         assert_eq!(snapshot_limit(&library).expect("limit"), 1);
-        let first = snapshot_before_delete(&library, &dir).expect("snapshot").expect("one");
+        let first =
+            snapshot_before_delete(&library, &dir, &no_progress).expect("snapshot").expect("one");
         assert!(first.exists());
 
         set_snapshot_limit(&library, 0).expect("set off");
         assert_eq!(snapshot_limit(&library).expect("limit"), 0);
-        assert!(snapshot_before_delete(&library, &dir).expect("none").is_none());
+        assert!(snapshot_before_delete(&library, &dir, &no_progress).expect("none").is_none());
         assert!(latest_snapshot(&dir).expect("latest").is_some(), "old snapshots stay restorable");
         assert!(set_snapshot_limit(&library, 2).is_err(), "only 0, 1 and 3 are valid");
     }

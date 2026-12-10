@@ -22,6 +22,8 @@ use crate::library::repository::{
 use crate::library::{self, ops};
 use crate::state::AppState;
 
+use super::backup::progress_of;
+
 /// Emitted once per file while an import batch runs.
 pub const IMPORT_PROGRESS_EVENT: &str = "book://import-progress";
 
@@ -613,11 +615,12 @@ pub async fn book_delete_many(
 ) -> AppResult<()> {
     let library = state.library.clone();
     let data_dir = state.layout.data_dir.clone();
+    let snapshot_progress = progress_of(app.clone());
     tauri::async_runtime::spawn_blocking(move || {
         // A whole-shelf selection is the one that can empty the shelf by
         // mistake. Snapshot or no delete: a safety net written after the fact
         // would be a lie.
-        library::backup::snapshot_before_delete(&library, &data_dir)?;
+        library::backup::snapshot_before_delete(&library, &data_dir, &snapshot_progress)?;
         library::delete_books(&library, &ids, &mut |done, total, path| {
             // A closed window simply stops listening; losing the event is fine.
             let _ = app.emit(
@@ -648,12 +651,13 @@ pub fn book_restore(state: State<'_, AppState>, ids: Vec<String>) -> AppResult<(
 /// Only reachable from the bin. `book.delete` is the reversible half.
 #[tauri::command]
 #[specta::specta]
-pub async fn book_purge(state: State<'_, AppState>, id: String) -> AppResult<()> {
+pub async fn book_purge(app: AppHandle, state: State<'_, AppState>, id: String) -> AppResult<()> {
     let library = state.library.clone();
     let data_dir = state.layout.data_dir.clone();
     let covers_dir = state.layout.covers_dir.clone();
+    let snapshot_progress = progress_of(app);
     tauri::async_runtime::spawn_blocking(move || {
-        library::backup::snapshot_before_delete(&library, &data_dir)?;
+        library::backup::snapshot_before_delete(&library, &data_dir, &snapshot_progress)?;
         // Recorded before the row goes: the title is copied at write time, and
         // after the purge there is nothing left to copy it from.
         library.with(|conn| {
@@ -681,8 +685,9 @@ pub async fn book_purge_many(
     let library = state.library.clone();
     let data_dir = state.layout.data_dir.clone();
     let covers_dir = state.layout.covers_dir.clone();
+    let snapshot_progress = progress_of(app.clone());
     tauri::async_runtime::spawn_blocking(move || {
-        library::backup::snapshot_before_delete(&library, &data_dir)?;
+        library::backup::snapshot_before_delete(&library, &data_dir, &snapshot_progress)?;
         library.with(|conn| ops::record(conn, ops::Source::Ui, "purge", &ids, "彻底删除"))?;
         library::purge_books(&library, &ids, &mut |done, total, path| {
             let _ = app.emit(
@@ -702,12 +707,13 @@ pub async fn book_purge_many(
 /// `book.emptyTrash` — everything in the bin, gone. Returns how many books went.
 #[tauri::command]
 #[specta::specta]
-pub async fn book_empty_trash(state: State<'_, AppState>) -> AppResult<usize> {
+pub async fn book_empty_trash(app: AppHandle, state: State<'_, AppState>) -> AppResult<usize> {
     let library = state.library.clone();
     let data_dir = state.layout.data_dir.clone();
     let covers_dir = state.layout.covers_dir.clone();
+    let snapshot_progress = progress_of(app);
     tauri::async_runtime::spawn_blocking(move || {
-        library::backup::snapshot_before_delete(&library, &data_dir)?;
+        library::backup::snapshot_before_delete(&library, &data_dir, &snapshot_progress)?;
         let ids = library::empty_trash(&library)?;
         library
             .with(|conn| ops::record(conn, ops::Source::Ui, "empty_trash", &ids, "清空回收站"))?;

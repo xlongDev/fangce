@@ -769,7 +769,7 @@ function BackupSection() {
   const { choose, error: dialogError } = useSavePath();
   const [status, setStatus] = useState<{ tone: "ok" | "bad"; text: string } | null>(null);
   const [busy, setBusy] = useState<"export" | "exportDatabase" | "restore" | null>(null);
-  const [snapshotLimit, setSnapshotLimit] = useState<0 | 1 | 3>(3);
+  const [snapshotLimit, setSnapshotLimit] = useState<0 | 1 | 3>(1);
   const backup = useExportBackup();
   const databaseBackup = useExportDatabaseBackup();
   const restore = useStageBackup();
@@ -929,7 +929,7 @@ function BackupSection() {
       {isDesktopRuntime && (
         <Row
           label="删前快照"
-          hint="不可逆删除前自动保存数据库与封面。关 = 不写；1 份约 2.5 GB；3 份约 7.5 GB。关掉后旧快照仍可恢复。"
+          hint="不可逆删除前自动保存数据库与封面。关 = 不写；份数越多占用越大。关掉后旧快照仍可恢复。"
         >
           <div className="flex items-center gap-1.5">
             {([0, 1, 3] as const).map((value) => (
