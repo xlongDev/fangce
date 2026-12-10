@@ -8,7 +8,7 @@
 ![license](https://img.shields.io/badge/license-AGPL--3.0--or--later-blue)
 ![platform](https://img.shields.io/badge/platform-macOS%20%7C%20Windows%20%7C%20Linux-lightgrey)
 ![Tauri](https://img.shields.io/badge/Tauri-2-24C8DB?logo=tauri&logoColor=white)
-![Rust](https://img.shields.io/badge/Rust-1.90-000000?logo=rust&logoColor=white)
+![Rust](https://img.shields.io/badge/Rust-1.94-000000?logo=rust&logoColor=white)
 ![React](https://img.shields.io/badge/React-19-087EA4?logo=react&logoColor=white)
 ![TypeScript](https://img.shields.io/badge/TypeScript-7-3178C6?logo=typescript&logoColor=white)
 
@@ -79,13 +79,14 @@ Three trade-offs that run through the whole project:
 
 ### Data
 
-| Feature                        | Details                                                                                                                                                                                                                                         |
-| ------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Book Pack `.ctz`               | One book with its progress, favorites and all annotations exported as a single file. It contains only the original file and reading state; chapters and covers are re-extracted by the existing pipeline, so the two copies can never disagree. |
-| Encrypted book archive `.ctzx` | Argon2id-derived key + AES-256-GCM, with KDF parameters and salt authenticated as GCM additional data.                                                                                                                                          |
-| Note export (md / csv)         | Carries deep links back into the app.                                                                                                                                                                                                           |
-| WebDAV sync                    | Progress / annotations / bookmarks sync to a single `state.json` in the cloud; progress is aligned by `content_hash`, conflicts resolve with LWW plus tombstone propagation, and a parse failure **aborts instead of overwriting local data**.  |
-| Full backup / restore          | The data directory is zipped as-is (book files, dictionaries, fonts and reading records); restore replaces it **on next launch**, keeping the previous library in a `-previous` directory.                                                      |
+| Feature                        | Details                                                                                                                                                                                                                                                |
+| ------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Book Pack `.ctz`               | One book with its progress, favorites and all annotations exported as a single file. It contains only the original file and reading state; chapters and covers are re-extracted by the existing pipeline, so the two copies can never disagree.        |
+| Encrypted book archive `.ctzx` | Argon2id-derived key + AES-256-GCM, with KDF parameters and salt authenticated as GCM additional data.                                                                                                                                                 |
+| Note export (md / csv)         | Carries deep links back into the app.                                                                                                                                                                                                                  |
+| WebDAV sync                    | Progress / annotations / bookmarks sync to a single `state.json` in the cloud; progress is aligned by `content_hash`, conflicts resolve with LWW plus tombstone propagation, and a parse failure **aborts instead of overwriting local data**.         |
+| Full backup / restore          | The data directory is zipped as-is (book files, dictionaries, fonts and reading records) with **ZIP64 enabled**, so a single member over 4 GiB works; restore replaces it **on next launch**, keeping the previous library in a `-previous` directory. |
+| Pre-delete snapshot            | An irreversible delete first writes a database + covers snapshot; **one copy is kept by default** (0 / 1 / 3 selectable), with progress shown in the same backup capsule.                                                                              |
 
 ### Platform
 
@@ -120,7 +121,7 @@ EPUB and the four Kindle containers (MOBI / AZW / AZW3 / PRC) render through ven
 | Layer           | Choice                                                       | Notes                                                                            |
 | --------------- | ------------------------------------------------------------ | -------------------------------------------------------------------------------- |
 | Desktop runtime | **Tauri 2**                                                  | No Electron, no Node runtime on the desktop                                      |
-| Backend         | **Rust** (edition 2024, MSRV 1.90)                           | Text engine, parsing, indexing, search, file IO                                  |
+| Backend         | **Rust** (edition 2024, MSRV 1.94)                           | Text engine, parsing, indexing, search, file IO                                  |
 | Frontend        | **React 19** + **TypeScript 7**                              | Function components and hooks only                                               |
 | Build           | **Vite 8**                                                   | Route-level `lazy` + manual vendor chunks                                        |
 | Styling         | **Tailwind CSS v4**                                          | In-house design tokens and material layer, no off-the-shelf component look       |
@@ -151,7 +152,7 @@ pnpm dev        # add ?demo=1 for a sample shelf (?demo=1&books=84 scales it to 
                 # all three fixtures are generated by scripts/generate-demo-*.py
 ```
 
-Requirements: **Node 22+, pnpm 11+, Rust 1.90+**; macOS also needs Xcode Command Line Tools, and Linux needs packaging dependencies such as webkit2gtk / gtk (see `.github/workflows/ci.yml`).
+Requirements: **Node 22+, pnpm 11+, Rust 1.94+**; macOS also needs Xcode Command Line Tools, and Linux needs packaging dependencies such as webkit2gtk / gtk (see `.github/workflows/ci.yml`).
 
 > Browser mode ships a real IndexedDB backend (`src/lib/local/`): file import, chapter extraction, search, read-aloud, annotations and progress all work; `?demo=1` just saves you from finding a book first. AI / RAG / knowledge graph, WebDAV sync, book sources, backups and audiobook export need the real backend and are desktop-only.
 
@@ -182,16 +183,16 @@ Rust also has `pnpm rust:check` / `rust:fmt` / `rust:lint` / `rust:test`.
 
 All four must be green; CI and the local hooks run the same set:
 
-| Item         | Scale                                                                                                           |
-| ------------ | --------------------------------------------------------------------------------------------------------------- |
-| `tsc`        | Strict mode, 0 errors                                                                                           |
-| `oxlint`     | 0 warnings / 0 errors (fix each one; no downgrades or allowlists)                                               |
-| Vitest       | **1587** tests / 159 files                                                                                      |
-| `cargo test` | **993** tests (parsers, chapter detection, text engine, search, annotations, Book Pack, database, dictionaries) |
-| Playwright   | **450** runs / 64 specs (chromium and webkit, once each)                                                        |
-| bundle       | Entry chunk **492.8 kB** (140.7 KiB gzip), under Vite's 500 kB warning line with less than 10 kB of headroom    |
+| Item         | Scale                                                                                                                        |
+| ------------ | ---------------------------------------------------------------------------------------------------------------------------- |
+| `tsc`        | Strict mode, 0 errors                                                                                                        |
+| `oxlint`     | 0 warnings / 0 errors (fix each one; no downgrades or allowlists)                                                            |
+| Vitest       | **1635** tests / 166 files                                                                                                   |
+| `cargo test` | **991** tests (18 ignored) (parsers, chapter detection, text engine, search, annotations, Book Pack, database, dictionaries) |
+| Playwright   | **466** tests / 65 specs (chromium and webkit, once each)                                                                    |
+| bundle       | Entry chunk **457.76 kB** (130.70 kB gzip), under Vite's 500 kB warning line with ~42 kB of headroom                         |
 
-Numbers measured on 2026-12-05; the bundle figure sums every script in `dist/index.html`, not just one chunk.
+Numbers measured on 2026-12-10; the bundle figure sums every script in `dist/index.html`, not just one chunk.
 
 Two engines for e2e are deliberate: **WebKit is what Tauri actually renders with**, so testing chromium alone would leave the real engine untested.
 
@@ -230,14 +231,14 @@ Rust-side hard constraints: the database has **one connection and one writer**, 
 │   │   ├── brand/              # Brand identity
 │   │   └── common/             # Shared pieces such as EmptyState
 │   ├── features/               # By business domain: library / reader / search / notes / graph / covers / plugins / settings / source / stats / command
-│   ├── hooks/                  # 43 hooks: IPC queries, hotkeys, theme, read-aloud, gestures…
+│   ├── hooks/                  # 61 hooks: IPC queries, hotkeys, theme, read-aloud, gestures…
 │   ├── lib/                    # cn / ipc (desktop IPC + browser local backend, single entry point) / bindings.ts (generated) / demo.ts / local/ (IndexedDB)
 │   ├── stores/                 # Zustand: settings / commands / command-palette / reader / chrome / speech / audiobookRun / ocrRun / tagRun / toasts / …
 │   ├── styles/                 # globals.css = design tokens + material layer
 │   └── types/ipc.ts            # Re-exports and aliases for Rust return types
 ├── src-tauri/
 │   ├── src/
-│   │   ├── commands/           # 174 Tauri commands across 33 files (book / reader / annotation / search / ai / rag / graph / source / sync / dictionary / font / tts / ocr / tag / calibre / audiobook …)
+│   │   ├── commands/           # 186 Tauri commands across 34 files (book / reader / annotation / search / ai / rag / graph / source / sync / dictionary / font / tts / ocr / tag / calibre / audiobook …)
 │   │   ├── db/                 # SQLite connection and migrations (WAL, single writer)
 │   │   ├── document/           # Metadata / covers / chapter extraction for seven parsing pipelines (epub / pdf / mobi / fb2 / cbz / html / plain)
 │   │   ├── ai/                 # AI config repository + streaming chat / embedding / rerank clients
@@ -251,7 +252,7 @@ Rust-side hard constraints: the database has **one connection and one writer**, 
 │   │   └── lib.rs              # App assembly and tracing setup
 │   ├── capabilities/           # Minimal permission set
 │   └── tests/fixtures/         # MDict fixtures produced by third-party writers (correctness is not self-certified)
-└── e2e/                        # Playwright, 64 specs, chromium + webkit
+└── e2e/                        # Playwright, 65 specs, chromium + webkit
 ```
 
 ---

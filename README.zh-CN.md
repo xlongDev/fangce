@@ -8,7 +8,7 @@
 ![license](https://img.shields.io/badge/license-AGPL--3.0--or--later-blue)
 ![platform](https://img.shields.io/badge/platform-macOS%20%7C%20Windows%20%7C%20Linux-lightgrey)
 ![Tauri](https://img.shields.io/badge/Tauri-2-24C8DB?logo=tauri&logoColor=white)
-![Rust](https://img.shields.io/badge/Rust-1.90-000000?logo=rust&logoColor=white)
+![Rust](https://img.shields.io/badge/Rust-1.94-000000?logo=rust&logoColor=white)
 ![React](https://img.shields.io/badge/React-19-087EA4?logo=react&logoColor=white)
 ![TypeScript](https://img.shields.io/badge/TypeScript-7-3178C6?logo=typescript&logoColor=white)
 
@@ -79,13 +79,14 @@
 
 ### 数据
 
-| 能力                 | 说明                                                                                                                                 |
-| -------------------- | ------------------------------------------------------------------------------------------------------------------------------------ |
-| Book Pack `.ctz`     | 一本书连同进度、收藏与全部标注导出成单个文件；只装原文件与阅读状态，章节与封面由既有管线重新提取，所以不存在两份数据对不上的可能     |
-| 加密书档 `.ctzx`     | Argon2id 派生密钥 + AES-256-GCM，KDF 参数与 salt 作为 GCM 的附加数据参与校验                                                         |
-| 笔记导出（md / csv） | 带回本应用深链                                                                                                                       |
-| WebDAV 同步          | 进度 / 标注 / 书签同步到云端单个 `state.json`；进度按 `content_hash` 对齐，冲突 LWW + 墓碑传播，云端解析失败**直接中止**而不覆盖本地 |
-| 全库备份 / 恢复      | 数据目录原样打包 zip（含书文件、词典、字体与阅读记录）；恢复在**重启时**替换，被替换的书库留在 `-previous` 目录                      |
+| 能力                 | 说明                                                                                                                                                         |
+| -------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Book Pack `.ctz`     | 一本书连同进度、收藏与全部标注导出成单个文件；只装原文件与阅读状态，章节与封面由既有管线重新提取，所以不存在两份数据对不上的可能                             |
+| 加密书档 `.ctzx`     | Argon2id 派生密钥 + AES-256-GCM，KDF 参数与 salt 作为 GCM 的附加数据参与校验                                                                                 |
+| 笔记导出（md / csv） | 带回本应用深链                                                                                                                                               |
+| WebDAV 同步          | 进度 / 标注 / 书签同步到云端单个 `state.json`；进度按 `content_hash` 对齐，冲突 LWW + 墓碑传播，云端解析失败**直接中止**而不覆盖本地                         |
+| 全库备份 / 恢复      | 数据目录原样打包 zip（含书文件、词典、字体与阅读记录），**启用 ZIP64**，单个条目超过 4 GiB 也能打包；恢复在**重启时**替换，被替换的书库留在 `-previous` 目录 |
+| 删除前自动快照       | 不可逆删除前先写一份数据库 + 封面快照，**默认留 1 份**（可选 0 / 1 / 3），进度复用同一个备份胶囊展示                                                         |
 
 ### 平台
 
@@ -120,7 +121,7 @@ EPUB 与四种 Kindle 容器（MOBI / AZW / AZW3 / PRC）走 vendored [foliate-j
 | 层         | 选型                                                         | 说明                                           |
 | ---------- | ------------------------------------------------------------ | ---------------------------------------------- |
 | 桌面运行时 | **Tauri 2**                                                  | 不用 Electron，不引入 Node 作为桌面 Runtime    |
-| 后端       | **Rust**（edition 2024，MSRV 1.90）                          | 文本引擎、解析、索引、搜索、文件 IO            |
+| 后端       | **Rust**（edition 2024，MSRV 1.94）                          | 文本引擎、解析、索引、搜索、文件 IO            |
 | 前端       | **React 19** + **TypeScript 7**                              | 只用函数组件与 Hooks                           |
 | 构建       | **Vite 8**                                                   | 路由级 `lazy` + 手工 vendor 分块               |
 | 样式       | **Tailwind CSS v4**                                          | 自建 Design Token 与材质层，不套现成组件库视觉 |
@@ -151,7 +152,7 @@ pnpm dev        # 加 ?demo=1 得到一份样本书架（?demo=1&books=84 可放
                 # 三个夹具都由 scripts/generate-demo-*.py 生成
 ```
 
-要求：**Node 22+、pnpm 11+、Rust 1.90+**；macOS 另需 Xcode Command Line Tools，Linux 需要 webkit2gtk / gtk 等打包依赖（见 `.github/workflows/ci.yml`）。
+要求：**Node 22+、pnpm 11+、Rust 1.94+**；macOS 另需 Xcode Command Line Tools，Linux 需要 webkit2gtk / gtk 等打包依赖（见 `.github/workflows/ci.yml`）。
 
 > 浏览器模式自带一套 IndexedDB 后端（`src/lib/local/`）：文件导入、章节提取、检索、朗读、标注与进度都能用，`?demo=1` 只是省得先找书。AI / RAG / 图谱、WebDAV 同步、书源、备份与有声书导出需要真后端，只在桌面模式提供。
 
@@ -182,16 +183,16 @@ Rust 侧另有 `pnpm rust:check` / `rust:fmt` / `rust:lint` / `rust:test`。
 
 四项全绿才算通过，CI 与本地钩子跑的是同一套：
 
-| 项           | 规模                                                                            |
-| ------------ | ------------------------------------------------------------------------------- |
-| `tsc`        | 严格模式，0 错误                                                                |
-| `oxlint`     | 0 warning / 0 error（错误逐条修，不降级、不加白名单）                           |
-| Vitest       | **1587** 用例 / 159 文件                                                        |
-| `cargo test` | **993** 用例（解析器、章节识别、文本引擎、搜索、标注、Book Pack、数据库、词典） |
-| Playwright   | **450** 次运行 / 64 spec（chromium + webkit 各一遍）                            |
-| bundle       | 入口 chunk **492.8 kB**（gzip 140.7 KiB），Vite 500 kB 告警线内，余量不足 10 kB |
+| 项           | 规模                                                                                          |
+| ------------ | --------------------------------------------------------------------------------------------- |
+| `tsc`        | 严格模式，0 错误                                                                              |
+| `oxlint`     | 0 warning / 0 error（错误逐条修，不降级、不加白名单）                                         |
+| Vitest       | **1635** 用例 / 166 文件                                                                      |
+| `cargo test` | **991** 用例（18 ignored）（解析器、章节识别、文本引擎、搜索、标注、Book Pack、数据库、词典） |
+| Playwright   | **466** 用例 / 65 spec（chromium + webkit 各一遍）                                            |
+| bundle       | 入口 chunk **457.76 kB**（gzip 130.70 kB），Vite 500 kB 告警线内，余量约 42 kB                |
 
-数字为 2026-12-05 实测；bundle 按 `dist/index.html` 里全部 script 相加，不只看单个 chunk。
+数字为 2026-12-10 实测；bundle 按 `dist/index.html` 里全部 script 相加，不只看单个 chunk。
 
 e2e 两个引擎是刻意的：**WebKit 正是 Tauri 实际渲染用的引擎**，只装 chromium 会让 webkit 那组起不来，等于没测。
 
@@ -230,14 +231,14 @@ Rust 侧硬约束：数据库是**单连接单写者**，所以解析、哈希�
 │   │   ├── brand/              # 品牌标识
 │   │   └── common/             # EmptyState 等通用件
 │   ├── features/               # 按业务领域组织：library / reader / search / notes / graph / covers / plugins / settings / source / stats / command
-│   ├── hooks/                  # 43 个 hook：IPC 查询、热键、主题、朗读、手势……
+│   ├── hooks/                  # 61 个 hook：IPC 查询、热键、主题、朗读、手势……
 │   ├── lib/                    # cn / ipc（桌面 IPC + 浏览器本地后端单一出口）/ bindings.ts（Rust 生成）/ demo.ts / local/（IndexedDB）
 │   ├── stores/                 # Zustand：settings / commands / command-palette / reader / chrome / speech / audiobookRun / ocrRun / tagRun / toasts / …
 │   ├── styles/                 # globals.css = Design Token + 材质层
 │   └── types/ipc.ts            # Rust 返回值的转出与少量别名
 ├── src-tauri/
 │   ├── src/
-│   │   ├── commands/           # 174 个 Tauri 命令，按域分 33 个文件（book / reader / annotation / search / ai / rag / graph / source / sync / dictionary / font / tts / ocr / tag / calibre / audiobook …）
+│   │   ├── commands/           # 186 个 Tauri 命令，按域分 34 个文件（book / reader / annotation / search / ai / rag / graph / source / sync / dictionary / font / tts / ocr / tag / calibre / audiobook …）
 │   │   ├── db/                 # SQLite 连接与迁移（WAL、单写者）
 │   │   ├── document/           # 七条解析管线的元数据 / 封面 / 章节提取（epub / pdf / mobi / fb2 / cbz / html / plain）
 │   │   ├── ai/                 # AI 配置仓储 + 流式聊天 / embedding / rerank 客户端
@@ -251,7 +252,7 @@ Rust 侧硬约束：数据库是**单连接单写者**，所以解析、哈希�
 │   │   └── lib.rs              # 应用装配与 tracing 初始化
 │   ├── capabilities/           # 最小权限集合
 │   └── tests/fixtures/         # 第三方写入器产出的 MDict 夹具（正确性不靠自我印证）
-└── e2e/                        # Playwright，64 个 spec，chromium + webkit 双引擎
+└── e2e/                        # Playwright，65 个 spec，chromium + webkit 双引擎
 ```
 
 ---
