@@ -989,31 +989,43 @@ const FoliateBookView = forwardRef<FoliateHandle, Props>(function FoliateBookVie
   const openQuery = useRef(initialQuery?.trim() ?? "");
   const openSnippet = useRef(initialSnippet?.trim() ?? "");
   const [error, setError] = useState<string | null>(null);
-  const [sourceStatus, setSourceStatus] = useState<BookSourceStatus | null>(null);
-  const [relinkBusy, setRelinkBusy] = useState(false);
-  const [relinkError, setRelinkError] = useState<string | null>(null);
-  // A successful relink re-runs the open effect without remounting the reader.
-  const [reloadToken, setReloadToken] = useState(0);
   // The IPC error is a plain string; this only chooses the presentation, never
   // a security decision. The status command is the typed source of truth for
   // whether a relink is even allowed.
   const sourceMissing = error !== null && error.includes("书籍源文件缺失");
+  const sourceToken = `${bookId}:${sourceMissing}`;
+  const [sourceStatusFor, setSourceStatus] = useState<{
+    token: string;
+    status: BookSourceStatus | null;
+  } | null>(null);
+  // A status belongs to one book + missing state. Anything else reads as no
+  // status, so a late lookup cannot describe a different book's error — and
+  // the stale value is dropped during render, not by a setState in an effect.
+  const sourceStatus = sourceStatusFor?.token === sourceToken ? sourceStatusFor.status : null;
+  const [relinkBusy, setRelinkBusy] = useState(false);
+  const [relinkError, setRelinkError] = useState<string | null>(null);
+  // A successful relink re-runs the open effect without remounting the reader.
+  const [reloadToken, setReloadToken] = useState(0);
+  // String generation derived in render, so the open effect re-runs (and its
+  // cleanup cancels the slow open) when a relink bumps the token. The ref is
+  // written inside the effect, never during render.
+  const reloadGeneration = String(reloadToken);
+  const openGenerationRef = useRef(reloadGeneration);
   useEffect(() => {
     if (!sourceMissing || !isDesktopRuntime) return;
     let active = true;
-    setSourceStatus(null);
     void ipc.bookSourceStatus(bookId).then(
       (status) => {
-        if (active) setSourceStatus(status);
+        if (active) setSourceStatus({ token: sourceToken, status });
       },
       () => {
-        if (active) setSourceStatus(null);
+        if (active) setSourceStatus({ token: sourceToken, status: null });
       },
     );
     return () => {
       active = false;
     };
-  }, [bookId, sourceMissing]);
+  }, [bookId, sourceMissing, sourceToken]);
 
   const relink = useCallback(async () => {
     setRelinkBusy(true);
@@ -1024,7 +1036,6 @@ const FoliateBookView = forwardRef<FoliateHandle, Props>(function FoliateBookVie
       await ipc.bookRelink(bookId, path);
       showToast("success", "已重新绑定原文件");
       setError(null);
-      setSourceStatus(null);
       setReloadToken((token) => token + 1);
     } catch (cause) {
       setRelinkError(cause instanceof Error ? cause.message : String(cause));
@@ -1541,6 +1552,12 @@ const FoliateBookView = forwardRef<FoliateHandle, Props>(function FoliateBookVie
   useEffect(() => {
     const host = hostRef.current;
     if (!host) return;
+    // A relink bumps `reloadGeneration` to reopen the same book without
+    // remounting. Publish this run's generation from inside the effect (never
+    // during render); a later relink's effect replaces it, so the slow open
+    // below can tell it has been superseded.
+    const generation = reloadGeneration;
+    openGenerationRef.current = generation;
     let cancelled = false;
     let view: View | null = null;
     // The captured-turn controller, created with the view (it needs its
@@ -1661,6 +1678,14 @@ const FoliateBookView = forwardRef<FoliateHandle, Props>(function FoliateBookVie
         view.setAttribute("autohide-cursor", "");
         host.append(view);
         await view.open(book);
+        // The cleanup cannot close a view that had not been created yet when
+        // a relink superseded this open. This one finished later, so check the
+        // generation here before installing stale content.
+        if (cancelled || generation !== openGenerationRef.current) {
+          view.close();
+          view.remove();
+          return;
+        }
         // Before `init`, never after: foliate reads a section's `writing-mode`
         // off its computed style as the section loads and lays the columns out
         // on the axis it finds there, then caches it. A sheet injected once the
@@ -1888,7 +1913,7 @@ const FoliateBookView = forwardRef<FoliateHandle, Props>(function FoliateBookVie
     syncAnnotations,
     searchMarkPainter,
     reportHitClose,
-    reloadToken,
+    reloadGeneration,
   ]);
 
   // Layout, turn animation and margins apply to the live element: the
