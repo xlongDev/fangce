@@ -101,6 +101,33 @@ it("审阅模式逐块攒建议、不写库", async () => {
   expect(apply).not.toHaveBeenCalled();
 });
 
+/** 选中的书大多已有标签时，审阅循环切出的多数块会被后端以「选中的书都
+ *  已经有标签了」拒绝。那是正常跳过，不能显示成整轮失败。 */
+it("审阅时整块书都已有标签，不算失败也不报错", async () => {
+  const many = Array.from({ length: 130 }, (_, i) => `b${i}`);
+  suggest.mockImplementation((part: string[]) => {
+    if (part[0] === "b60") {
+      return Promise.reject(new Error("invalid argument: 选中的书都已经有标签了"));
+    }
+    return Promise.resolve({
+      suggestions: part.map((id) => ({ bookId: id, title: id, tags: ["标签"] })),
+      considered: part.length,
+      remaining: 0,
+      failedBatches: 0,
+    });
+  });
+
+  useTagRun.getState().startReview(many);
+  await vi.waitFor(() => expect(useTagRun.getState().review?.running).toBe(false));
+
+  const review = useTagRun.getState().review!;
+  expect(review.error).toBeNull();
+  expect(review.failed).toBe(0);
+  expect(review.rows).toHaveLength(70); // 被跳过的那 60 本没有建议
+  expect(review.done).toBe(3);
+  expect(apply).not.toHaveBeenCalled();
+});
+
 /** 停止时已花的 token 不能白费：飞行中的那块结果照样收下，rows 留给读者。 */
 it("审阅模式停止后保留已收集的建议", async () => {
   let release!: () => void;

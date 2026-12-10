@@ -287,8 +287,12 @@ async function reviewLoop(
     } catch (err) {
       // 一块全是已打标签的书会被引擎拒绝；那是正常跳过，不是整轮失败。
       // 其余错误记下来继续下一块，一条建议都没有时再把错误摆到台面上。
-      failed += 1;
-      error ||= err instanceof Error ? err.message : String(err);
+      const message = err instanceof Error ? err.message : String(err);
+      if (!message.includes("都已经有标签")) {
+        failed += 1;
+        error ||= message;
+      }
+      done = Math.max(done, i + 1);
       publish();
     }
   }
