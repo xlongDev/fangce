@@ -39,14 +39,9 @@ export function CatalogExportRow() {
     // Cancelling the panel is not a failed export; `useSavePath` has already
     // kept the reason for a panel that *could not* open.
     if (!path) return;
-    catalog.mutate(path, {
-      onSuccess: (count) =>
-        setStatus({
-          tone: "ok",
-          text: count === 0 ? "书架是空的，已写出一张只有表头的 CSV。" : `已导出 ${count} 本书。`,
-        }),
-      onError: (error) => setStatus({ tone: "bad", text: String(error) }),
-    });
+    // 进度与结果都交给右下角的通知条（useCatalogExport 驱动）：和备份一样，
+    // 写整架书时人可能已经离开设置页，这里的第二行只会把同一句话说两遍。
+    catalog.mutate(path);
   };
 
   const onRestore = async () => {

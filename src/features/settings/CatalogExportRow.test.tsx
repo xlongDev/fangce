@@ -32,6 +32,7 @@ vi.mock("@/hooks/useSavePath", () => ({
   useSavePath: () => ({ choose: mocks.choose, error: mocks.dialogError }),
 }));
 
+import { useBackupRun } from "@/stores/backupRun";
 import { CatalogExportRow } from "./CatalogExportRow";
 
 function open() {
@@ -53,6 +54,7 @@ beforeEach(() => {
   mocks.openDialog.mockReset().mockResolvedValue("/tmp/restore.csv");
   mocks.exportCatalog.mockReset().mockResolvedValue(3);
   mocks.importCatalog.mockReset().mockResolvedValue({ restored: 2, missing: ["gone-id"] });
+  useBackupRun.setState({ progress: null, result: null, collapsed: false, ignoredRunIds: [] });
 });
 
 describe("CatalogExportRow", () => {
@@ -80,7 +82,8 @@ describe("CatalogExportRow", () => {
         filters: [{ name: "书单 CSV", extensions: ["csv"] }],
       }),
     );
-    expect(await screen.findByText("已导出 3 本书。")).toBeTruthy();
+    await waitFor(() => expect(useBackupRun.getState().result?.detail).toBe("已导出 3 本书。"));
+    expect(useBackupRun.getState().result?.title).toBe("书单已导出");
   });
 
   it("says so when the shelf was empty rather than claiming an export", async () => {
@@ -88,7 +91,9 @@ describe("CatalogExportRow", () => {
     open();
     await userEvent.click(button());
 
-    expect(await screen.findByText(/书架是空的/)).toBeTruthy();
+    await waitFor(() =>
+      expect(useBackupRun.getState().result?.detail).toBe("书架是空的，已写出一张只有表头的 CSV。"),
+    );
   });
 
   it("treats a cancelled panel as no export at all", async () => {
@@ -98,7 +103,8 @@ describe("CatalogExportRow", () => {
 
     await waitFor(() => expect(mocks.choose).toHaveBeenCalled());
     expect(mocks.exportCatalog).not.toHaveBeenCalled();
-    expect(screen.queryByText(/已导出/)).toBeNull();
+    expect(useBackupRun.getState().result).toBeNull();
+    expect(useBackupRun.getState().progress).toBeNull();
   });
 
   it("shows the panel's own refusal", () => {
@@ -107,13 +113,18 @@ describe("CatalogExportRow", () => {
     expect(screen.getByText("无法打开保存对话框：权限不足")).toBeTruthy();
   });
 
-  it("shows a failed write instead of a success", async () => {
+  it("shows a failed write on the notice bar instead of a success", async () => {
     mocks.exportCatalog.mockRejectedValue(new Error("磁盘已满"));
     open();
     await userEvent.click(button());
 
-    expect(await screen.findByText(/磁盘已满/)).toBeTruthy();
-    expect(screen.queryByText(/已导出 3 本书/)).toBeNull();
+    await waitFor(() =>
+      expect(useBackupRun.getState().result).toMatchObject({
+        tone: "error",
+        title: "书单导出失败",
+      }),
+    );
+    expect(useBackupRun.getState().result?.detail).toContain("磁盘已满");
   });
 
   it("disables the button while the file is being written", async () => {
@@ -130,8 +141,9 @@ describe("CatalogExportRow", () => {
     await userEvent.click(button());
 
     await waitFor(() => expect(screen.getByRole("button", { name: "正在导出…" })).toBeDisabled());
+    await waitFor(() => expect(useBackupRun.getState().progress?.label).toBe("正在导出书单…"));
     finish?.(3);
-    expect(await screen.findByText("已导出 3 本书。")).toBeTruthy();
+    await waitFor(() => expect(useBackupRun.getState().result?.detail).toBe("已导出 3 本书。"));
   });
 
   it("restores the books named in a picked CSV and says what was skipped", async () => {

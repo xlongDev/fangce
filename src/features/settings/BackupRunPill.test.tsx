@@ -78,6 +78,19 @@ describe("备份进度胶囊", () => {
     expect(useBackupRun.getState().result).toBeNull();
   });
 
+  it("书单导出复用同一胶囊时，文案说书单不说备份", () => {
+    act(() => useBackupRun.getState().report({ ...event(0), label: "正在导出书单…" }));
+    render(<BackupRunPill />);
+
+    expect(screen.getByRole("button", { name: "折叠书单进度" })).toBeTruthy();
+    act(() =>
+      useBackupRun
+        .getState()
+        .finish({ tone: "success", title: "书单已导出", detail: "已导出 3 本书。" }),
+    );
+    expect(screen.getByRole("button", { name: "折叠书单结果" })).toBeTruthy();
+  });
+
   it("与其它通知条一样可折叠，点折叠徽章可展开", () => {
     act(() => useBackupRun.getState().report(event(10)));
     render(<BackupRunPill />);

@@ -50,8 +50,11 @@ export function BackupRunPill() {
   const title = result?.title ?? progress?.label ?? "";
   const detail = result?.detail ?? bytes;
   const count = result ? (result.tone === "success" ? "完成" : "失败") : counts;
-  const expandLabel = result ? "展开备份结果" : "展开备份进度";
-  const collapseLabel = result ? "折叠备份结果" : "折叠备份进度";
+  // 同一个胶囊也接书单导出：按标题换名词，别在导出的通知条上写「备份进度」。
+  const subject =
+    result?.title.includes("书单") || progress?.label.includes("书单") ? "书单" : "备份";
+  const expandLabel = result ? `展开${subject}结果` : `展开${subject}进度`;
+  const collapseLabel = result ? `折叠${subject}结果` : `折叠${subject}进度`;
   const Icon = result ? (result.tone === "success" ? CheckCircle : WarningCircle) : Archive;
 
   return (

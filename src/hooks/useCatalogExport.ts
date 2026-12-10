@@ -1,18 +1,49 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 
 import { ipc } from "@/lib/ipc";
-import type { BatchExportKind } from "@/lib/bindings";
+import type { BatchExportKind, BackupProgress } from "@/lib/bindings";
+import { useBackupRun } from "@/stores/backupRun";
 
 /**
  * The shelf's inventory as a CSV at a path the save panel chose.
  *
- * The row names its own outcome, so this opts out of the global write-failure
- * toast exactly as `useExportBackup` does — saying the same thing twice on a
- * settings row is noise, and the backend's reason is more useful here.
+ * Runs through the same shell notification as backup: the command writes the
+ * whole shelf off-thread, and the settings row is easy to leave while it runs.
+ * There is no Rust progress event for this export, so the hook reports one
+ * 「准备中」 phase up front — after that the pill shows the result from the
+ * mutation lifecycle (`onSettled` keeps a late event from reviving it).
+ *
+ * shortcut: 与备份共用同一个 store/slot，两者同时跑时后启动的会盖掉前一个；真需要并发再拆 store 与槽位。
  */
 export function useCatalogExport() {
   return useMutation({
     mutationFn: (path: string) => ipc.libraryExportCatalog(path),
+    onMutate: () => {
+      const progress: BackupProgress = {
+        runId: `catalog-${Date.now()}`,
+        phase: "prepare",
+        done: 0,
+        total: 0,
+        bytesDone: 0,
+        bytesTotal: 0,
+        label: "正在导出书单…",
+      };
+      useBackupRun.getState().start();
+      useBackupRun.getState().report(progress);
+    },
+    onSuccess: (count) => {
+      const detail =
+        count === 0 ? "书架是空的，已写出一张只有表头的 CSV。" : `已导出 ${count} 本书。`;
+      useBackupRun.getState().finish({ tone: "success", title: "书单已导出", detail });
+    },
+    onError: (error) => {
+      useBackupRun.getState().finish({
+        tone: "error",
+        title: "书单导出失败",
+        detail: String(error),
+      });
+    },
+    onSettled: () => useBackupRun.getState().clear(),
     meta: { silent: true },
   });
 }
