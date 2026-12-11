@@ -41,7 +41,6 @@ import {
   useRebuildLibrary,
 } from "@/hooks/useRag";
 import { useSavePath } from "@/hooks/useSavePath";
-import { setToolsEnabled, toolsEnabled } from "@/lib/aiToolPreference";
 import {
   forgetConversation,
   rememberConversation,
@@ -50,6 +49,15 @@ import {
 import { completeAiConfig } from "@/lib/aiConfig";
 import { cn } from "@/lib/cn";
 import { showToast } from "@/stores/toasts";
+import {
+  initialScope,
+  rememberScope,
+  scopePrompt,
+  SCOPES,
+  SCOPE_HINTS,
+  SCOPE_LABELS,
+  type AiScope,
+} from "@/features/reader/aiScope";
 import { TokenUsageBar } from "@/features/reader/TokenUsageBar";
 import { ToolRow } from "@/features/reader/ToolRow";
 
@@ -112,9 +120,21 @@ export function AskAiPanel({
   const { choose } = useSavePath();
 
   const [input, setInput] = useState(seedQuestion);
-  // On unless the reader turned it off: tools the model cannot see are tools
-  // it cannot pick, and 「梳理人物关系」 without them is a paragraph.
-  const [ragMode, setRagMode] = useState(toolsEnabled);
+  /** What travels with the question. See `aiScope.ts` for why this is a scope
+   *  and not the old 让助手查书 switch: the switch named a tool, not a range. */
+  const [scope, setScope] = useState<AiScope>(() => initialScope(selection));
+
+  /**
+   * The scope in force.
+   *
+   * A selection can disappear while the panel is open: the ✕ on the quote, or
+   * the page moving on. 选中文本 would then name something that is no longer
+   * there, so the panel reads as 本章 instead of keeping a scope that can only
+   * send an empty context. Derived rather than corrected in an effect: the
+   * fallback must not wait a render, or the next question goes out with nothing
+   * attached.
+   */
+  const activeScope: AiScope = scope === "selection" && !selection ? "chapter" : scope;
   const [renaming, setRenaming] = useState(false);
   const [draftTitle, setDraftTitle] = useState("");
 
@@ -242,21 +262,27 @@ export function AskAiPanel({
     // renderer already follows for what it keeps on screen.
     const answer = await chat.ask(trimmed, {
       turns: turnsToKeep,
-      // The chapter is packed around the first question only: after that the
-      // history already carries it, and sending a whole chapter every turn is
-      // the most expensive way to say the same thing twice. A quoted passage is
-      // small and specific enough to travel every time.
-      prompt: selection
-        ? `引用片段：\n${selection}\n\n问题：${trimmed}`
-        : chat.turns.length === 0
-          ? // The number is here for the tools, not for the reader: without it the
-            // model can only guess which chapter `read_chapter` should read, and
-            // a guessed chapter is worse than none.
-            `当前章节：第 ${chapterIdx + 1} 章「${chapterTitle}」\n\n${paragraphs.join("\n")}\n\n问题：${trimmed}`
-          : trimmed,
-      agent: ragMode
-        ? { bookId, maxChapter: settings?.spoilerSafe ? chapterIdx : null }
-        : undefined,
+      // What travels is the scope's business, not this function's: the quote,
+      // the chapter on its first turn, or nothing at all when retrieval is the
+      // context. Keeping that in one pure function is what makes it testable
+      // without a provider.
+      prompt: scopePrompt({
+        scope: activeScope,
+        question: trimmed,
+        selection,
+        chapterTitle,
+        chapterIdx,
+        paragraphs,
+        first: chat.turns.length === 0,
+      }),
+      // Tools are the whole-book scope's capability. In the other two the model
+      // already has the text it is being asked about, and a tool that searches
+      // past the chapter would answer a different question than the one the
+      // reader picked.
+      agent:
+        activeScope === "book"
+          ? { bookId, maxChapter: settings?.spoilerSafe ? chapterIdx : null }
+          : undefined,
     });
 
     // A failed stream is already on screen; storing half an answer would make it
@@ -331,6 +357,41 @@ export function AskAiPanel({
     (last, turn) => (turn.role === "assistant" ? turn.id : last),
     null,
   );
+
+  /**
+   * The one thing worth saying about the index.
+   *
+   * Only in 全书: the other two scopes never touch it, and a permanent
+   * 「未索引」 note next to a scope that does not search would read as a defect.
+   * It gets its own line rather than the tail of the chip row — measured at
+   * 320px, three chips leave 60px there, which clipped 「无向量模型」 to
+   * 「无向量…」. A row that only appears in the one state that has something to
+   * say is cheaper than a label nobody can read.
+   */
+  const bookNote = (() => {
+    if (indexBook.build.isPending && indexBook.progress) {
+      return {
+        text: `正在索引 ${indexBook.progress.done}/${indexBook.progress.total}`,
+        action: null,
+      };
+    }
+    if (!ragReady) {
+      // Retrieval is the only thing that needs vectors. Reading a chapter,
+      // looking a character up and drawing a map all still work, so this says
+      // what is missing rather than what is impossible.
+      return { text: "未配置向量模型，检索原文不可用", action: null };
+    }
+    if (!thisBookIndexed) {
+      return { text: "这本书还没有索引，检索暂时不可用", action: "建立" };
+    }
+    // Retrieval filters on the embedding model, so a book indexed under the
+    // previous one looks fine here and answers nothing. Saying so is the
+    // difference between "the assistant is dumb" and "rebuild this".
+    if (bookStale) {
+      return { text: "索引是旧模型建的，检索不到", action: "重建" };
+    }
+    return null;
+  })();
 
   return (
     <div className="flex min-h-0 flex-1 flex-col">
@@ -503,7 +564,7 @@ export function AskAiPanel({
           </div>
         )}
 
-        {selection && !ragMode && empty && (
+        {activeScope === "selection" && selection && empty && (
           <div className="glass mb-3 rounded-lg p-2.5">
             <div className="mb-1 flex items-center justify-between">
               <p className="text-text-3 text-[11px]">引用片段</p>
@@ -541,8 +602,8 @@ export function AskAiPanel({
 
         {empty && !chat.streaming && !chat.error && (
           <p className="text-text-3 text-[13px] leading-relaxed">
-            选中正文点「问
-            AI」可以针对片段提问；不带引用时，助手会读整章再回答。同一本书里的对话会保存下来，下次可以接着问。
+            选中正文就只问那一段；「当前章节」把这一章带给助手；「全书
+            RAG」让它检索原文、查角色、画导图。对话会保存在这本书里。
           </p>
         )}
       </div>
@@ -562,65 +623,60 @@ export function AskAiPanel({
         </div>
       ) : null}
 
-      {/* Always offered: even with no embedding model the assistant can still
-          read a chapter, draw a map or count words — the search tool is the only
-          one that needs an index, and it says so itself when it is missing. */}
-      <div className="border-hairline flex items-center justify-between gap-2 border-t px-3 py-2">
-        <button
-          type="button"
-          aria-pressed={ragMode}
-          onClick={() => {
-            const next = !ragMode;
-            setRagMode(next);
-            setToolsEnabled(next);
-          }}
-          className={cn(
-            "focus-visible:focus-ring rounded-full border px-2.5 py-1 text-[12px] transition-colors",
-            ragMode
-              ? "bg-accent text-on-accent border-transparent"
-              : "border-hairline text-text-2 hover:text-text-1",
-          )}
-        >
-          让助手查书
-        </button>
-        {/* What the switch actually turns on. The label promises looking things
-            up; it also unlocks the character card, the mind map and the word
-            cloud, and a reader who only reads "查书" will never ask for those. */}
-        {!ragMode && (
-          <span className="text-text-3 truncate text-[11px]">检索 · 人物卡 · 导图 · 词云</span>
-        )}
-        {ragMode && ragReady && !thisBookIndexed && (
-          <button
-            type="button"
-            disabled={indexBook.build.isPending}
-            onClick={() => indexBook.build.mutate()}
-            className="focus-visible:focus-ring text-text-3 hover:text-text-1 text-[12px] transition-colors disabled:opacity-60"
-          >
-            {indexBook.build.isPending && indexBook.progress
-              ? `索引中 ${indexBook.progress.done}/${indexBook.progress.total}`
-              : "本书未索引，点此建立"}
-          </button>
-        )}
-        {/* Retrieval filters on the embedding model, so a book indexed under
-            the previous one looks fine here and answers nothing. Saying so is
-            the difference between "the assistant is dumb" and "rebuild this". */}
-        {ragMode && ragReady && thisBookIndexed && bookStale && (
-          <button
-            type="button"
-            disabled={indexBook.build.isPending}
-            onClick={() => indexBook.build.mutate()}
-            title="换了向量模型之后，旧索引检索不到"
-            className="focus-visible:focus-ring text-text-3 hover:text-text-1 truncate text-[12px] transition-colors disabled:opacity-60"
-          >
-            {indexBook.build.isPending && indexBook.progress
-              ? `重建中 ${indexBook.progress.done}/${indexBook.progress.total}`
-              : "索引是旧模型建的，点此重建"}
-          </button>
-        )}
-        {ragMode && !ragReady && (
-          <span className="text-text-3 text-[11px]">未配置向量模型，只能读章节</span>
-        )}
+      {/* What travels with the next question, named as a range rather than as a
+          tool. These three cases used to be split between a quote card and a
+          switch called 让助手查书, which named what the assistant could do
+          instead of what it would see — and the chapter it sent had no ceiling
+          at all. */}
+      {/* `flex-wrap` because the three labels plus an index hint are close to
+          296px of content in WebKit, which measures Chinese about 15% wider than
+          Chromium. When they do not fit, the hint drops to its own line instead
+          of being clipped mid-word. */}
+      <div className="border-hairline flex flex-wrap items-center gap-x-1.5 gap-y-1 border-t px-3 py-2">
+        {SCOPES.map((value) => {
+          const unavailable = value === "selection" && !selection;
+          return (
+            <button
+              key={value}
+              type="button"
+              aria-pressed={activeScope === value}
+              disabled={unavailable}
+              title={unavailable ? "先在正文中选一段文字" : SCOPE_HINTS[value]}
+              onClick={() => {
+                setScope(value);
+                rememberScope(value);
+              }}
+              className={cn(
+                "focus-visible:focus-ring shrink-0 rounded-full border px-2 py-1 text-[12px] transition-colors",
+                activeScope === value
+                  ? "bg-accent text-on-accent border-transparent"
+                  : "border-hairline text-text-2 hover:text-text-1",
+                unavailable && "cursor-not-allowed opacity-40",
+              )}
+            >
+              {SCOPE_LABELS[value]}
+            </button>
+          );
+        })}
       </div>
+
+      {activeScope === "book" && bookNote && (
+        <div className="border-hairline flex items-center gap-2 border-t px-3 py-1.5">
+          <span className="text-text-3 min-w-0 flex-1 text-[11px] leading-snug">
+            {bookNote.text}
+          </span>
+          {bookNote.action && (
+            <button
+              type="button"
+              disabled={indexBook.build.isPending}
+              onClick={() => indexBook.build.mutate()}
+              className="focus-visible:focus-ring text-text-2 hover:text-text-1 shrink-0 text-[11px] transition-colors disabled:opacity-60"
+            >
+              {bookNote.action}
+            </button>
+          )}
+        </div>
+      )}
 
       {/* Three switches that change what the next answer costs or what it is
           allowed to say — kept next to the input, where the reader is about to
@@ -669,7 +725,11 @@ export function AskAiPanel({
           value={input}
           onChange={(event) => setInput(event.target.value)}
           placeholder={
-            ragMode ? "就全书内容提问…" : selection ? "就这段内容提问…" : "就本章内容提问…"
+            activeScope === "book"
+              ? "就全书内容提问…"
+              : activeScope === "selection"
+                ? "就这段内容提问…"
+                : "就本章内容提问…"
           }
           aria-label="问题"
           disabled={chat.streaming}
