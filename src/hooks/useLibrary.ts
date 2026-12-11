@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 
 import { desktopQuery, ipc, isDesktopRuntime, onDeleteProgress, onImportProgress } from "@/lib/ipc";
 import { demoBooks, demoEnabled, demoFacets, demoLibraryStats } from "@/lib/demo";
@@ -46,6 +46,10 @@ export function useBooks(query: BookQuery) {
       if (demoEnabled()) return Promise.resolve(query.trash ? [] : demoBooks);
       return ipc.bookList(query);
     },
+    // Switching filters changes the key. Without a placeholder the shelf shows
+    // a six-tile skeleton for a frame, which collapses the list's height and
+    // clamps the scroller's scrollTop to the top.
+    placeholderData: keepPreviousData,
     staleTime: 10_000,
   });
 }
