@@ -647,10 +647,15 @@ export function AskAiPanel({
                 rememberScope(value);
               }}
               className={cn(
-                "focus-visible:focus-ring shrink-0 rounded-full border px-2 py-1 text-[12px] transition-colors",
+                // Same material ladder as the header's controls: a lit neutral
+                // pane for the two ranges in reach, the strong liquid accent
+                // for the one in force. `glass-accent-liquid` resolves its own
+                // ink on the accent-over-glass composite, so no text colour is
+                // written here — `text-on-accent` would measure the raw fill.
+                "focus-visible:focus-ring shrink-0 rounded-full px-2 py-1 text-[12px] transition-colors",
                 activeScope === value
-                  ? "bg-accent text-on-accent border-transparent"
-                  : "border-hairline text-text-2 hover:text-text-1",
+                  ? "glass-accent-liquid"
+                  : "glass text-text-2 hover:text-text-1",
                 unavailable && "cursor-not-allowed opacity-40",
               )}
             >
@@ -703,7 +708,7 @@ export function AskAiPanel({
             onChange={(event) => setPreference({ model: event.target.value })}
             aria-label="模型"
             title={settings?.model}
-            className="border-hairline text-text-2 hover:text-text-1 focus-visible:focus-ring ml-auto max-w-[46%] min-w-0 appearance-none truncate rounded-full border bg-transparent py-1 pr-2 pl-2.5 text-[11.5px] transition-colors [&>option]:text-black"
+            className="glass text-text-2 hover:text-text-1 focus-visible:focus-ring ml-auto max-w-[46%] min-w-0 appearance-none truncate rounded-full py-1 pr-2 pl-2.5 text-[11.5px] transition-colors [&>option]:text-black"
           >
             {modelChoices.map((name) => (
               <option key={name} value={name}>
@@ -742,7 +747,7 @@ export function AskAiPanel({
           <button
             type="button"
             onClick={chat.cancel}
-            className="focus-visible:focus-ring border-hairline text-text-2 hover:text-text-1 shrink-0 rounded-full border px-3 py-1.5 text-xs font-medium transition-colors"
+            className="focus-visible:focus-ring glass text-text-2 hover:text-text-1 shrink-0 rounded-full px-3 py-1.5 text-xs font-medium transition-colors"
           >
             停止
           </button>
@@ -750,7 +755,7 @@ export function AskAiPanel({
           <button
             type="submit"
             disabled={input.trim() === ""}
-            className="focus-visible:focus-ring bg-accent text-on-accent rounded-full px-3 py-1.5 text-xs font-medium transition-opacity hover:opacity-90 disabled:opacity-50"
+            className="focus-visible:focus-ring glass-accent-liquid rounded-full px-3 py-1.5 text-xs font-medium transition-opacity hover:opacity-90 disabled:opacity-50"
           >
             提问
           </button>
@@ -785,8 +790,11 @@ function Toggle({
       aria-pressed={on}
       onClick={onToggle}
       className={cn(
-        "focus-visible:focus-ring inline-flex shrink-0 items-center gap-1 rounded-full border px-2 py-1 text-[11.5px] transition-colors",
-        on ? "border-accent text-accent" : "border-hairline text-text-3 hover:text-text-2",
+        // A switch is a quiet accent, not a second primary beside 提问: the
+        // thin tint stays legible in the row while the ramp, when it appears,
+        // is the only thing glowing.
+        "focus-visible:focus-ring inline-flex shrink-0 items-center gap-1 rounded-full px-2 py-1 text-[11.5px] transition-colors",
+        on ? "glass-accent-quiet text-accent" : "glass text-text-3 hover:text-text-2",
       )}
     >
       {on ? onIcon : offIcon}

@@ -1,7 +1,8 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { motion } from "motion/react";
-import { ClockCounterClockwise, MagnifyingGlass, X } from "@phosphor-icons/react";
+import { ClockCounterClockwise, MagnifyingGlass, Trash, X } from "@phosphor-icons/react";
 
+import { GlassIconButton } from "@/components/glass/button";
 import { GlassInput } from "@/components/glass/input";
 import { QueryError } from "@/components/common/QueryError";
 import { hitLocation, parseSnippet } from "@/features/search/snippet";
@@ -257,7 +258,9 @@ export function SearchPanel({
       <div className="px-4 pt-3">
         {field}
         <div className="mt-2 flex items-center gap-1.5">
-          <div className="border-hairline flex shrink-0 gap-0.5 rounded-full border p-0.5">
+          {/* The track is the neutral lit pane; only the chosen segment is a
+              strong accent pane, the same ladder the reader's chips follow. */}
+          <div className="glass flex shrink-0 gap-0.5 rounded-full p-0.5">
             {(["fulltext", "semantic"] as const).map((value) => (
               <button
                 key={value}
@@ -270,7 +273,10 @@ export function SearchPanel({
                 }}
                 className={cn(
                   "press focus-visible:focus-ring rounded-full px-2.5 py-1 text-[11.5px] transition-colors",
-                  mode === value ? "bg-accent text-on-accent" : "text-text-3 hover:text-text-2",
+                  // `glass-accent-liquid` measures its ink on the composite;
+                  // `text-on-accent` here would be the raw-fill ink and fail
+                  // contrast on the light pane.
+                  mode === value ? "glass-accent-liquid" : "text-text-3 hover:text-text-2",
                 )}
               >
                 {value === "fulltext" ? "全文" : "语义"}
@@ -304,14 +310,15 @@ export function SearchPanel({
                   <p className="text-text-3 flex items-center gap-1.5 text-[11.5px]">
                     <ClockCounterClockwise size={12} /> 最近搜过
                   </p>
-                  <button
-                    type="button"
-                    aria-label="清除最近搜过"
+                  <GlassIconButton
+                    label="清除最近搜过"
+                    size="sm"
                     onClick={() => setHistory(clearHistory())}
-                    className="text-text-3 hover:text-text-1 focus-visible:focus-ring rounded-md px-1.5 py-0.5 text-[11.5px] transition-colors"
+                    title="清除最近搜过"
+                    className="h-6 w-6 rounded-full"
                   >
-                    清除
-                  </button>
+                    <Trash size={11} />
+                  </GlassIconButton>
                 </div>
                 <div className="mt-2 flex flex-wrap gap-1.5">
                   {history.map((entry) => (
