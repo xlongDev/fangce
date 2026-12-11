@@ -61,7 +61,7 @@ export function ConnectionRows({
     <>
       <Row
         label="配置方案"
-        hint="切换方案时，接口地址、模型和 Key 一起换。每个方案各自记住自己的 Key，切回来不用重填。"
+        hint="切换方案时，接口地址、模型与 Key 将一并切换。每个方案分别记住各自的 Key，切回时无需重新填写。"
       >
         <div className="flex w-full items-center gap-2">
           <GlassSelect
@@ -81,7 +81,7 @@ export function ConnectionRows({
             size="sm"
             onClick={onAddProfile}
             aria-label="新增方案"
-            title="以当前设置为底，新增一个方案"
+            title="基于当前设置新增一个方案"
             leading={<Plus size={13} />}
           />
           <GlassButton
@@ -96,7 +96,7 @@ export function ConnectionRows({
         </div>
       </Row>
       {profile ? (
-        <Row label="方案名称" hint="只影响这里的下拉菜单，不会发给模型。">
+        <Row label="方案名称" hint="仅影响此处的下拉菜单，不会发送给模型。">
           <GlassInput
             value={profile.name}
             onChange={(event) =>
@@ -107,7 +107,7 @@ export function ConnectionRows({
                 ),
               )
             }
-            placeholder="例如 本地 Qwen"
+            placeholder="例如：本地 Qwen"
             aria-label="方案名称"
           />
         </Row>
@@ -132,7 +132,7 @@ export function ConnectionRows({
       </Row>
       <Row
         label="接口地址"
-        hint="OpenAI 兼容端点。本地模型（Ollama、LM Studio）填 http://127.0.0.1 开头即可。"
+        hint="OpenAI 兼容端点。本地模型（Ollama、LM Studio）填写以 http://127.0.0.1 开头的地址即可。"
       >
         <GlassInput
           value={draft.baseUrl}
@@ -144,7 +144,7 @@ export function ConnectionRows({
       </Row>
       <Row
         label="API Key"
-        hint="只存在本地数据库，并用系统钥匙串加密保存，不会离开这台机器。本地模型可留空。"
+        hint="仅存储在本地数据库，并通过系统钥匙串加密保存，不会离开本机。本地模型可留空。"
       >
         <GlassInput
           type="password"
@@ -155,7 +155,7 @@ export function ConnectionRows({
           autoComplete="off"
         />
       </Row>
-      <Row label="模型名称" hint="可以直接手填任意 ID，不依赖下面的列表。">
+      <Row label="模型名称" hint="可直接手动填写任意 ID，无需依赖下方列表。">
         <div className="w-full space-y-2">
           <div className="flex w-full items-center gap-2">
             <GlassInput
@@ -173,7 +173,7 @@ export function ConnectionRows({
               disabled={listing}
               className="shrink-0"
             >
-              {listing ? "拉取中…" : "拉取模型"}
+              {listing ? "获取中…" : "获取模型"}
             </GlassButton>
           </div>
           {options.length > 0 ? (
@@ -184,7 +184,7 @@ export function ConnectionRows({
               }}
               aria-label="可选模型"
             >
-              <option value="">从 {options.length} 个模型中选…</option>
+              <option value="">从 {options.length} 个模型中选择…</option>
               {options.map((model) => (
                 <option key={model} value={model}>
                   {model}
@@ -196,7 +196,7 @@ export function ConnectionRows({
       </Row>
       <Row
         label="DeepL API Key"
-        hint="可选。填了之后划词翻译走 DeepL（免费版 Key 以 :fx 结尾），更即时、更准；留空则用上面的 AI 模型翻译。"
+        hint="可选。填写后划词翻译将使用 DeepL（免费版 Key 以 :fx 结尾），响应更及时、结果更准确；留空则使用上方的 AI 模型翻译。"
       >
         <GlassInput
           type="password"

@@ -22,7 +22,7 @@ export function PromptRows({ draft, set, defaultPrompt }: PromptRowsProps) {
     <>
       <Block
         title="系统提示词"
-        hint="每次提问都会附带，决定助手的语气与边界。"
+        hint="每次提问均会附带，决定助手的语气与边界。"
         action={
           <button
             type="button"
@@ -45,7 +45,7 @@ export function PromptRows({ draft, set, defaultPrompt }: PromptRowsProps) {
       </Block>
       <Block
         title="附加系统提示词"
-        hint="接在系统提示词后面。不想动默认语气、只想补一句时用它，比如「这是网络小说，别端着」。"
+        hint="附加在系统提示词之后。若需保留默认语气而仅补充一句，可使用此项，例如「这是网络小说，不必过于正式」。"
       >
         <textarea
           value={draft.systemPromptExtra}
@@ -53,7 +53,7 @@ export function PromptRows({ draft, set, defaultPrompt }: PromptRowsProps) {
           rows={2}
           aria-label="附加系统提示词"
           spellCheck={false}
-          placeholder="留空则不加"
+          placeholder="留空则不附加"
           className="glass text-text-1 placeholder:text-text-3 focus-visible:border-accent focus-visible:bg-surface-2 mt-2.5 min-h-[56px] w-full resize-y rounded-md border px-3 py-2 text-sm leading-relaxed transition-colors focus-visible:outline-none"
         />
       </Block>

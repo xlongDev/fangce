@@ -78,8 +78,8 @@ export function KeymapSection() {
         // else took the key, or the key never reaches this action in the first
         // place. A sentence that named no one would read as a half-sentence.
         by.length > 0
-          ? `「${blocked.title}」按不到了：键被${by.map((taker) => `「${taker.title}」`).join("、")}拿走。`
-          : `「${blocked.title}」按不到了：这个键走不到它，换一个试试。`,
+          ? `「${blocked.title}」无法触发：该按键已被${by.map((taker) => `「${taker.title}」`).join("、")}占用。`
+          : `「${blocked.title}」无法触发：此按键无法映射到该操作，请更换其他按键。`,
       ),
       shared: sharedShortcuts([...globalEntries, ...readerEntries])
         // Two of the reader's own bindings sharing a key is the table working,
@@ -88,7 +88,7 @@ export function KeymapSection() {
         .filter((entry) => entry.ids.some((id) => globalIds.has(id)))
         .map(
           (entry) =>
-            `${formatShortcut(entry.shortcut)} 同时绑在${entry.titles.map((title) => `「${title}」`).join("和")}上，一次按键会同时触发。`,
+            `${formatShortcut(entry.shortcut)} 同时绑定至${entry.titles.map((title) => `「${title}」`).join("和")}，单次按键将同时触发。`,
         ),
     };
   }, [globalEntries, overrides, readerEntries]);
@@ -103,7 +103,7 @@ export function KeymapSection() {
       id="keys"
       icon={Keyboard}
       title="快捷键"
-      description="点「改键」再按下想用的组合即可。同一组合出现在多条上时，按阅读器自己的顺序生效——左右方向键在翻页版式里翻页、滚动版式里翻章，这不是冲突。"
+      description="点击「改键」后按下所需组合即可完成设置。同一组合出现在多条设置上时，将按阅读器自身的顺序生效——左右方向键在翻页版式中翻页、在滚动版式中翻章，此并非冲突。"
     >
       {globalEntries.length > 0 && (
         <>
@@ -132,7 +132,7 @@ export function KeymapSection() {
       ))}
 
       {problems.blocked.length + problems.shared.length > 0 && (
-        <Row label="需要注意" hint="同一组合被两处占用时只有一个会生效；上面这两条是刚刚改出来的。">
+        <Row label="需要注意" hint="同一组合被两处占用时仅有一个会生效；以上两条为刚刚修改所产生。">
           <ul className="text-danger space-y-1 text-[12.5px] leading-relaxed">
             {[...problems.shared, ...problems.blocked].map((line) => (
               <li key={line}>{line}</li>
@@ -165,7 +165,7 @@ function KeyRow({
     <Row label={entry.title}>
       {recording ? (
         <span className="text-text-2 text-[12.5px]">
-          按下新键…<span className="text-text-3 ml-2">Esc 取消</span>
+          请按下新按键…<span className="text-text-3 ml-2">Esc 取消</span>
         </span>
       ) : (
         <div className="flex flex-wrap items-center justify-end gap-1.5">

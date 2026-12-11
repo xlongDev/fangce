@@ -50,7 +50,7 @@ function KindleForm({ initial, loadError }: { initial: KindleConfig; loadError: 
       id="kindle"
       icon={PaperPlaneTilt}
       title="发送到 Kindle"
-      description="把书架上的 EPUB 作为附件发到 Kindle 个人文档邮箱，由亚马逊转成 Kindle 格式。单封总大小上限 50 MB；发件邮箱需先加入「已批准的个人文档电子邮件地址」。"
+      description="将书架上的 EPUB 作为附件发送至 Kindle 个人文档邮箱，由亚马逊转换为 Kindle 格式。单封邮件总大小上限为 50 MB；发件邮箱需先加入「已批准的个人文档电子邮件地址」。"
       badge={<Unsaved dirty={dirty} />}
     >
       {loadError && (
@@ -58,12 +58,12 @@ function KindleForm({ initial, loadError }: { initial: KindleConfig; loadError: 
           <Feedback
             status={{
               tone: "bad",
-              text: `读取已保存配置失败：${loadError}。请重新填写并保存，覆盖这份打不开的配置。`,
+              text: `读取已保存配置失败：${loadError}。请重新填写并保存，以覆盖此份无法读取的配置。`,
             }}
           />
         </div>
       )}
-      <Row label="SMTP 服务器" hint="例如 smtp.qq.com；只支持 465（TLS）与 587（STARTTLS）。">
+      <Row label="SMTP 服务器" hint="例如 smtp.qq.com；仅支持 465（TLS）与 587（STARTTLS）。">
         <div className="flex w-full gap-2">
           <GlassInput
             value={draft.smtpHost}
@@ -83,7 +83,7 @@ function KindleForm({ initial, loadError }: { initial: KindleConfig; loadError: 
           />
         </div>
       </Row>
-      <Row label="发件邮箱" hint="必须和上一步加入亚马逊信任列表的地址一致。">
+      <Row label="发件邮箱" hint="必须与上一步加入亚马逊信任列表的地址一致。">
         <GlassInput
           value={draft.username}
           onChange={(event) => set("username")(event.target.value)}
@@ -93,7 +93,10 @@ function KindleForm({ initial, loadError }: { initial: KindleConfig; loadError: 
           spellCheck={false}
         />
       </Row>
-      <Row label="授权码" hint="邮箱服务商提供的应用专用密码，不是登录密码；用系统钥匙串加密保存。">
+      <Row
+        label="授权码"
+        hint="邮箱服务商提供的应用专用密码，而非登录密码；通过系统钥匙串加密保存。"
+      >
         <GlassInput
           type="password"
           value={draft.password}
@@ -104,7 +107,7 @@ function KindleForm({ initial, loadError }: { initial: KindleConfig; loadError: 
       </Row>
       <Row
         label="Kindle 邮箱"
-        hint="管理内容与设备 → 偏好设置 → 个人文档设置里查看。中国区个人文档服务已停止，请使用非中国区账户。"
+        hint="可在「管理内容与设备 → 偏好设置 → 个人文档设置」中查看。中国区个人文档服务已停止，请使用非中国区账户。"
       >
         <GlassInput
           value={draft.kindleEmail}

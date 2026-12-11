@@ -15,7 +15,7 @@ export function SearchPage() {
 
   return (
     <div className="flex h-full flex-col">
-      <PageHeader title="全文检索" subtitle="在所有已导入的书籍正文里查找，结果按相关度排序。" />
+      <PageHeader title="全文检索" subtitle="在所有已导入书籍的正文中检索，结果按相关度排序。" />
 
       <div className="flex min-h-0 flex-1 flex-col px-8 pb-8">
         {/* No material on this one: the page already sits inside a `glass-2`

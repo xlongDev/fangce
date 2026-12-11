@@ -32,7 +32,7 @@ export function ImageRows({ draft, set }: { draft: AiConfigFull; set: Setter }) 
     <>
       <Row
         label="文生图后端"
-        hint="给角色卡生成立绘。会先用对话模型写画面描述，再交给图像接口出图 —— 两次都要花钱，所以默认关闭。"
+        hint="为角色卡生成立绘。先使用对话模型撰写画面描述，再交由图像接口生成图像——两次调用均会产生费用，因此默认关闭。"
       >
         <GlassSelect
           value={backend}
@@ -50,7 +50,7 @@ export function ImageRows({ draft, set }: { draft: AiConfigFull; set: Setter }) 
       {backend !== "" && (
         <Row
           label="图像接口地址"
-          hint="留空则用后端默认地址。本地 WebUI 是 http://127.0.0.1:7860。"
+          hint="留空则使用后端默认地址。本地 WebUI 地址为 http://127.0.0.1:7860。"
         >
           <GlassInput
             value={draft.imageBaseUrl}
@@ -65,12 +65,12 @@ export function ImageRows({ draft, set }: { draft: AiConfigFull; set: Setter }) 
       )}
 
       {backend !== "" && (
-        <Row label="图像 API Key" hint="本地服务通常不需要。">
+        <Row label="图像 API Key" hint="本地服务通常无需填写。">
           <GlassInput
             type="password"
             value={draft.imageApiKey}
             onChange={(event) => set("imageApiKey", event.target.value)}
-            placeholder="本地服务留空"
+            placeholder="本地服务请留空"
             aria-label="图像 API Key"
             autoComplete="off"
           />
@@ -78,7 +78,7 @@ export function ImageRows({ draft, set }: { draft: AiConfigFull; set: Setter }) 
       )}
 
       {backend === "openai_compat" && (
-        <Row label="图像模型" hint="例如 gpt-image-1、dall-e-3。dall-e 会自动改用 b64 返回。">
+        <Row label="图像模型" hint="例如 gpt-image-1、dall-e-3。dall-e 将自动改用 b64 格式返回。">
           <GlassInput
             value={draft.imageModel}
             onChange={(event) => set("imageModel", event.target.value)}
@@ -96,9 +96,9 @@ export function ImageRows({ draft, set }: { draft: AiConfigFull; set: Setter }) 
         // registers /v1/chat/completions and /v1/models and answers everything
         // else with a bare 404.
         <p className="text-text-3 px-5 py-3 text-[11.5px] leading-relaxed">
-          对话接口能出图不代表这个地址能出图：只转发对话模型的代理（OC Ferry 就是这样，它只有
-          /v1/chat/completions）没有图像接口。本地出图用 A1111（127.0.0.1:7860），云端用任意 OpenAI
-          兼容的图像服务。
+          对话接口支持出图并不代表该地址同样支持：仅转发对话模型的代理（例如 OC Ferry，它只有
+          /v1/chat/completions）没有图像接口。本地生成使用 A1111（127.0.0.1:7860），云端使用任意
+          OpenAI 兼容的图像服务。
         </p>
       )}
     </>

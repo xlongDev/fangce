@@ -69,7 +69,7 @@ export function CatalogExportRow() {
     <>
       <Row
         label="导出书单"
-        hint="把在架的书列成一张 CSV：书名、作者、ISBN、出版社、出版年、语言、标签、格式与阅读进度。单本书也可以用书卡上的「导出 → 书目 CSV」存成一行；回收站里的书不算在架。"
+        hint="将在架的书籍列成一张 CSV：书名、作者、ISBN、出版社、出版年、语言、标签、格式与阅读进度。单本书也可以用书卡上的「导出 → 书目 CSV」存成一行；回收站中的书籍不计入在架。"
       >
         <GlassButton
           variant="subtle"
@@ -82,7 +82,7 @@ export function CatalogExportRow() {
       </Row>
       <Row
         label="从 CSV 恢复"
-        hint="按 CSV 末列的书籍ID找回书名、作者、副标题、ISBN、出版社、出版年、语言、标签、阅读进度与收藏；一次导入一条记录，可撤销。简介、评分、封面与书籍文件不在表里，保持原样。"
+        hint="依据 CSV 末列的书籍 ID 找回书名、作者、副标题、ISBN、出版社、出版年、语言、标签、阅读进度与收藏状态；每次导入一条记录，可撤销。简介、评分、封面与书籍文件不在表中，保持原样。"
       >
         <GlassButton
           variant="subtle"

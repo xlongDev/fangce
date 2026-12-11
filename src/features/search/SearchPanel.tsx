@@ -301,7 +301,7 @@ export function SearchPanel({
                 teach is the keyboard, which no other surface mentions. */}
             <p className="text-text-3 text-[13px] leading-relaxed">
               {fulltext
-                ? `${bookId === null ? "输入即搜" : "在这本书里输入即搜"}，用 ↑ ↓ 选择，回车跳到书里命中的那一段。`
+                ? `${bookId === null ? "输入后即刻检索" : "在当前书籍中输入后即刻检索"}，使用 ↑ ↓ 选择结果，按回车跳转至书中对应的命中段落。`
                 : "输入问题后按回车检索语义相近的段落。每次检索会请求一次向量模型。"}
             </p>
             {history.length > 0 && (
@@ -356,7 +356,7 @@ export function SearchPanel({
             title="检索失败"
             description={
               fulltext
-                ? "这次检索没有返回结果。可以重试一次，或换个关键词再试。"
+                ? "本次检索未返回结果。请重试，或更换关键词后再次检索。"
                 : "语义检索失败。请检查向量模型配置，或改用全文检索。"
             }
           />

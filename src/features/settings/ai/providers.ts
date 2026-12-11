@@ -21,13 +21,13 @@ export const AI_PROVIDERS: readonly AiProvider[] = [
     id: "lmstudio",
     label: "本地 LM Studio",
     baseUrl: "http://127.0.0.1:1234/v1",
-    note: "本地运行，通常不需要 Key",
+    note: "本地运行，通常无需 Key",
   },
   {
     id: "ollama",
     label: "本地 Ollama",
     baseUrl: "http://127.0.0.1:11434/v1",
-    note: "本地运行，通常不需要 Key",
+    note: "本地运行，通常无需 Key",
   },
   {
     id: "deepseek",
@@ -69,7 +69,7 @@ export const AI_PROVIDERS: readonly AiProvider[] = [
     id: "mimo",
     label: "小米 MiMo",
     baseUrl: "https://api.xiaomimimo.com/v1",
-    note: "需要 Key，鉴权头是 api-key 而不是 Bearer",
+    note: "需要 Key，鉴权头为 api-key 而非 Bearer",
   },
   {
     id: "openai",
@@ -81,13 +81,13 @@ export const AI_PROVIDERS: readonly AiProvider[] = [
     id: "openrouter",
     label: "OpenRouter",
     baseUrl: "https://openrouter.ai/api/v1",
-    note: "需要 Key，一个 Key 走多家模型",
+    note: "需要 Key，一个 Key 可用于多家模型",
   },
   {
     id: "gemini",
     label: "Google Gemini（OpenAI 兼容）",
     baseUrl: "https://generativelanguage.googleapis.com/v1beta/openai",
-    note: "需要 Google AI Studio 的 Key",
+    note: "需要 Google AI Studio 提供的 Key",
   },
   {
     id: "agnes",
@@ -99,7 +99,7 @@ export const AI_PROVIDERS: readonly AiProvider[] = [
     id: "custom",
     label: "自定义 OpenAI 兼容服务",
     baseUrl: "",
-    note: "自己填接口地址",
+    note: "自行填写接口地址",
   },
 ];
 

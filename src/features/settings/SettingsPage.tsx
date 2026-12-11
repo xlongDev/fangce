@@ -240,7 +240,7 @@ function AccentRow({
   return (
     <Row
       label="强调色"
-      hint="按钮、焦点与筛选标记的颜色。预设会按明暗各取一档；自定义色两档通用，按钮文字按亮度自动选。"
+      hint="按钮、焦点与筛选标记的颜色。预设按明暗各取一档；自定义色两档通用，按钮文字依据亮度自动选择。"
     >
       <div className="w-full">
         <div className="flex flex-wrap items-center gap-2 sm:justify-end">
@@ -583,7 +583,7 @@ export function SettingsPage() {
         <header className="pb-8">
           <h1 className="text-text-1 text-2xl font-semibold tracking-tight">设置</h1>
           <p className="text-text-2 mt-1.5 text-sm leading-relaxed">
-            外观、AI 助手、词典、字体与同步。所有配置只存在本机。
+            外观、AI 助手、词典、字体与同步。所有配置均保存在本机。
           </p>
         </header>
 
@@ -721,7 +721,7 @@ function AppearanceSection({
 
       <Row
         label="减少透明度"
-        hint="关闭毛玻璃模糊，改用接近不透明的背景。对透明度敏感或在低端设备上更清晰。"
+        hint="关闭毛玻璃模糊效果，改用接近不透明的背景，以便对透明度敏感的用户或在低端设备上获得更清晰的显示。"
       >
         <GlassSwitch
           checked={reducedTransparency}
@@ -789,7 +789,7 @@ function BackupSection() {
       setSnapshotLimit(limit);
       setStatus({
         tone: "ok",
-        text: limit === 0 ? "删前快照已关闭。" : `删前快照保留最近 ${limit} 份。`,
+        text: limit === 0 ? "删除前快照已关闭。" : `删除前快照保留最近 ${limit} 份。`,
       });
     } catch (error) {
       setStatus({ tone: "bad", text: String(error) });
@@ -847,11 +847,11 @@ function BackupSection() {
     try {
       const path = await ipc.backupLatestSnapshot();
       if (!path) {
-        setStatus({ tone: "bad", text: "还没有删前快照。" });
+        setStatus({ tone: "bad", text: "暂无删除前快照。" });
         return;
       }
       const go = window.confirm(
-        "恢复最近快照会把数据库与封面换回删除前的状态，之后的标注和封面改动会丢失；书文件不动。继续？",
+        "恢复最近快照将把数据库与封面还原至删除前的状态，此后的标注与封面改动将丢失；书籍文件不受影响。是否继续？",
       );
       if (go) applyRestore(path);
     } catch (error) {
@@ -876,7 +876,9 @@ function BackupSection() {
       // the archive the reader is holding is the only way back — worth asking.
       const go =
         target !== null &&
-        window.confirm("恢复会用备份里的内容替换当前书库，现在的书、标注和书签都会清掉。继续？");
+        window.confirm(
+          "恢复操作将用备份内容替换当前书库，现有的书籍、标注与书签将被清除。是否继续？",
+        );
       if (!go) return;
     }
     if (target === null) return;
@@ -890,16 +892,16 @@ function BackupSection() {
       title="书库备份"
       description={
         isDesktopRuntime
-          ? "把书文件、封面、词典、字体与阅读记录打包成一个 zip；WebDAV 同步只覆盖进度、标注与书签，不带这些。"
-          : "把书、标注、书签与阅读记录打包成一个 zip 下载到本机。浏览器的存储可能被系统清理掉，这份文件是唯一的备份。"
+          ? "将书籍文件、封面、词典、字体与阅读记录打包为一个 zip 文件；WebDAV 同步仅涵盖进度、标注与书签，不包含上述内容。"
+          : "将书籍、标注、书签与阅读记录打包为一个 zip 文件下载至本机。浏览器存储可能被系统清理，该文件为唯一的备份。"
       }
     >
       <Row
         label="备份"
         hint={
           isDesktopRuntime
-            ? "整库打包，含导入的词典与字体。AI 与同步的凭据不写进备份，恢复后需重填。"
-            : "整库打包：书的原文件、封面、标注、书签与阅读记录。本机的浏览器数据被清掉时，用它恢复。"
+            ? "整库打包，包含已导入的词典与字体。AI 与同步的凭据不写入备份，恢复后需重新填写。"
+            : "整库打包：书籍原文件、封面、标注、书签与阅读记录。本机浏览器数据被清除时，可用其恢复。"
         }
       >
         <GlassButton
@@ -914,7 +916,7 @@ function BackupSection() {
       {isDesktopRuntime && (
         <Row
           label="数据库与封面"
-          hint="只保存书目、标签、标注、阅读记录、操作日志与封面图（凭据除外），书文件不打包；恢复时只替换数据库与封面，书架上的书不动。"
+          hint="仅保存书目、标签、标注、阅读记录、操作日志与封面图（凭据除外），不打包书籍文件；恢复时仅替换数据库与封面，书架上的书籍不受影响。"
         >
           <GlassButton
             variant="subtle"
@@ -929,7 +931,7 @@ function BackupSection() {
       {isDesktopRuntime && (
         <Row
           label="删前快照"
-          hint="不可逆删除前自动保存数据库与封面。关 = 不写；份数越多占用越大。关掉后旧快照仍可恢复。"
+          hint="在执行不可逆删除前自动保存数据库与封面。关闭表示不生成快照；保留份数越多，占用空间越大。关闭后既有快照仍可恢复。"
         >
           <div className="flex items-center gap-1.5">
             {([0, 1, 3] as const).map((value) => (
@@ -951,7 +953,7 @@ function BackupSection() {
       {isDesktopRuntime && (
         <Row
           label="恢复快照"
-          hint="把数据库与封面换回最近一次删除前的状态；书文件不动，之后的标注和封面改动会丢失。"
+          hint="将数据库与封面还原至最近一次删除前的状态；书籍文件不受影响，此后的标注与封面改动将丢失。"
         >
           <GlassButton
             variant="subtle"
@@ -967,8 +969,8 @@ function BackupSection() {
         label="恢复"
         hint={
           isDesktopRuntime
-            ? "替换当前书库并重启生效；数据库与封面的备份只换这两样。被替换的数据保留在数据目录旁的 -previous 目录里。"
-            : "替换当前书库（会先问一次），恢复完页面重新载入。当前的书、标注与书签会被清掉。"
+            ? "替换当前书库，重启后生效；数据库与封面备份仅替换这两项。被替换的数据保留在数据目录旁的 -previous 目录中。"
+            : "替换当前书库（操作前将先行确认），恢复完成后页面重新载入。现有的书籍、标注与书签将被清除。"
         }
       >
         <GlassButton
@@ -1056,7 +1058,7 @@ export const KINDS: OperationKind[] = [
   { key: "all", label: "全部", matches: () => true },
   {
     key: "metadata",
-    label: "改信息",
+    label: "修改信息",
     matches: (action) =>
       action === "update_metadata" ||
       action === "update_metadata_cover" ||
@@ -1066,7 +1068,7 @@ export const KINDS: OperationKind[] = [
   { key: "fill", label: "补全", matches: (action) => action === "fill_metadata" },
   {
     key: "cover",
-    label: "换封面",
+    label: "更换封面",
     // `cover` is the rows written before a save and a cover were one call.
     matches: (action) => action === "cover" || action === "update_metadata_cover",
   },
@@ -1109,19 +1111,17 @@ function OperationsSection() {
       id="operations"
       icon={ClockCounterClockwise}
       title="操作记录"
-      description="最近改过哪些书、什么时候、由谁改的。只记改动，不记阅读。"
+      description="记录近期修改过哪些书籍、修改时间及操作者。仅记录变更，不记录阅读行为。"
     >
       {!isDesktopRuntime ? (
-        <p className="text-text-3 px-5 py-3 text-[13px]">操作记录只在桌面版里保存。</p>
+        <p className="text-text-3 px-5 py-3 text-[13px]">操作记录仅在桌面版中保存。</p>
       ) : isPending ? (
         <p className="text-text-3 px-5 py-3 text-[13px]">正在读取…</p>
       ) : isError ? (
-        <p className="text-text-3 px-5 py-3 text-[13px]">
-          这次没有读出来，离开这一页再回来试一次。
-        </p>
+        <p className="text-text-3 px-5 py-3 text-[13px]">读取失败，请离开本页后重新进入重试。</p>
       ) : calls.length === 0 ? (
         <p className="text-text-3 px-5 py-3 text-[13px]">
-          还没有记录。改一本书的信息、贴标签、收藏、或者删一本书，都会记在这里。
+          暂无记录。修改书籍信息、添加标签、收藏或删除书籍的操作均会记录于此。
         </p>
       ) : (
         <>
@@ -1154,7 +1154,7 @@ function OperationsSection() {
           </div>
 
           {visible.length === 0 ? (
-            <p className="text-text-3 px-5 py-3 text-[13px]">这一类还没有记录。</p>
+            <p className="text-text-3 px-5 py-3 text-[13px]">该类别暂无记录。</p>
           ) : (
             // A log is read top-down and it grows without bound, so the list
             // owns its own scroll: the page keeps its settings around it, and a
@@ -1451,11 +1451,11 @@ function ResetSection() {
       id="reset"
       icon={ArrowsClockwise}
       title="还原所有设置"
-      description="把外观、书架与阅读排版恢复为默认值。"
+      description="将外观、书架与阅读排版恢复为默认值。"
     >
       <Row
         label="还原所有设置"
-        hint="主题、侧边栏、书架布局、字号与行距、页边距、纸张、书页配色等都会回到默认值。书籍、批注、笔记、词典、AI 与同步配置不受影响；自己导入的字体文件会保留，从字体目录安装的字体则需要重新下载。"
+        hint="主题、侧边栏、书架布局、字号与行距、页边距、纸张、书页配色等将恢复为默认值。书籍、批注、笔记、词典、AI 与同步配置不受影响；自行导入的字体文件将保留，从字体目录安装的字体需重新下载。"
       >
         <GlassButton
           size="sm"
@@ -1470,7 +1470,7 @@ function ResetSection() {
         open={asking}
         onOpenChange={setAsking}
         title="还原所有设置？"
-        description="所有设置会回到默认值，这一步无法撤销。"
+        description="所有设置将恢复为默认值，此操作无法撤销。"
         widthClass="w-[min(92vw,440px)]"
       >
         <div className="flex justify-end gap-2">
@@ -1581,7 +1581,7 @@ function AboutSection() {
 
       <div className="px-5 py-3.5">
         <p className="text-text-3 text-[12px] leading-relaxed">
-          更新包在安装前用本地生成的密钥校验来源。应用未做平台签名，若首次打开被系统拦截，手动放行一次即可。
+          更新包在安装前通过本地生成的密钥校验来源。应用未进行平台签名，若首次打开时被系统拦截，手动放行一次即可。
         </p>
       </div>
     </SettingsGroup>
@@ -1655,12 +1655,12 @@ function DictionarySection() {
       title="本地词典"
       description={
         isDesktopRuntime
-          ? "导入 StarDict（.ifo、.idx、.dict 放在同一目录）或 MDict（.mdx）。划词查词先用系统词典，再用这里导入的，都不收录才交给 AI；全部离线，不需要 Key。"
-          : "浏览器端只能导入 MDict（.mdx）——它是单个文件；StarDict 的三个文件在浏览器里没法一起选中。划词查词先问这里导入的词典，都不收录才交给 AI；全部离线，不需要 Key。"
+          ? "导入 StarDict（.ifo、.idx、.dict 置于同一目录）或 MDict（.mdx）。划词查词优先使用系统词典，其次使用此处导入的词典，均未收录时才交由 AI 处理；全部离线，无需 Key。"
+          : "浏览器端仅能导入 MDict（.mdx）——该文件为单一文件；StarDict 的三个文件无法在浏览器中一并选取。划词查词优先查询此处导入的词典，均未收录时才交由 AI 处理；全部离线，无需 Key。"
       }
     >
       {list.length === 0 ? (
-        <Row label="已导入" hint="还没有导入词典。" />
+        <Row label="已导入" hint="尚未导入词典。" />
       ) : (
         list.map((dictionary) => (
           <Row
@@ -1713,8 +1713,8 @@ function LookupSourceRows() {
 
   return (
     <>
-      <Row label="启用来源" hint="划词查词会同时询问所有启用的来源，各自一块结果。" />
-      <Row label="本地词典" hint="系统词典与已导入的词典，全部离线。">
+      <Row label="启用来源" hint="划词查词将同时查询所有已启用的来源，各自返回一组结果。" />
+      <Row label="本地词典" hint="系统词典与已导入的词典，均为离线来源。">
         <GlassSwitch
           checked={sources.local}
           onCheckedChange={(local) => setLookupSources({ local })}
@@ -1723,21 +1723,21 @@ function LookupSourceRows() {
       </Row>
       {isDesktopRuntime && (
         <>
-          <Row label="维基词典" hint="网络来源，不需要 Key。">
+          <Row label="维基词典" hint="网络来源，无需 Key。">
             <GlassSwitch
               checked={sources.wiktionary}
               onCheckedChange={(wiktionary) => setLookupSources({ wiktionary })}
               ariaLabel="启用维基词典"
             />
           </Row>
-          <Row label="维基百科" hint="网络来源，词条的百科摘要。">
+          <Row label="维基百科" hint="网络来源，提供词条的百科摘要。">
             <GlassSwitch
               checked={sources.wikipedia}
               onCheckedChange={(wikipedia) => setLookupSources({ wikipedia })}
               ariaLabel="启用维基百科"
             />
           </Row>
-          <Row label="Urban Dictionary" hint="网络来源，英语俚语。">
+          <Row label="Urban Dictionary" hint="网络来源，提供英语俚语释义。">
             <GlassSwitch
               checked={sources.urban}
               onCheckedChange={(urban) => setLookupSources({ urban })}
@@ -1746,14 +1746,14 @@ function LookupSourceRows() {
           </Row>
         </>
       )}
-      <Row label="AI 兜底" hint="所有来源都未收录时，用 AI 解释这个词。">
+      <Row label="AI 兜底" hint="当所有来源均未收录时，使用 AI 解释该词。">
         <GlassSwitch
           checked={sources.ai}
           onCheckedChange={(ai) => setLookupSources({ ai })}
           ariaLabel="启用 AI 兜底"
         />
       </Row>
-      <Row label="词典字号" hint={`${fontSize} px，只影响查词弹窗，与阅读界面相互独立。`}>
+      <Row label="词典字号" hint={`${fontSize} px，仅影响查词弹窗，与阅读界面相互独立。`}>
         <input
           type="range"
           aria-label="词典字号"
@@ -1768,7 +1768,7 @@ function LookupSourceRows() {
           onChange={(event) => setFontSize(Number(event.currentTarget.value))}
         />
       </Row>
-      <Row label="自动播放发音" hint="打开查词弹窗时朗读一次所选词。">
+      <Row label="自动播放发音" hint="打开查词弹窗时朗读一次所选词条。">
         <GlassSwitch checked={autoSpeak} onCheckedChange={setAutoSpeak} ariaLabel="自动播放发音" />
       </Row>
     </>
@@ -1835,7 +1835,7 @@ function FontSection() {
     setStatus(null);
     catalogDownload.mutate(font, {
       onSuccess: () =>
-        setStatus({ tone: "ok", text: `「${font.name}」已安装，可以在阅读器的「字体」里选用。` }),
+        setStatus({ tone: "ok", text: `「${font.name}」已安装，可在阅读器的「字体」中选用。` }),
       onError: (error) =>
         setStatus({ tone: "bad", text: `「${font.name}」安装失败：${String(error)}` }),
     });
@@ -1856,7 +1856,7 @@ function FontSection() {
       id="fonts"
       icon={TextAa}
       title="字体"
-      description="导入 .ttf / .otf / .ttc / .woff / .woff2 文件，或从下方目录一键安装。目录条目只下载样式表（0.1–0.2 MB）并存在本机，装好之后断网也能用；正文字形在阅读时按 unicode-range 按需加载，读过的部分离线完整，没读过的字在断网时回退到字体栈里的下一款。所有字体都只存在本机，不随应用分发。"
+      description="导入 .ttf / .otf / .ttc / .woff / .woff2 文件，或从下方目录一键安装。目录条目仅下载样式表（0.1–0.2 MB）并保存在本机，安装完成后离线亦可使用；正文字形在阅读时按 unicode-range 按需加载，已阅读部分离线完整，未读过的字在离线时回退至字体栈中的下一款。所有字体均仅保存在本机，不随应用分发。"
     >
       {CATALOG_FONTS.map((font) => {
         const installed = downloaded.includes(font.id);
@@ -1899,7 +1899,7 @@ function FontSection() {
       })}
 
       {all.length === 0 ? (
-        <Row label="已导入" hint="还没有导入字体。" />
+        <Row label="已导入" hint="尚未导入字体。" />
       ) : (
         all.map((font) => (
           <Row key={font.id} label={font.name}>
@@ -1939,7 +1939,7 @@ function SyncSection() {
 const DECISION_LABELS: Record<SyncChange["decision"], string> = {
   uploaded: "本地进度已上传",
   downloaded: "已应用云端进度",
-  remoteOnly: "云端有此书，本地未导入",
+  remoteOnly: "云端存在此书，本地未导入",
   unchanged: "进度一致",
 };
 
@@ -1994,12 +1994,12 @@ function SyncForm({ initial }: { initial: SyncConfig }) {
       id="sync"
       icon={CloudArrowUp}
       title="WebDAV 同步"
-      description="阅读进度、标注与书签存为服务器目录下的 state.json。"
+      description="阅读进度、标注与书签以 state.json 形式存储在服务器目录下。"
       badge={<Unsaved dirty={dirty} />}
     >
       <Row
         label="服务器目录"
-        hint="坚果云等 WebDAV 服务的目录地址；阅读进度、标注与书签存为目录下的 state.json。"
+        hint="坚果云等 WebDAV 服务的目录地址；阅读进度、标注与书签以 state.json 形式存储在该目录下。"
       >
         <GlassInput
           value={draft.url}
@@ -2009,7 +2009,7 @@ function SyncForm({ initial }: { initial: SyncConfig }) {
           spellCheck={false}
         />
       </Row>
-      <Row label="账号" hint="服务器要求匿名时留空。">
+      <Row label="账号" hint="服务器允许匿名访问时留空。">
         <GlassInput
           value={draft.username}
           onChange={(event) => set("username")(event.target.value)}
@@ -2020,7 +2020,7 @@ function SyncForm({ initial }: { initial: SyncConfig }) {
       </Row>
       <Row
         label="密码"
-        hint="坚果云用「应用密码」，不是登录密码。密码与账号一样用系统钥匙串加密保存。"
+        hint="坚果云需使用「应用密码」，而非登录密码。密码与账号均以系统钥匙串加密保存。"
       >
         <GlassInput
           type="password"

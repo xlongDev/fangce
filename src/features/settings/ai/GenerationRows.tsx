@@ -32,7 +32,7 @@ export function GenerationRows({
     <>
       <Row
         label="温度"
-        hint="控制回答的随机程度：越低越稳定、越贴近检索结果；越高越发散。建议 0.3～0.7。"
+        hint="控制回答的随机程度：数值越低越稳定、越贴近检索结果；越高越发散。建议取值为 0.3～0.7。"
       >
         <div className="flex w-full items-center gap-3">
           <GlassRange
@@ -50,7 +50,7 @@ export function GenerationRows({
       </Row>
       <NumberRow
         label="最大 Token 数"
-        hint="单次回复允许生成的最大长度。过小会截断长回答，过大则更慢、更耗额度。"
+        hint="单次回复允许生成的最大长度。数值过小会截断长回答，过大则响应更慢、消耗更多额度。"
         value={draft.maxTokens}
         min={64}
         max={32000}
@@ -59,7 +59,7 @@ export function GenerationRows({
       />
       <NumberRow
         label="上下文轮数"
-        hint="发给模型的历史对话保留几轮（一问一答算一轮）。越大越连贯，也越占 Token。"
+        hint="发送给模型的历史对话保留轮数（一问一答计为一轮）。数值越大越连贯，但占用更多 Token。"
         value={draft.contextTurns}
         min={1}
         max={40}
@@ -67,7 +67,7 @@ export function GenerationRows({
       />
       <NumberRow
         label="工具调用轮数"
-        hint="单次提问里，模型最多可以来回调用几次检索工具。复杂问题可以调高；工具能力随下一版落地，这里先存着。"
+        hint="单次提问中，模型最多可调用检索工具的轮次。复杂问题可适当调高；工具能力将在后续版本上线，此处先行保存设置。"
         value={draft.maxToolRounds}
         min={1}
         max={16}
@@ -75,14 +75,14 @@ export function GenerationRows({
       />
       <SwitchRow
         label="深度思考"
-        hint="让支持推理的模型先想再答，思考过程会折叠显示。识别不出服务商时不发送任何参数；开启后温度固定为 1。"
+        hint="使支持推理的模型先思考后作答，思考过程将折叠显示。无法识别服务商时不发送任何参数；启用后温度固定为 1。"
         checked={draft.deepThinking}
         onChange={(next) => set("deepThinking", next)}
       />
 
       <Block
         title="快速提问"
-        hint="还没有对话时，输入框上方会显示这几个问题，点一下直接发送。"
+        hint="尚无对话时，输入框上方将显示这几个问题，点击即可直接发送。"
         action={
           <button
             type="button"
@@ -112,7 +112,7 @@ export function GenerationRows({
                   )
                 }
                 aria-label={`快速提问 ${index + 1}`}
-                placeholder="问点什么…"
+                placeholder="请输入问题…"
                 className="min-w-0"
               />
               <GlassButton
@@ -130,7 +130,7 @@ export function GenerationRows({
             </div>
           ))}
           {draft.quickQuestions.length === 0 ? (
-            <p className="text-text-3 text-[12px]">还没有快速提问。</p>
+            <p className="text-text-3 text-[12px]">暂无快速提问。</p>
           ) : null}
         </div>
         <div className="mt-2 flex gap-2">

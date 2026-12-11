@@ -82,8 +82,9 @@ export function MetadataSourcesPanel() {
         <div className="min-w-0">
           <h2 className="text-text-1 text-[14px] font-medium">元数据来源</h2>
           <p className="text-text-3 mt-1 max-w-[68ch] text-[12.5px] leading-relaxed">
-            自己加一个书目接口：搜索地址里的 <code>{"{{query}}"}</code> 会换成书名，规则从书源那一套
-            JSONPath 里来。只能访问填写的主机，封面仍只从内置目录的图片服务器取。
+            可自行添加书目数据接口：搜索地址中的 <code>{"{{query}}"}</code>{" "}
+            占位符将替换为书名，解析规则沿用书源采用的 JSONPath
+            语法。该接口仅允许访问已配置的主机，封面图片仅从内置图片服务器获取。
           </p>
         </div>
         <GlassButton size="md" onClick={openNew}>
@@ -95,7 +96,7 @@ export function MetadataSourcesPanel() {
 
       {entries.length === 0 ? (
         <p className="text-text-3 py-6 text-center text-[12.5px]">
-          还没有自定义来源。内置的豆瓣与 NeoDB 一直可用；这一节是加自己的目录。
+          当前尚无自定义来源。内置的豆瓣与 NeoDB 来源始终可用；本区域用于添加自定义目录。
         </p>
       ) : (
         <ul className="mt-3 space-y-2">

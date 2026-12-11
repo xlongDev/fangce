@@ -249,7 +249,7 @@ export function PluginsPage() {
     <div className="h-full overflow-y-auto">
       <PageHeader
         title="插件"
-        subtitle="书源是一份描述搜索、详情、章节与正文接口的规则；需要时也可以挂一段受限脚本。"
+        subtitle="书源是用于描述搜索、详情、章节及正文接口规则的配置文件；必要时可挂载一段受限脚本。"
       />
       <div className="mx-auto max-w-5xl px-6 pb-16 lg:px-8">
         <div className="mb-5 flex flex-wrap items-center gap-2">
@@ -306,7 +306,7 @@ export function PluginsPage() {
         {visible.length === 0 ? (
           <p className="text-text-3 py-10 text-center text-[13px]">
             {list.length === 0
-              ? "还没有书源。新建一个，在线找书才有东西可搜。"
+              ? "当前尚无书源。新建书源后，方可进行在线书籍检索。"
               : "没有匹配的书源。"}
           </p>
         ) : (
@@ -355,8 +355,9 @@ export function PluginsPage() {
         <section className="glass mt-6 rounded-2xl border p-4">
           <h2 className="text-text-1 text-[14px] font-medium">脚本插件</h2>
           <p className="text-text-3 mt-1.5 max-w-[68ch] text-[12.5px] leading-relaxed">
-            脚本目前写在书源定义的 <code>script.code</code> 里，运行在受限 QuickJS
-            沙箱中，没有网络与文件接口，单次最多两秒。独立的脚本插件会放在这一页。
+            脚本当前通过书源定义中的 <code>script.code</code> 字段编写，运行于受限的 QuickJS
+            沙箱环境，不提供网络与文件访问接口，单次执行时长上限为 2
+            秒。独立的脚本插件将集中展示于本页。
           </p>
         </section>
 

@@ -121,7 +121,7 @@ function AiForm({ initial, defaults }: { initial: AiConfigFull; defaults: AiConf
         // Only an empty field adopts the first model: a reader who typed an id
         // (or was given one by OC Ferry) must not have it replaced.
         if (!draft.model.trim()) set("model", fetched[0] ?? "");
-        setStatus({ tone: "ok", text: `拉到 ${fetched.length} 个模型，从下拉里选一个。` });
+        setStatus({ tone: "ok", text: `已获取 ${fetched.length} 个模型，请在下拉列表中选择。` });
       },
       onError: (error) => setStatus({ tone: "bad", text: String(error) }),
     });
@@ -139,7 +139,7 @@ function AiForm({ initial, defaults }: { initial: AiConfigFull; defaults: AiConf
       },
       {
         onSuccess: (found) =>
-          setStatus({ tone: "ok", text: `向量接口连上了，${found.length} 个模型可用。` }),
+          setStatus({ tone: "ok", text: `向量接口连接成功，${found.length} 个模型可用。` }),
         onError: (error) => setStatus({ tone: "bad", text: String(error) }),
       },
     );
@@ -156,7 +156,7 @@ function AiForm({ initial, defaults }: { initial: AiConfigFull; defaults: AiConf
         if (!first) {
           setStatus({
             tone: "bad",
-            text: "没找到本机的 Ollama 或 LM Studio。装好并启动后再点一次，或者手动填地址。",
+            text: "未找到本机的 Ollama 或 LM Studio。请安装并启动后重试，或手动填写地址。",
           });
           return;
         }
@@ -167,7 +167,7 @@ function AiForm({ initial, defaults }: { initial: AiConfigFull; defaults: AiConf
         }));
         setStatus({
           tone: "ok",
-          text: `找到 ${first.name}，已填好向量接口地址${first.models[0] ? `与模型「${first.models[0]}」` : ""}。${first.fallback ? "（没认出嵌入模型，列表里是全部模型）" : ""}`,
+          text: `已找到 ${first.name}，并填入向量接口地址${first.models[0] ? `与模型「${first.models[0]}」` : ""}。${first.fallback ? "（未能识别嵌入模型，列表中为全部模型）" : ""}`,
         });
       },
       onError: (error) => setStatus({ tone: "bad", text: String(error) }),
@@ -183,7 +183,7 @@ function AiForm({ initial, defaults }: { initial: AiConfigFull; defaults: AiConf
         setPicked(found.models);
         setStatus({
           tone: "ok",
-          text: `已连上 OC Ferry，检测到 ${found.models.length} 个可用模型，勾选后导入。`,
+          text: `已连接 OC Ferry，检测到 ${found.models.length} 个可用模型，勾选后即可导入。`,
         });
       },
       onError: (error) => setStatus({ tone: "bad", text: String(error) }),
@@ -215,7 +215,7 @@ function AiForm({ initial, defaults }: { initial: AiConfigFull; defaults: AiConf
     }));
     setStatus({
       tone: "ok",
-      text: `已导入 ${picked.length} 个模型，当前使用「${picked.includes(draft.model) ? draft.model : first}」。记得点保存。`,
+      text: `已导入 ${picked.length} 个模型，当前使用「${picked.includes(draft.model) ? draft.model : first}」。请记得保存。`,
     });
     setDiscovered(null);
   };
@@ -223,7 +223,7 @@ function AiForm({ initial, defaults }: { initial: AiConfigFull; defaults: AiConf
   const onTest = () => {
     setStatus(null);
     test.mutate(draft, {
-      onSuccess: () => setStatus({ tone: "ok", text: "连接成功，接口、Key 与模型都可用。" }),
+      onSuccess: () => setStatus({ tone: "ok", text: "连接成功，接口、Key 与模型均可用。" }),
       onError: (error) => setStatus({ tone: "bad", text: String(error) }),
     });
   };
@@ -247,7 +247,7 @@ function AiForm({ initial, defaults }: { initial: AiConfigFull; defaults: AiConf
         id="ai"
         icon={Sparkle}
         title="AI 阅读助手"
-        description="划词解释、翻译与整章问答都走这里配置的接口。"
+        description="划词解释、翻译与整章问答均使用此处配置的接口。"
         badge={<Unsaved dirty={dirty} />}
       >
         <ConnectionRows
@@ -288,7 +288,7 @@ function AiForm({ initial, defaults }: { initial: AiConfigFull; defaults: AiConf
         anchor="ai-prompt"
         icon={ChatCircleText}
         title="AI 提示词"
-        description="助手的语气与边界。每次提问都会附带，和上面填的接口一起保存。"
+        description="助手的语气与边界。每次提问均会附带，与上方填写的接口配置一并保存。"
         badge={<Unsaved dirty={dirty} />}
       >
         <PromptRows draft={draft} set={set} defaultPrompt={defaultPrompt.data} />
@@ -299,7 +299,7 @@ function AiForm({ initial, defaults }: { initial: AiConfigFull; defaults: AiConf
         anchor="ai-generation"
         icon={SlidersHorizontal}
         title="AI 生成参数"
-        description="一条回答有多长、记得多少、想不想。改动随上面的「保存」一起生效。"
+        description="控制回答的长度、记忆轮数及是否启用深度思考。改动随上方「保存」一并生效。"
         badge={<Unsaved dirty={dirty} />}
       >
         <GenerationRows
@@ -317,7 +317,7 @@ function AiForm({ initial, defaults }: { initial: AiConfigFull; defaults: AiConf
         anchor="ai-retrieval"
         icon={Database}
         title="AI 检索与用量"
-        description="全书检索的索引配置，以及一条回答花了多少。"
+        description="全书检索的索引配置，以及单条回答的资源消耗。"
         badge={<Unsaved dirty={dirty} />}
       >
         <RetrievalRows
@@ -335,7 +335,7 @@ function AiForm({ initial, defaults }: { initial: AiConfigFull; defaults: AiConf
         anchor="ai-image"
         icon={ImageSquare}
         title="AI 立绘"
-        description="给角色卡画一张立绘。默认关闭；打开后会先用对话模型写描述，再交给图像接口。"
+        description="为角色卡生成一张立绘。默认关闭；启用后将先使用对话模型撰写描述，再交由图像接口生成。"
         badge={<Unsaved dirty={dirty} />}
       >
         <ImageRows draft={draft} set={set} />
@@ -346,7 +346,7 @@ function AiForm({ initial, defaults }: { initial: AiConfigFull; defaults: AiConf
         anchor="ai-voice"
         icon={SpeakerHigh}
         title="AI 语音"
-        description="接入自己的语音合成服务。默认关闭；填好地址后音色会单独出现在朗读列表里。"
+        description="接入自有语音合成服务。默认关闭；填写地址后，音色将单独出现在朗读列表中。"
         badge={<Unsaved dirty={dirty} />}
       >
         <TtsRows draft={draft} set={set} />
