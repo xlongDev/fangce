@@ -588,6 +588,22 @@ fn display_name(short_name: &str, locale: &str) -> String {
 /// measured against rate-1.0 audio, and one timeline is what the highlight
 /// reads.
 pub async fn speak(text: &str, voice: &str) -> AppResult<EdgeClip> {
+    let text = validate(text, voice)?;
+    speak_with(|| turn(text, voice)).await
+}
+
+/// One synthesis without the reader's retry policy.
+///
+/// Audiobook export already retries every utterance three times with a longer
+/// cool-down for dropped sockets (`tts_export::retry_wait`). Letting `speak`
+/// also retry here would turn one export sentence into nine sockets and burn
+/// the endpoint's quota, so the export closure calls this instead.
+pub async fn speak_once(text: &str, voice: &str) -> AppResult<EdgeClip> {
+    let text = validate(text, voice)?;
+    speak_once_with(|| turn(text, voice)).await
+}
+
+fn validate<'a>(text: &'a str, voice: &str) -> AppResult<&'a str> {
     let text = text.trim();
     if text.is_empty() {
         return Err(AppError::InvalidArgument("没有可朗读的文本".into()));
@@ -598,13 +614,50 @@ pub async fn speak(text: &str, voice: &str) -> AppResult<EdgeClip> {
         )));
     }
     check_voice(voice)?;
-
-    speak_with(|| turn(text, voice)).await
+    Ok(text)
 }
 
-/// One correction, and one retry for a dropped connection: a cold app's first
-/// handshake can be reset by the network before the service ever answers.
+/// Retries for the reader: one clock correction, two transient reconnects.
+///
+/// The old policy spent its single retry on whichever failure came first, so a
+/// clock correction left a reset connection with no retry at all — and an
+/// immediate retry often landed in the same reset window. Backing off briefly
+/// is what turns `os error 54` into a pause the reader rarely notices.
+const READER_RETRY_BACKOFF: [Duration; 2] =
+    [Duration::from_millis(200), Duration::from_millis(400)];
+
 async fn speak_with<F, Fut>(mut attempt: F) -> AppResult<EdgeClip>
+where
+    F: FnMut() -> Fut,
+    Fut: Future<Output = Result<EdgeClip, Attempt>>,
+{
+    let mut corrected = false;
+    let mut retried = 0usize;
+    loop {
+        match attempt().await {
+            Ok(clip) => return Ok(clip),
+            Err(Attempt::Clock(server)) if !corrected => {
+                corrected = true;
+                CLOCK_SKEW.store(server - local_seconds(), Ordering::Relaxed);
+                tracing::info!(skew = server - local_seconds(), "corrected clock for Edge TTS");
+            }
+            Err(Attempt::Clock(_)) => return Err(refused_error()),
+            Err(Attempt::Failed(err))
+                if err.is_transient() && retried < READER_RETRY_BACKOFF.len() =>
+            {
+                let wait = READER_RETRY_BACKOFF[retried];
+                retried += 1;
+                tracing::warn!(error = %err, wait_ms = wait.as_millis(), "Edge 连接瞬时失败，退避后重连");
+                tokio::time::sleep(wait).await;
+            }
+            Err(Attempt::Failed(err)) => return Err(err),
+        }
+    }
+}
+
+/// The export policy: one correction and one immediate retry, unchanged from
+/// the loop that predates the reader's backoff. See [`speak_once`].
+async fn speak_once_with<F, Fut>(mut attempt: F) -> AppResult<EdgeClip>
 where
     F: FnMut() -> Fut,
     Fut: Future<Output = Result<EdgeClip, Attempt>>,
@@ -1097,8 +1150,10 @@ fn socket_error(err: WsError) -> AppError {
             AppError::Message(format!("Edge 语音握手被拒绝（HTTP {status}）"))
         }
         other => {
+            // The raw tungstenite text (`os error 54`) is for the log. The
+            // reader only needs to know this was a connection, not their book.
             tracing::warn!(error = %other, "Edge TTS connection failed");
-            AppError::Transient(format!("Edge 语音连接中断：{other}"))
+            AppError::Transient("Edge 语音连接中断，请检查网络后重试".into())
         }
     }
 }
@@ -1179,23 +1234,63 @@ mod tests {
     }
 
     #[test]
-    fn a_dropped_first_connection_retries_once() {
+    fn a_dropped_connection_is_retried_with_a_backoff() {
         let calls = AtomicUsize::new(0);
         let clip = tauri::async_runtime::block_on(speak_with(|| {
             let at = calls.fetch_add(1, Ordering::Relaxed);
             async move {
-                if at == 0 {
+                if at < 2 {
                     Err(Attempt::Failed(AppError::Transient(
-                        "Edge 语音连接中断：Connection reset by peer".into(),
+                        "Edge 语音连接中断，请检查网络后重试".into(),
                     )))
                 } else {
                     Ok(EdgeClip { audio: "QUJD".into(), words: vec![] })
                 }
             }
         }))
-        .expect("第二次连接应该成功");
-        assert_eq!(calls.load(Ordering::Relaxed), 2);
+        .expect("第三次连接应该成功");
+        assert_eq!(calls.load(Ordering::Relaxed), 3);
         assert_eq!(clip.audio, "QUJD");
+    }
+
+    #[test]
+    fn a_clock_correction_does_not_spend_the_network_retries() {
+        let calls = AtomicUsize::new(0);
+        let clip = tauri::async_runtime::block_on(speak_with(|| {
+            let at = calls.fetch_add(1, Ordering::Relaxed);
+            async move {
+                match at {
+                    0 => Err(Attempt::Clock(local_seconds() + 10)),
+                    1 | 2 => Err(Attempt::Failed(AppError::Transient("连接中断".into()))),
+                    _ => Ok(EdgeClip { audio: "QUJD".into(), words: vec![] }),
+                }
+            }
+        }))
+        .expect("时钟纠正后仍应有两次网络重试");
+        assert_eq!(calls.load(Ordering::Relaxed), 4);
+        assert_eq!(clip.audio, "QUJD");
+    }
+
+    #[test]
+    fn exhausted_transient_retries_are_reported_once() {
+        let calls = AtomicUsize::new(0);
+        let result = tauri::async_runtime::block_on(speak_with(|| {
+            calls.fetch_add(1, Ordering::Relaxed);
+            async { Err(Attempt::Failed(AppError::Transient("连接中断".into()))) }
+        }));
+        assert_eq!(calls.load(Ordering::Relaxed), READER_RETRY_BACKOFF.len() + 1);
+        assert!(matches!(result, Err(AppError::Transient(_))));
+    }
+
+    #[test]
+    fn the_export_policy_still_retries_only_once() {
+        let calls = AtomicUsize::new(0);
+        let result = tauri::async_runtime::block_on(speak_once_with(|| {
+            calls.fetch_add(1, Ordering::Relaxed);
+            async { Err(Attempt::Failed(AppError::Transient("连接中断".into()))) }
+        }));
+        assert_eq!(calls.load(Ordering::Relaxed), 2);
+        assert!(matches!(result, Err(AppError::Transient(_))));
     }
 
     #[test]

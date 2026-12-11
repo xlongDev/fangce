@@ -168,7 +168,9 @@ pub async fn tts_export_book(
                     .await
             } else {
                 let key = tts_cache::edge_key(&voice, &text);
-                tts_cache::cached(cache.as_deref(), &key, || tts::speak(&text, &voice)).await
+                // Export owns its 3-attempt backoff; `speak` retries for the
+                // reader and would multiply the sockets per sentence here.
+                tts_cache::cached(cache.as_deref(), &key, || tts::speak_once(&text, &voice)).await
             }
         }
     };
