@@ -13,6 +13,7 @@ import { downloadBytes } from "@/lib/local/save";
 import { showToast } from "@/stores/toasts";
 
 import { mindmapSvgMarkup } from "./mindmapExport";
+import { previewTree } from "./mindmapPreview";
 
 /** Parsing the same Markdown twice is pure cost, and a conversation may redraw
  *  the same map on every render. */
@@ -48,6 +49,9 @@ export function MindmapCanvas({
     if (!svg) return;
 
     const { root } = transformer.transform(markdown);
+    // Only the preview is pruned: the dialog is big enough for the whole map,
+    // and it is where the reader goes when the preview says there is more.
+    const data = compact ? previewTree(root) : root;
     const map = Markmap.create(
       svg,
       {
@@ -62,11 +66,25 @@ export function MindmapCanvas({
         initialExpandLevel: compact ? 2 : -1,
         maxWidth: compact ? 160 : 260,
       },
-      root,
+      data,
     );
     if (mapRef) mapRef.current = map;
 
+    // A fit can measure a box that has not been laid out yet — the drawer is
+    // still sliding in, the lazy chunk arrived mid-animation — and markmap turns
+    // a zero-width box into `scale(0)`, which is a blank map that never
+    // recovers on its own. Fit again on the next frame, and once more after the
+    // sheet has settled; a redundant fit costs a transform write.
+    const frame = requestAnimationFrame(() => {
+      void map.fit();
+    });
+    const settled = setTimeout(() => {
+      void map.fit();
+    }, 500);
+
     return () => {
+      cancelAnimationFrame(frame);
+      clearTimeout(settled);
       map.destroy();
       if (mapRef) mapRef.current = null;
     };
