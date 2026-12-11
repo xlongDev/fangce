@@ -33,12 +33,21 @@ const CAST_PREVIEW = 4;
 /** Events shown before the list asks whether to show the rest. */
 const TIMELINE_PREVIEW = 5;
 
-export function GuideCards({ bookId, onOpenPanel }: { bookId: string; onOpenPanel: OpenPanel }) {
+export function GuideCards({
+  bookId,
+  maxChapter,
+  onOpenPanel,
+}: {
+  bookId: string;
+  /** Inclusive chapter cap when 防剧透 is on; otherwise null. */
+  maxChapter: number | null;
+  onOpenPanel: OpenPanel;
+}) {
   return (
     <div className="border-hairline mt-4 space-y-2.5 border-t pt-3">
       <OutlineCard bookId={bookId} onOpenPanel={onOpenPanel} />
       <TimelineCard bookId={bookId} />
-      <CastCard bookId={bookId} onOpenPanel={onOpenPanel} />
+      <CastCard bookId={bookId} maxChapter={maxChapter} onOpenPanel={onOpenPanel} />
     </div>
   );
 }
@@ -223,11 +232,22 @@ function TimelineCard({ bookId }: { bookId: string }) {
 }
 
 /** Who the book is about, from the graph the character wall already built. */
-function CastCard({ bookId, onOpenPanel }: { bookId: string; onOpenPanel: OpenPanel }) {
+function CastCard({
+  bookId,
+  maxChapter,
+  onOpenPanel,
+}: {
+  bookId: string;
+  maxChapter: number | null;
+  onOpenPanel: OpenPanel;
+}) {
   const status = useGraphStatus(bookId);
   // The whole graph, not a filtered query: it is a few hundred rows from the
   // local store, and the card needs the people to sort by mentions.
-  const view = useGraphQuery(bookId, null, null);
+  // Same boundary as the character panel: a reader who asked not to be
+  // spoiled should not meet a character from chapter 20 here at chapter 3.
+  // The cap is in the query key, so moving the reader refetches.
+  const view = useGraphQuery(bookId, null, maxChapter);
   const entities = view.data?.entities ?? [];
   const people = entities
     .filter((entity) => entity.kind.trim() === "人物")

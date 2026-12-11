@@ -257,7 +257,9 @@ export function ReaderPanels({
                 onJump={summary.onJump}
               />
             )}
-            {panel === "guide" && <GuidePanel bookId={bookId} onOpenPanel={onOpenPanel} />}
+            {panel === "guide" && (
+              <GuidePanel bookId={bookId} chapterIdx={graph.currentIdx} onOpenPanel={onOpenPanel} />
+            )}
           </Reveal>
         </ReaderDrawer>
       )}

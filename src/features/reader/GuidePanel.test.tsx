@@ -16,10 +16,16 @@ const { chat, state, queryClient } = vi.hoisted(() => ({
     sendDigest: vi.fn(async () => {}),
     cancel: vi.fn(),
   },
-  state: { guides: [] as { bookId: string; stale: boolean }[] },
+  state: {
+    guides: [] as { bookId: string; stale: boolean }[],
+    spoilerSafe: false,
+  },
   queryClient: { invalidateQueries: vi.fn() },
 }));
-vi.mock("@/hooks/useAi", () => ({ useAiChat: () => chat }));
+vi.mock("@/hooks/useAi", () => ({
+  useAiChat: () => chat,
+  useAiConfig: () => ({ data: { spoilerSafe: state.spoilerSafe } }),
+}));
 vi.mock("@tanstack/react-query", () => ({
   // Keyed, because the panel now renders the guide cards too: one blanket
   // `data: guides` fed the outline a list of guide rows and React complained
@@ -39,7 +45,7 @@ function Probe() {
 function mount() {
   render(
     <MemoryRouter initialEntries={["/reader"]}>
-      <GuidePanel bookId="b1" onOpenPanel={() => {}} />
+      <GuidePanel bookId="b1" chapterIdx={4} onOpenPanel={() => {}} />
       <Probe />
     </MemoryRouter>,
   );
@@ -55,6 +61,7 @@ describe("GuidePanel", () => {
     chat.sendDigest.mockClear();
     chat.cancel.mockClear();
     state.guides = [];
+    state.spoilerSafe = false;
     queryClient.invalidateQueries.mockClear();
   });
 
@@ -120,6 +127,15 @@ describe("GuidePanel", () => {
     await user.click(await screen.findByRole("button", { name: "取消生成" }));
 
     expect(chat.cancel).toHaveBeenCalledOnce();
+  });
+
+  it("states the spoiler boundary instead of silently filtering the guide", () => {
+    state.spoilerSafe = true;
+    mount();
+
+    expect(screen.getByText(/防剧透只作用于对话与人物/)).toBeTruthy();
+    // The guide itself is still the whole-book artifact.
+    expect(chat.sendDigest).not.toHaveBeenCalledWith("b1", true);
   });
 
   it("says the guide is behind without spending tokens to fix it", () => {

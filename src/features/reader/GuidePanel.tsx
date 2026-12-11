@@ -9,7 +9,7 @@ import { EmptyState } from "@/components/common/EmptyState";
 import { LiveHalo } from "@/components/glass/button";
 import { GuideCards } from "@/features/reader/GuideCards";
 import type { Panel } from "@/features/reader/ReaderChrome";
-import { useAiChat } from "@/hooks/useAi";
+import { useAiChat, useAiConfig } from "@/hooks/useAi";
 import { cn } from "@/lib/cn";
 import { isDesktopRuntime, ipc } from "@/lib/ipc";
 
@@ -24,14 +24,22 @@ import { isDesktopRuntime, ipc } from "@/lib/ipc";
  */
 export function GuidePanel({
   bookId,
+  chapterIdx,
   onOpenPanel,
 }: {
   bookId: string;
+  /** The spine's position, for the one card that can be spoiler-filtered. */
+  chapterIdx: number;
   /** The cards under the guide are doorways to the panels that own the data. */
   onOpenPanel: (panel: Exclude<Panel, "none">) => void;
 }) {
   const queryClient = useQueryClient();
   const { text, streaming, error, sendDigest, cancel } = useAiChat();
+  const { data: config } = useAiConfig();
+  const spoilerSafe = config?.spoilerSafe ?? false;
+  // The cast card follows the character panel's rule; the guide and the
+  // timeline stay whole-book views, like the table of contents.
+  const maxChapter = spoilerSafe ? chapterIdx : null;
   const cached = useQuery({
     queryKey: ["ai", "guide-status"],
     queryFn: () => ipc.aiGuideStatus(),
@@ -69,6 +77,15 @@ export function GuidePanel({
   return (
     <div className="flex min-h-0 flex-1 flex-col">
       <div className="min-h-0 flex-1 overflow-y-auto px-4 py-3">
+        {spoilerSafe && (
+          // Say where the boundary is rather than filtering everything: the
+          // guide and the timeline are whole-book artifacts, and a reader who
+          // turned 防剧透 on should not discover that by reading chapter 12's
+          // events in chapter 2.
+          <p className="border-hairline text-text-3 mb-3 border-b pb-2 text-[11px] leading-relaxed">
+            防剧透只作用于对话与人物；导读和时间线按全书生成。
+          </p>
+        )}
         {error ? (
           <AiErrorCard message={error} />
         ) : text ? (
@@ -95,7 +112,7 @@ export function GuidePanel({
           </p>
         )}
 
-        <GuideCards bookId={bookId} onOpenPanel={onOpenPanel} />
+        <GuideCards bookId={bookId} maxChapter={maxChapter} onOpenPanel={onOpenPanel} />
       </div>
 
       {showFooter && (

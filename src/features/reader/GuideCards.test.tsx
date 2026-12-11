@@ -12,6 +12,7 @@ import type { ChapterSummary, GraphEntity, Timeline_Serialize } from "@/types/ip
 const { summaries, graph, timeline } = vi.hoisted(() => ({
   summaries: { data: [] as ChapterSummary[], isPending: false },
   graph: {
+    queryArgs: [] as unknown[],
     status: { data: { entities: 0, relations: 0, model: "" } },
     view: { data: { entities: [] as GraphEntity[], relations: [] } },
   },
@@ -28,7 +29,10 @@ const { summaries, graph, timeline } = vi.hoisted(() => ({
 vi.mock("@/hooks/useSummary", () => ({ useChapterSummaries: () => summaries }));
 vi.mock("@/hooks/useGraph", () => ({
   useGraphStatus: () => graph.status,
-  useGraphQuery: () => graph.view,
+  useGraphQuery: (...args: unknown[]) => {
+    graph.queryArgs = args;
+    return graph.view;
+  },
 }));
 vi.mock("@/hooks/useTimeline", () => ({ useTimeline: () => timeline }));
 // The card only offers 生成 where a model can actually be called.
@@ -39,7 +43,7 @@ vi.mock("@/lib/ipc", async (importOriginal) => ({
 
 function mount() {
   const open = vi.fn();
-  render(<GuideCards bookId="b1" onOpenPanel={open} />);
+  render(<GuideCards bookId="b1" maxChapter={null} onOpenPanel={open} />);
   return open;
 }
 
@@ -77,6 +81,7 @@ describe("GuideCards", () => {
     summaries.isPending = false;
     graph.status.data = { entities: 0, relations: 0, model: "" };
     graph.view.data = { entities: [], relations: [] };
+    graph.queryArgs = [];
     timeline.timeline = null;
     timeline.stale = false;
     timeline.running = false;
@@ -139,6 +144,18 @@ describe("GuideCards", () => {
 
     await user.click(screen.getByRole("button", { name: /打开角色卡/ }));
     expect(open).toHaveBeenCalledWith("characters");
+  });
+
+  it("caps the cast at the reader's chapter when 防剧透 is on", () => {
+    graph.status.data = { entities: 4, relations: 6, model: "m" };
+    graph.view.data = { entities: people(), relations: [] };
+
+    render(<GuideCards bookId="b1" maxChapter={3} onOpenPanel={vi.fn()} />);
+
+    // The character panel uses the same inclusive cap; its query key contains
+    // the chapter, so turning a page refetches rather than replaying a cast
+    // that was read at a later boundary.
+    expect(graph.queryArgs).toEqual(["b1", null, 3]);
   });
 
   it("offers extraction, not an empty character wall, when there is no graph", async () => {
