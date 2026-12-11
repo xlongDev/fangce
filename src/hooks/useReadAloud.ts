@@ -69,6 +69,12 @@ export interface ReadAloudOptions {
   rate: number;
   /** How much text the wash covers. */
   granularity: SpeechGranularity;
+  /** Paragraph the shell put in the URL when it sent us back to a running
+   *  voice. A landing hint only: it is not the wash's coordinate system. The
+   *  chapter body can arrive several sentences after the click, so this
+   *  paragraph may already be behind the voice — the unit the engine is on
+   *  carries its own source and offsets, and those are what the page paints. */
+  landingPara?: number | null;
   /** Persists a change the player made. */
   updateSettings: (patch: { speechRate?: number; speechVoiceURI?: string }) => void;
   /** The voice rolled off the end of a chapter, on the prose path. */
@@ -132,6 +138,7 @@ export function useReadAloud({
   storedVoice,
   rate: storedRate,
   granularity,
+  landingPara = null,
   updateSettings,
   onChapterEnd,
 }: ReadAloudOptions): ReadAloudControls {
@@ -215,34 +222,98 @@ export function useReadAloud({
     () => (useFoliate ? [] : speechUnits(speechSources(paragraphs ?? []))),
     [useFoliate, paragraphs],
   );
+  /**
+   * The utterance `tts.unit` actually names.
+   *
+   * The engine indexes the array `play()` was handed, and that array is
+   * published to the session. A reader mounting after the voice started cuts
+   * its own queue from the chapter body; when the two disagree, the published
+   * copy is the one whose index is meaningful. Reading the local queue here
+   * washes and follows a different paragraph than the one being spoken — the
+   * page lands correctly by the `para` hint but then never follows the voice.
+   */
+  const spokenAt = useCallback(
+    (index: number | null) =>
+      index === null ? undefined : (sessionUnits[index] ?? speechQueue[index]),
+    [sessionUnits, speechQueue],
+  );
   // 「朗读此处」 can start the voice inside a sentence: the first utterance is
   // spoken from the selected character on, so the wash has to begin where the
   // voice does instead of at the sentence's opening character.
   const [speechTrim, setSpeechTrim] = useState<{ unit: number; trim: number } | null>(null);
-  // What the wash covers, in the coordinates of the paragraph it sits in: the
-  // sentence or the word the voice is on, or the whole paragraph at that level
-  // (see `washSpan` for why nothing is washed until the position arrives).
+  // What the wash covers, in the coordinates of the paragraph the voice is
+  // actually in: the sentence or the word the voice is on, or the whole
+  // paragraph at that level (see `washSpan` for why nothing is washed until
+  // the position arrives).
+  //
+  // `landingPara` marks a page the shell sent back to a voice that was already
+  // running. That case cannot trust the fresh queue the way a first play can:
+  // the engine's `unit` indexes the array it was handed when it started, the
+  // chapter body arrives later, and the boundary on the voice belongs to the
+  // frame before the navigation. Any one of those disagreeing used to leave
+  // the page with no mark at all while the card still showed the sentence. On
+  // a return the paragraph the voice is in is therefore settled first — from
+  // the published unit, falling back to the paragraph carried in the URL —
+  // and a whole paragraph is marked until the engine reports a word that
+  // really belongs to this unit. A fresh play still waits for its word, so a
+  // sentence never flashes before it is heard.
   const span = useMemo<WashSpan | null>(() => {
     if (aiReading || unit === null) return null;
-    const at = speechQueue[unit];
-    if (!at) return null;
+    const at = spokenAt(unit);
     const head = speechTrim?.unit === unit ? speechTrim.trim : 0;
+
+    if (landingPara !== null) {
+      // The engine's own unit is authoritative for which paragraph is being
+      // read. If its index no longer resolves on this page (the queue was cut
+      // again on the way in), the paragraph the shell landed on is the one
+      // fact that survives the trip, so use it instead of leaving the page
+      // blank.
+      const source = at?.source ?? landingPara;
+      const block = paragraphs?.[source];
+      if (block === undefined || block.trim() === "") return null;
+      const ownBoundary = at !== undefined && boundary?.unit === unit ? boundary : null;
+      const wash = ownBoundary
+        ? washSpan(unit, at!, ownBoundary, granularity, head, block.length)
+        : null;
+      if (wash !== null) return { source, ...wash };
+      return { source, start: 0, end: block.length };
+    }
+
+    if (!at) return null;
     const wash = washSpan(unit, at, boundary, granularity, head, paragraphs?.[at.source]?.length);
     return wash === null ? null : { source: at.source, ...wash };
-  }, [aiReading, unit, speechQueue, boundary, granularity, speechTrim, paragraphs]);
+  }, [aiReading, unit, spokenAt, boundary, granularity, speechTrim, paragraphs, landingPara]);
   // The PDF wash: the same span the prose path paints, expressed as a needle
   // inside the spoken text — the page anchors on the sentence (the two
   // extraction pipelines disagree on whitespace) and paints the span within it.
   const pdfWash = useMemo(() => {
     if (aiReading || !isPdf || unit === null) return null;
-    const at = speechQueue[unit];
+    const at = spokenAt(unit);
     if (!at) return null;
     return pdfWashNeedle(span, at, paragraphs?.[at.source], granularity === "paragraph");
-  }, [aiReading, isPdf, unit, speechQueue, span, paragraphs, granularity]);
+  }, [aiReading, isPdf, unit, spokenAt, span, paragraphs, granularity]);
   // foliate units, exactly as foliate handed them out, so the follow effect can
   // resolve a unit index back to a block and a range inside the section. State
   // rather than a ref: the player renders their text as it comes in.
   const [foliateUnits, setFoliateUnits] = useState<SpeechUnit[]>([]);
+
+  /**
+   * The section block an engine unit points at.
+   *
+   * A foliate view is mounted lazily; the blocks it speaks are collected by
+   * `readFrom` only when *this* page starts the voice. A page that came back to
+   * a voice that was already running has no blocks of its own yet, so a bare
+   * `foliateUnits[unit]` is undefined and every wash below simply gives up —
+   * the card shows the sentence while the page paints nothing. The engine's
+   * index names the queue it was handed, and that queue was published to the
+   * session, so it is the copy to fall back on until this page collects its
+   * own blocks. `reveal` has always done exactly this; the follow and the word
+   * narrowing must agree with it.
+   */
+  const foliateAt = useCallback(
+    (index: number): SpeechUnit | undefined => foliateUnits[index] ?? sessionUnits[index],
+    [foliateUnits, sessionUnits],
+  );
 
   /**
    * Brings one unit of the section on screen — and washes it, except at word
@@ -290,6 +361,16 @@ export function useReadAloud({
     },
     [foliateRef],
   );
+  // A page that came back from the player can mount before its foliate view.
+  // The follow effect waits for that view instead of missing the unit — and
+  // ignores a late arrival once the voice has moved on.
+  const foliateFollowGen = useRef(0);
+  useEffect(
+    () => () => {
+      foliateFollowGen.current += 1;
+    },
+    [],
+  );
 
   // Both settings live in refs inside the engine, which is what lets the player
   // hand them over inside its own click and restart immediately (see
@@ -322,7 +403,7 @@ export function useReadAloud({
     if (aiReading) return;
     if (!useFoliate) {
       if (unit === null) return;
-      const source = speechQueue[unit]?.source;
+      const source = spokenAt(unit)?.source;
       if (source === undefined) return;
       scrollRef.current
         ?.querySelector(`[data-para-idx="${source}"]`)
@@ -339,32 +420,37 @@ export function useReadAloud({
       handle?.clearTts();
       return;
     }
-    const at = foliateUnits[unit];
-    if (!at || !handle) return;
-    focusOn(handle, at);
+    const at = foliateAt(unit);
+    if (!at) return;
+    const gen = ++foliateFollowGen.current;
+    whenFoliateReady((ready) => {
+      if (gen !== foliateFollowGen.current) return;
+      focusOn(ready, at);
+    });
     // `granularity` is not listed: `focusOn` carries it, and it is what decides
     // how much of the unit gets washed.
-  }, [aiReading, useFoliate, unit, speechQueue, foliateUnits, scrollRef, foliateRef, focusOn]);
+  }, [
+    aiReading,
+    useFoliate,
+    unit,
+    spokenAt,
+    foliateAt,
+    scrollRef,
+    foliateRef,
+    focusOn,
+    whenFoliateReady,
+  ]);
 
   // Word-level narrowing: several of these land inside one sentence, so they
   // only re-wash the run — scrolling again for every word would jitter.
   useEffect(() => {
     if (aiReading || !useFoliate || granularity !== "word") return;
     if (unit === null || boundary?.unit !== unit) return;
-    const at = foliateUnits[unit];
+    const at = foliateAt(unit);
     if (!at) return;
     const wash = foliateWashSpan(unit, at);
     if (wash) foliateRef.current?.paintSpan(at, wash);
-  }, [
-    aiReading,
-    useFoliate,
-    granularity,
-    unit,
-    boundary,
-    foliateUnits,
-    foliateWashSpan,
-    foliateRef,
-  ]);
+  }, [aiReading, useFoliate, granularity, unit, boundary, foliateAt, foliateWashSpan, foliateRef]);
 
   /**
    * Follow a word that crosses onto the next page *inside* one sentence.
@@ -379,14 +465,14 @@ export function useReadAloud({
     if (aiReading || !useFoliate) return;
     return tts.onBoundary((spot) => {
       if (spot === null) return;
-      const at = foliateUnits[spot.unit];
+      const at = foliateAt(spot.unit);
       const handle = foliateRef.current;
       if (!at || !handle) return;
       const head = speechTrim?.unit === spot.unit ? speechTrim.trim : 0;
       const word = washSpan(spot.unit, at, spot, "word", head);
       if (word) handle.followUnit(at, word);
     });
-  }, [tts, aiReading, useFoliate, foliateUnits, speechTrim, foliateRef]);
+  }, [tts, aiReading, useFoliate, foliateAt, speechTrim, foliateRef]);
 
   /**
    * Read-aloud for foliate books: one section at a time. foliate owns the
@@ -650,7 +736,7 @@ export function useReadAloud({
   const reveal = useCallback(() => {
     if (unit === null) return;
     if (useFoliate) {
-      const at = foliateUnits[unit] ?? sessionUnits[unit];
+      const at = foliateAt(unit);
       if (!at) return;
       void whenFoliateReady((handle) => {
         // `readFrom` is the caller that collects the section's blocks, which
@@ -665,21 +751,12 @@ export function useReadAloud({
     // no paragraph elements at all, so there is nothing here to scroll to. It
     // costs nothing: a PDF's chapter *is* the picture the voice is on, and
     // landing on the chapter is landing on the place.
-    const source = speechQueue[unit]?.source;
+    const source = spokenAt(unit)?.source;
     if (source === undefined) return;
     scrollRef.current
       ?.querySelector(`[data-para-idx="${source}"]`)
       ?.scrollIntoView({ block: "center" });
-  }, [
-    unit,
-    useFoliate,
-    foliateUnits,
-    sessionUnits,
-    focusOn,
-    whenFoliateReady,
-    speechQueue,
-    scrollRef,
-  ]);
+  }, [unit, useFoliate, foliateAt, focusOn, whenFoliateReady, spokenAt, scrollRef]);
 
   /** One utterance. */
   const step = (dir: 1 | -1) => {

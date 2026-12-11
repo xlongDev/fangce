@@ -383,6 +383,29 @@ async function useSentenceWash(page: Page): Promise<void> {
   await page.waitForTimeout(700);
 }
 
+/**
+ * Where the voice is, as the page paints it: the paragraph carrying the wash,
+ * and whether that paragraph is in the reading viewport on both axes. A scroll
+ * layout reaches a later paragraph by moving text up, a paged one by moving
+ * columns sideways, so "visible" has to mean the same thing in either.
+ */
+const washOnPage = async (page: Page) =>
+  page.evaluate(() => {
+    const wash = document.querySelector("[data-tts-wash]")?.closest("[data-para-idx]");
+    const viewport = document.querySelector("[data-reading-viewport]");
+    if (!wash || !viewport) return { index: -1, visible: false };
+    const a = wash.getBoundingClientRect();
+    const b = viewport.getBoundingClientRect();
+    return {
+      index: Number((wash as HTMLElement).dataset.paraIdx),
+      visible:
+        a.top >= b.top - 2 &&
+        a.bottom <= b.bottom + 2 &&
+        a.left >= b.left - 2 &&
+        a.right <= b.right + 2,
+    };
+  });
+
 test("coming back lands on the sentence being read, not on the chapter's top", async ({ page }) => {
   await page.setViewportSize({ width: 1280, height: 900 });
   await openBook(page, "/?demo=1", DEMO_BOOK);
@@ -408,37 +431,38 @@ test("coming back lands on the sentence being read, not on the chapter's top", a
     timeout: 15_000,
   });
 
-  /**
-   * Where the page is, as the two facts that say it: which paragraph the voice
-   * is on, and whether that paragraph is on screen. Measured in the reading
-   * viewport on both axes — a scrolled layout reaches a later paragraph by
-   * moving the text up, a paged one by moving the columns sideways, and
-   * "visible" has to mean the same thing in either. Lengths, never frame
-   * counts: the two engines render at completely different rates.
-   */
-  const reading = async () =>
-    page.evaluate(() => {
-      const wash = document.querySelector("[data-tts-wash]")?.closest("[data-para-idx]");
-      const viewport = document.querySelector("[data-reading-viewport]");
-      if (!wash || !viewport) return { index: -1, visible: false };
-      const a = wash.getBoundingClientRect();
-      const b = viewport.getBoundingClientRect();
-      return {
-        index: Number((wash as HTMLElement).dataset.paraIdx),
-        visible:
-          a.top >= b.top - 2 &&
-          a.bottom <= b.bottom + 2 &&
-          a.left >= b.left - 2 &&
-          a.right <= b.right + 2,
-      };
-    });
-
   // The precondition that makes the next line mean something: the voice really
   // did walk down the chapter while the page was away. Verified without the
   // landing, too — this one passes either way.
-  await expect.poll(async () => (await reading()).index).toBeGreaterThan(0);
+  await expect.poll(async () => (await washOnPage(page)).index).toBeGreaterThan(0);
   // And the sentence being read is on screen — the whole of「回到正在朗读的位置」.
   // This is the line that only holds while the page lets the voice decide where
   // it opens: measured with the landing taken out, it is the one that fails.
-  await expect.poll(async () => (await reading()).visible).toBe(true);
+  await expect.poll(async () => (await washOnPage(page)).visible).toBe(true);
+});
+
+test("coming back from the player's cover keeps the wash on the page", async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 900 });
+  await openBook(page, "/?demo=1", DEMO_BOOK);
+  await useScrollLayout(page);
+  await useSentenceWash(page);
+  await startSpeaking(page);
+  await goToShelf(page);
+
+  // The card's cover is the way back readers actually reach for from the shelf.
+  // It carries the paragraph in the URL, and the chapter body arrives after the
+  // voice has already moved on: the wash must follow the voice's own unit, not
+  // the paragraph named at click time.
+  const pill = page.locator(PILL);
+  for (let step = 0; step < 24; step += 1) {
+    await pill.getByRole("button", { name: "下一句" }).click();
+  }
+  await pill.getByRole("button", { name: "展开朗读播放器" }).first().click();
+  await page.getByRole("button", { name: "回到阅读" }).click();
+  await expect(page.getByRole("button", { name: "阅读设置" }).first()).toBeVisible({
+    timeout: 15_000,
+  });
+
+  await expect.poll(async () => (await washOnPage(page)).index).toBeGreaterThan(0);
+  await expect.poll(async () => (await washOnPage(page)).visible).toBe(true);
 });

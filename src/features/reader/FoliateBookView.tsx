@@ -1131,6 +1131,10 @@ const FoliateBookView = forwardRef<FoliateHandle, Props>(function FoliateBookVie
   // restyle repaints even though the anchor has not changed.
   const paintedRef = useRef<Map<string, string>>(new Map());
   const blocksRef = useRef<TextBlock[]>([]);
+  // A block collection already in flight for a voice that was started by a
+  // previous reader. Without this, every boundary inside one sentence would
+  // start its own poll for the same section.
+  const ttsBlocksPending = useRef<Promise<TextBlock[]> | null>(null);
   // The section the current read-aloud queue was cut from. `primaryIndex`
   // drifts as the voice scrolls; this one is pinned until the next `readFrom*`.
   const ttsSectionRef = useRef(-1);
@@ -2098,6 +2102,37 @@ const FoliateBookView = forwardRef<FoliateHandle, Props>(function FoliateBookVie
   }, []);
 
   /**
+   * Ensures the section's blocks exist before a unit from an already-running
+   * voice is painted.
+   *
+   * `readFrom*` is the only caller that normally fills `blocksRef`, so a
+   * reader mounted by coming back from the player has none — the voice was
+   * started by the *previous* reader, whose blocks went away with it. The
+   * published unit still names its block, but `focusUnit`/`paintSpan` had no
+   * block to resolve and silently returned: the card showed the sentence and
+   * the page showed nothing. Collect the section on screen once, then let the
+   * caller paint as usual. The next utterance does not pay for this again.
+   */
+  const ensureTtsBlocks = useCallback(
+    (unit: SpeechUnit): Promise<TextBlock[]> => {
+      if (blocksRef.current[unit.source]) return Promise.resolve(blocksRef.current);
+      ttsBlocksPending.current ??= collectBlocks()
+        .then((blocks) => {
+          blocksRef.current = blocks;
+          if (blocks.length > 0 && ttsSectionRef.current < 0) {
+            ttsSectionRef.current = viewRef.current?.renderer?.primaryIndex ?? -1;
+          }
+          return blocks;
+        })
+        .finally(() => {
+          ttsBlocksPending.current = null;
+        });
+      return ttsBlocksPending.current;
+    },
+    [collectBlocks],
+  );
+
+  /**
    * Where the reader's selection starts, in the section's own block
    * coordinates: which block, and how far into its raw text.
    *
@@ -2314,37 +2349,58 @@ const FoliateBookView = forwardRef<FoliateHandle, Props>(function FoliateBookVie
         return unitsFrom(blocks, spot?.block ?? 0, spot?.offset ?? 0);
       },
       focusUnit: (unit, span) => {
-        const renderer = viewRef.current?.renderer;
-        const block = blocksRef.current[unit.source];
-        if (!renderer || !block) return;
-        const whole = span === "block";
-        const range = rangeIn(
-          block,
-          whole ? 0 : (span?.start ?? unit.start),
-          whole ? block.text.length : (span?.end ?? unit.end),
-        );
-        if (!range) return;
-        void renderer.scrollToAnchor(range);
-        if (span !== null) paintTts(range);
+        const paint = () => {
+          const renderer = viewRef.current?.renderer;
+          const block = blocksRef.current[unit.source];
+          if (!renderer || !block) return;
+          const whole = span === "block";
+          const range = rangeIn(
+            block,
+            whole ? 0 : (span?.start ?? unit.start),
+            whole ? block.text.length : (span?.end ?? unit.end),
+          );
+          if (!range) return;
+          void renderer.scrollToAnchor(range);
+          if (span !== null) paintTts(range);
+        };
+        if (!blocksRef.current[unit.source]) {
+          void ensureTtsBlocks(unit).then(paint);
+          return;
+        }
+        paint();
       },
       paintSpan: (unit, span) => {
-        const block = blocksRef.current[unit.source];
-        if (!block) return;
-        const range = rangeIn(block, span.start, span.end);
-        if (range) paintTts(range);
+        const paint = () => {
+          const block = blocksRef.current[unit.source];
+          if (!block) return;
+          const range = rangeIn(block, span.start, span.end);
+          if (range) paintTts(range);
+        };
+        if (!blocksRef.current[unit.source]) {
+          void ensureTtsBlocks(unit).then(paint);
+          return;
+        }
+        paint();
       },
       followUnit: (unit, span) => {
-        const renderer = viewRef.current?.renderer;
-        const block = blocksRef.current[unit.source];
-        const host = hostRef.current;
-        if (!renderer || !block || !host) return;
-        const range = rangeIn(block, span.start, span.end);
-        if (!range || rangeOnPage(range, renderer, host)) return;
-        void renderer.scrollToAnchor(range);
+        const follow = () => {
+          const renderer = viewRef.current?.renderer;
+          const block = blocksRef.current[unit.source];
+          const host = hostRef.current;
+          if (!renderer || !block || !host) return;
+          const range = rangeIn(block, span.start, span.end);
+          if (!range || rangeOnPage(range, renderer, host)) return;
+          void renderer.scrollToAnchor(range);
+        };
+        if (!blocksRef.current[unit.source]) {
+          void ensureTtsBlocks(unit).then(follow);
+          return;
+        }
+        follow();
       },
       clearTts,
     }),
-    [paintTts, clearTts, collectBlocks, selectionSpot, mintAnchor],
+    [paintTts, clearTts, collectBlocks, ensureTtsBlocks, selectionSpot, mintAnchor],
   );
 
   if (error) {

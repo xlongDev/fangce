@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import { segmentText } from "./selection";
 import {
+  backToReadingUrl,
   cursorAt,
   formatClock,
   paragraphIndex,
@@ -384,5 +385,19 @@ describe("paragraphIndex", () => {
   it("has no answer for an empty queue or an index outside it", () => {
     expect(paragraphIndex([], 0, 1)).toBe(-1);
     expect(paragraphIndex(units, 9, 1)).toBe(-1);
+  });
+});
+
+describe("backToReadingUrl", () => {
+  it("carries the spoken paragraph, not just the chapter", () => {
+    expect(backToReadingUrl("b1", 3, 12)).toBe("/reader?book=b1&chapter=3&para=12");
+  });
+
+  it("falls back to the chapter when the unit has no paragraph", () => {
+    expect(backToReadingUrl("b1", 3, undefined)).toBe("/reader?book=b1&chapter=3");
+  });
+
+  it("encodes a book id that came from a file path", () => {
+    expect(backToReadingUrl("/books/血疫 #1.epub", 0, 2)).toContain("book=%2Fbooks%2F");
   });
 });

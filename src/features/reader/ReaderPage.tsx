@@ -298,6 +298,12 @@ export function ReaderView({
    * divide the window between them instead of fighting over it.
    */
   const secondary = pair !== null && !pair.active;
+  // 回到阅读 from the shell carries the paragraph the voice is on. Read it
+  // here rather than threading it through the two route hosts: it is a
+  // mount-only landing hint, consumed once when the chapter body renders.
+  // The companion pane never adopts the session, so it must not jump too.
+  const [speechParams] = useSearchParams();
+  const speechLanding = secondary ? null : readOffset(speechParams.get("para"));
   // Destructure `mutate`: the mutation result object gets a new identity on
   // every render, and a per-render `setProgress` would drag `goTo` and the
   // position effect along, snapping the scroll back to the top on each frame.
@@ -1043,6 +1049,7 @@ export function ReaderView({
     storedVoice: speechVoiceURI,
     rate: speechRate,
     granularity: speechGranularity,
+    landingPara: speechLanding,
     updateSettings: settings.update,
     onChapterEnd,
   });
@@ -1079,7 +1086,7 @@ export function ReaderView({
     inherited.chapterIdx === chapterIdx;
   /** The paragraph the voice is in, when the voice is the one that decides
    *  where this page opens. Read by `applyPending`, ahead of the fraction. */
-  const pendingSpeechPara = useRef<number | null>(null);
+  const pendingSpeechPara = useRef<number | null>(speechLanding);
   const adopted = useRef(false);
   useEffect(() => {
     if (adopted.current) return;

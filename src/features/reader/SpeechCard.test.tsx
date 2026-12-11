@@ -1,5 +1,6 @@
 import { render, screen } from "@testing-library/react";
-import { describe, expect, it } from "vitest";
+import userEvent from "@testing-library/user-event";
+import { describe, expect, it, vi } from "vitest";
 
 import { SpeechCard, type SpeechCardProps } from "./SpeechCard";
 
@@ -51,6 +52,20 @@ function card(overrides: Partial<SpeechCardProps> = {}): SpeechCardProps {
 }
 
 describe("SpeechCard", () => {
+  it("makes the cover and the title the way back to the spoken paragraph", async () => {
+    const user = userEvent.setup();
+    const onOpenBook = vi.fn();
+    render(<SpeechCard {...card({ onOpenBook })} />);
+
+    // Two different reach targets, one destination: a reader reaches for the
+    // cover more often than the title, and neither should trap them in the
+    // player when a book is on the voice.
+    await user.click(screen.getAllByRole("button", { name: "回到阅读" })[0]!);
+    expect(onOpenBook).toHaveBeenCalledTimes(1);
+    await user.click(screen.getByRole("button", { name: "追风筝的人" }));
+    expect(onOpenBook).toHaveBeenCalledTimes(2);
+  });
+
   it("opens straight onto the speed view when the host asks for it", () => {
     render(<SpeechCard {...card()} initialView="speed" />);
 

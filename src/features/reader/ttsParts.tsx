@@ -211,7 +211,7 @@ export function Pill({
         type="button"
         aria-label={status === "playing" ? "暂停" : "继续"}
         onClick={onToggle}
-        className="bg-accent text-on-accent focus-visible:focus-ring grid size-9 shrink-0 place-items-center rounded-full transition-opacity hover:opacity-90"
+        className="glass-accent-liquid focus-visible:focus-ring grid size-9 shrink-0 place-items-center rounded-full transition-opacity hover:opacity-90"
       >
         <IconSwap state={status}>
           {status === "playing" ? (

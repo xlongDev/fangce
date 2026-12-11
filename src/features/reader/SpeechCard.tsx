@@ -103,11 +103,15 @@ function SettingsRow({
     <button
       type="button"
       onClick={onClick}
-      className="press bg-surface-2 hover:bg-surface-3 focus-visible:focus-ring flex flex-1 flex-col items-center gap-1 rounded-md px-1 py-2"
+      // `bg-surface-2` was a 30%-white fill over a nearly white card: on the
+      // light theme the three tiles disappeared, caption first. The same lit
+      // pane the rest of the app uses gives them a rim and a shadow, and the
+      // caption keeps text-2 — text-3 measured under 4.5:1 here.
+      className="glass press hover:bg-surface-2 focus-visible:focus-ring flex flex-1 flex-col items-center gap-1 rounded-md px-1 py-2"
     >
-      <span className="text-text-2">{icon}</span>
+      <span className="text-text-1">{icon}</span>
       <span className="text-text-1 max-w-full truncate text-[12px] font-medium">{label}</span>
-      <span className="text-text-3 text-[11px]">{caption}</span>
+      <span className="text-text-2 text-[11px]">{caption}</span>
     </button>
   );
 }
@@ -181,6 +185,10 @@ export interface SpeechCardProps {
    *  fills, so the floating bar leaves it out and the failure is stated without
    *  the way out — the next successful load is published to it anyway. */
   onReloadVoices?: () => void;
+  /** Return to the book at the sentence being spoken. The cover and the title
+   *  are the two places a reader reaches for that; omitted when a host has no
+   *  way back to a reader. */
+  onOpenBook?: () => void;
   /** How the host sizes the panel: the app caps it, the bar's window is it. */
   className?: string;
 }
@@ -218,6 +226,7 @@ export function SpeechCard({
   onVoice,
   onSleep,
   onReloadVoices,
+  onOpenBook,
   className,
 }: SpeechCardProps) {
   // `rise` collapses to 0 under reduced motion, which is the whole of what the
@@ -308,7 +317,19 @@ export function SpeechCard({
             where the two glyphs are the same control in two states.) */}
         <div className="grid size-11 shrink-0 place-items-center">
           {shown === "main" ? (
-            <Cover url={coverUrl} className="shadow-panel size-11 rounded-md" />
+            onOpenBook ? (
+              <button
+                type="button"
+                aria-label="回到阅读"
+                title="回到朗读位置"
+                onClick={onOpenBook}
+                className="focus-visible:focus-ring press rounded-md hover:opacity-90"
+              >
+                <Cover url={coverUrl} className="shadow-panel size-11 rounded-md" />
+              </button>
+            ) : (
+              <Cover url={coverUrl} className="shadow-panel size-11 rounded-md" />
+            )
           ) : (
             <button
               type="button"
@@ -321,7 +342,18 @@ export function SpeechCard({
           )}
         </div>
         <div className="min-w-0 flex-1 pt-0.5">
-          <p className="text-text-1 truncate text-[13.5px] font-medium">{title}</p>
+          {onOpenBook ? (
+            <button
+              type="button"
+              onClick={onOpenBook}
+              title="回到朗读位置"
+              className="focus-visible:focus-ring hover:text-accent text-text-1 block w-full truncate rounded text-left text-[13.5px] font-medium transition-colors"
+            >
+              {title}
+            </button>
+          ) : (
+            <p className="text-text-1 truncate text-[13.5px] font-medium">{title}</p>
+          )}
           <p className="text-text-3 mt-0.5 truncate text-[11px]">
             {chapter !== "" ? chapter : "朗读"}
           </p>
@@ -488,7 +520,7 @@ export function SpeechCard({
           type="button"
           aria-label={status === "playing" ? "暂停" : "播放"}
           onClick={onToggle}
-          className="bg-accent text-on-accent focus-visible:focus-ring mx-1 grid size-12 place-items-center rounded-full transition-opacity hover:opacity-90"
+          className="glass-accent-liquid focus-visible:focus-ring mx-1 grid size-12 place-items-center rounded-full transition-opacity hover:opacity-90"
         >
           <IconSwap state={status}>
             {status === "playing" ? (

@@ -186,6 +186,69 @@ describe("useReadAloud", () => {
     expect(focusUnit).toHaveBeenCalledWith(units[1], { start: 0, end: 1 });
   });
 
+  it("washes a returned Kindle unit from the published queue before its own blocks load", () => {
+    // The field case: a page came back to a voice that is already speaking.
+    // Its foliate view has not collected the section's blocks yet, so
+    // `foliateUnits` is empty — but the engine is on unit 2 with a live word
+    // boundary. Both the follow and the word-narrowing paths must use the
+    // queue published by the page that started the voice, or the card shows
+    // the sentence while the page paints no wash at all.
+    const units: SpeechUnit[] = [
+      { text: "第一句。", source: 0, start: 0, end: 4 },
+      { text: "第二句。", source: 0, start: 4, end: 8 },
+      { text: "第三句。", source: 1, start: 0, end: 4 },
+    ];
+    useSpeechSession.setState({ units });
+    const paintSpan = vi.fn();
+    const focusUnit = vi.fn();
+    const boundary = { unit: 2, charIndex: 0, charLength: 2 };
+
+    const { result } = setup({
+      granularity: "word",
+      landingPara: 1,
+      useFoliate: true,
+      foliateRef: { current: fakeHandle({ paintSpan, focusUnit }) },
+      tts: fakeTts({ status: "playing", unit: 2, boundary }),
+    });
+
+    // The word boundary narrows onto a block resolved from the session copy,
+    // even though this page's own `foliateUnits` is still empty.
+    expect(paintSpan).toHaveBeenCalledWith(units[2], { start: 0, end: 2 });
+    // And reveal agrees with the same copy.
+    act(() => result.current.reveal());
+    expect(focusUnit).toHaveBeenCalled();
+  });
+
+  it("follows the voice when the foliate view mounts after the page", () => {
+    // Coming back from the player navigates by URL, so the voice is already on
+    // unit 2 before this reader has a foliate handle. Waiting for the handle
+    // is what puts the wash on the page once the section finally renders.
+    const units: SpeechUnit[] = [
+      { text: "第一句。", source: 0, start: 0, end: 4 },
+      { text: "第二句。", source: 0, start: 4, end: 8 },
+      { text: "第三句。", source: 1, start: 0, end: 4 },
+    ];
+    useSpeechSession.setState({ units });
+    const focusUnit = vi.fn();
+    const foliateRef: { current: FoliateHandle | null } = { current: null };
+    vi.useFakeTimers();
+    try {
+      setup({
+        useFoliate: true,
+        foliateRef,
+        tts: fakeTts({ status: "playing", unit: 2 }),
+      });
+      expect(focusUnit).not.toHaveBeenCalled();
+      act(() => {
+        foliateRef.current = fakeHandle({ focusUnit });
+        vi.advanceTimersByTime(100);
+      });
+      expect(focusUnit).toHaveBeenCalledWith(units[2], { start: 0, end: 4 });
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("keeps the published queue when a fresh page has none of its own", () => {
     const units: SpeechUnit[] = [{ text: "A", source: 0, start: 0, end: 1 }];
     useSpeechSession.setState({ units });
@@ -368,6 +431,123 @@ describe("useReadAloud", () => {
       tts: fakeTts({ status: "playing", unit: 1 }),
     });
     expect(block.result.current.span).toEqual({ source: 0, start: 0, end: 8 });
+  });
+
+  it("marks the voice's own paragraph on a return, before the next word arrives", () => {
+    // 回到阅读 carries the spoken paragraph in the URL. A page that mounted
+    // mid-clip used to show no wash at all at word granularity: the engine
+    // would not report a boundary until its next word, by which time the voice
+    // was elsewhere. The landing is a return, not a first play.
+    const returned = setup({
+      granularity: "word",
+      landingPara: 0,
+      tts: fakeTts({ status: "playing", unit: 1 }),
+    });
+    // The URL hint is not the wash's coordinate: 第二句。 is in paragraph 0,
+    // and that is where the mark belongs — not wherever the URL happened to
+    // say when the click was made.
+    expect(returned.result.current.span).toEqual({ source: 0, start: 0, end: 8 });
+
+    // A word narrows the run once the engine reports one.
+    returned.rerender({
+      ...returned.options,
+      tts: fakeTts({
+        status: "playing",
+        unit: 1,
+        boundary: { unit: 1, charIndex: 1, charLength: 1 },
+      }),
+    });
+    expect(returned.result.current.span).toEqual({ source: 0, start: 5, end: 6 });
+
+    // The voice can advance before the chapter body arrives. No boundary for
+    // that unit yet, but the returned page still marks the paragraph it is in.
+    returned.rerender({
+      ...returned.options,
+      tts: fakeTts({ status: "playing", unit: 2 }),
+    });
+    expect(returned.result.current.span).toEqual({ source: 1, start: 0, end: 4 });
+
+    // A voice started here still waits for its word, so the sentence never
+    // flashes ahead of the voice.
+    const fresh = setup({
+      granularity: "word",
+      tts: fakeTts({ status: "playing", unit: 1 }),
+    });
+    expect(fresh.result.current.span).toBeNull();
+  });
+
+  it("keeps the spoken unit's coordinates when the voice moved on during navigation", () => {
+    // 回到阅读 reads `para` off the unit that was on the voice at click time.
+    // The chapter body arrives hundreds of milliseconds later — long enough
+    // for Edge to start the next sentence. Overriding *only* the unit's source
+    // with that stale paragraph leaves its offsets measuring a different
+    // block: the wash lands past the paragraph's end and `segmentText` clips
+    // it away, so the page shows no wash while the card shows the sentence.
+    const returned = setup({
+      granularity: "word",
+      landingPara: 0,
+      tts: fakeTts({
+        status: "playing",
+        unit: 2,
+        boundary: { unit: 2, charIndex: 0, charLength: 2 },
+      }),
+    });
+
+    // 第三句。 is the third unit, in paragraph 1 — not the paragraph in the URL.
+    // The engine is reporting a word for this very unit, so its precise span
+    // is used — still anchored to the unit's own paragraph.
+    expect(returned.result.current.span).toEqual({ source: 1, start: 0, end: 2 });
+  });
+
+  it("keeps a wash on the page if the returned unit index is past the fresh queue", () => {
+    // The decisive case from the field: the engine's `unit` indexes the array
+    // it was handed when it started. After a trip to the shelf the page cuts a
+    // fresh queue; if that queue is shorter, `spokenAt(unit)` is undefined and
+    // a naive reader returns a null span — the card still shows the sentence
+    // (it reads the published queue), but the body paints nothing.
+    const returned = setup({
+      granularity: "word",
+      landingPara: 1,
+      paragraphs: PARAGRAPHS,
+      tts: fakeTts({ status: "playing", unit: 99 }),
+    });
+    // Unit 99 resolves in neither queue. The paragraph carried in the URL is
+    // the one fact that survives, so the body marks it whole rather than
+    // going blank.
+    expect(returned.result.current.span).toEqual({ source: 1, start: 0, end: 4 });
+  });
+
+  it("marks the landing paragraph while the boundary still names an old unit", () => {
+    // On the frame the page comes back, the boundary on the voice is the one
+    // from before the navigation. It must not be measured against this page's
+    // queue, but the page must not be blank either.
+    const returned = setup({
+      granularity: "word",
+      landingPara: 0,
+      tts: fakeTts({
+        status: "playing",
+        unit: 0,
+        boundary: { unit: 7, charIndex: 3, charLength: 2 },
+      }),
+    });
+    expect(returned.result.current.span).toEqual({ source: 0, start: 0, end: 8 });
+  });
+
+  it("paints the wash once a returned page's chapter body arrives", () => {
+    // The chapter body is not on the first frame of a page that was navigated
+    // to from the player. The voice is already several sentences in; the wash
+    // has to appear when the paragraphs land, not stay blank for the session.
+    const { result, rerender, options } = setup({
+      landingPara: 1,
+      paragraphs: null,
+      tts: fakeTts({ status: "playing", unit: 2 }),
+    });
+    expect(result.current.span).toBeNull();
+
+    rerender({ ...options, paragraphs: PARAGRAPHS });
+    // 第三句。 is in paragraph 1. The URL's `para` is a scroll hint, not a
+    // licence to move this mark onto some other paragraph.
+    expect(result.current.span).toEqual({ source: 1, start: 0, end: 4 });
   });
 
   it("expresses the same wash as a needle into a PDF page", () => {

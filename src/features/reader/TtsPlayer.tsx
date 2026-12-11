@@ -1,4 +1,4 @@
-import { useEffect, useMemo } from "react";
+import { useCallback, useEffect, useMemo } from "react";
 import { useNavigate } from "react-router-dom";
 import { AnimatePresence, motion, useReducedMotion } from "motion/react";
 import { PictureInPicture } from "@phosphor-icons/react";
@@ -24,6 +24,7 @@ import { useSpeechSession } from "@/stores/speech";
 import { reloadEdgeVoices } from "./edge";
 import { SpeechCard } from "./SpeechCard";
 import {
+  backToReadingUrl,
   formatClock,
   paragraphIndex,
   queuePosition,
@@ -273,6 +274,26 @@ export function TtsPlayer({
   const transport = session.controls ?? detached;
 
   /**
+   * 回到阅读 from the tray, the bar's button, or the card's cover and title.
+   *
+   * A mounted reader can centre the exact sentence itself. With no reader up,
+   * the chapter alone is not enough: the paragraph index travels in the URL so
+   * the new page centres it on its first layout. Waiting for the session
+   * adoption effect to set it loses the race — the chapter body has already
+   * applied its pending position by then.
+   */
+  const backToReading = useCallback(() => {
+    void ipc.miniBarReveal();
+    if (session.bookId === null) return;
+    if (session.controls !== null) {
+      session.controls.reveal();
+      return;
+    }
+    const para = index === null ? undefined : units[index]?.source;
+    navigate(backToReadingUrl(session.bookId, session.chapterIdx, para));
+  }, [navigate, session, index, units]);
+
+  /**
    * What the tray menu and the bar ask for, wired to the same transport the
    * pill drives.
    *
@@ -324,16 +345,7 @@ export function TtsPlayer({
         tts.stop();
         break;
       case "focus":
-        void ipc.miniBarReveal();
-        // Where the reader is told to go is the reader's business, and only a
-        // mounted one can move its own page: a prose scroller, a Kindle
-        // section and a PDF page are three different answers. With none on
-        // screen the way back is a navigation, and the chapter is what a
-        // freshly opened reader can act on — the prose path then centres the
-        // sentence the voice is on, once the chapter has rendered.
-        if (session.bookId === null) break;
-        if (session.controls !== null) session.controls.reveal();
-        else navigate(`/reader?book=${session.bookId}&chapter=${session.chapterIdx}`);
+        backToReading();
         break;
       default:
         // A name this build does not know. The backend forwards whatever the
@@ -466,6 +478,7 @@ export function TtsPlayer({
               // it is how the reader's 倍速 button skips the tiles.
               initialView={session.openAt}
               onClose={() => session.setOpen(false)}
+              onOpenBook={backToReading}
               onToggle={transport.toggle}
               onStep={(dir) => transport.step(dir)}
               onSkip={(dir) => transport.skip(dir)}

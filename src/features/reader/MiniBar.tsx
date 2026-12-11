@@ -218,6 +218,9 @@ export function MiniBar() {
               minimal={state.minimal}
               onView={setView}
               onClose={fold}
+              // The card's cover and title mean the same thing as the pill's
+              // 回到阅读: bring the app up and land on the spoken sentence.
+              onOpenBook={() => void sendSpeechControl("focus")}
               onToggle={() => void sendSpeechControl("toggle")}
               onStep={(dir) => void sendSpeechControl(dir > 0 ? "next" : "prev")}
               onSkip={(dir) => void sendSpeechControl({ kind: "skip", dir })}

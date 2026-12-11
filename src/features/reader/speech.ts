@@ -444,3 +444,20 @@ export function paragraphIndex(units: readonly SpeechUnit[], at: number, dir: 1 
   while (target > 0 && units[target - 1]!.source === previous) target -= 1;
   return target;
 }
+
+/**
+ * Where 回到阅读 lands with no reader mounted.
+ *
+ * A chapter alone opens the book at the chapter's saved position, not at the
+ * sentence the voice is on: the paragraph the voice is reading has to ride in
+ * the URL, because the new page's first layout consumes the pending landing
+ * before the session-adoption effect can publish one.
+ */
+export function backToReadingUrl(
+  bookId: string,
+  chapterIdx: number,
+  para: number | undefined,
+): string {
+  const at = para === undefined ? "" : `&para=${para}`;
+  return `/reader?book=${encodeURIComponent(bookId)}&chapter=${chapterIdx}${at}`;
+}
