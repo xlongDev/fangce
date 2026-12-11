@@ -174,7 +174,10 @@ export function ShelfBatchBar({
     queryFn: () => ipc.aiGuideStatus(),
     enabled: isDesktopRuntime,
   });
-  const cachedIds = useMemo(() => new Set(cached.data ?? []), [cached.data]);
+  const cachedIds = useMemo(
+    () => new Set((cached.data ?? []).map((entry) => entry.bookId)),
+    [cached.data],
+  );
 
   /** The books a run would actually generate, right now. */
   const pending = useMemo(

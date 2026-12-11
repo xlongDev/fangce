@@ -21,6 +21,15 @@ const PANELS = [
   { key: "toc", label: "目录与书签" },
   { key: "annotations", label: "标注" },
   { key: "summary", label: "章节摘要" },
+  // The assistant's scope row is three chips plus an index hint inside 296px of
+  // content — the widest fixed row in any panel, and the one most likely to
+  // push the sheet sideways. The web build has no model configured, so this
+  // covers the empty transcript and the row itself.
+  { key: "ai", label: "AI 助手" },
+  // The guide's cards stack a label, a count and up to three truncated rows in
+  // the same 320px column, so this panel is the other place a long chapter title
+  // could push the sheet sideways.
+  { key: "guide", label: "AI 导读" },
   // The card wall is a grid of fixed-ratio cards; a grid is exactly the kind of
   // panel that widens its own box instead of wrapping. The demo has no
   // characters (the graph lives in the desktop store), so this covers the empty

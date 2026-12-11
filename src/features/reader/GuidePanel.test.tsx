@@ -16,12 +16,17 @@ const { chat, state, queryClient } = vi.hoisted(() => ({
     sendDigest: vi.fn(async () => {}),
     cancel: vi.fn(),
   },
-  state: { cachedIds: [] as string[] },
+  state: { guides: [] as { bookId: string; stale: boolean }[] },
   queryClient: { invalidateQueries: vi.fn() },
 }));
 vi.mock("@/hooks/useAi", () => ({ useAiChat: () => chat }));
 vi.mock("@tanstack/react-query", () => ({
-  useQuery: () => ({ data: state.cachedIds }),
+  // Keyed, because the panel now renders the guide cards too: one blanket
+  // `data: guides` fed the outline a list of guide rows and React complained
+  // about missing keys. Only the guide-status query answers here; everything
+  // else reads as an empty library.
+  useQuery: ({ queryKey }: { queryKey: readonly unknown[] }) =>
+    queryKey[0] === "ai" ? { data: state.guides } : { data: [] },
   useQueryClient: () => queryClient,
 }));
 
@@ -34,7 +39,7 @@ function Probe() {
 function mount() {
   render(
     <MemoryRouter initialEntries={["/reader"]}>
-      <GuidePanel bookId="b1" />
+      <GuidePanel bookId="b1" onOpenPanel={() => {}} />
       <Probe />
     </MemoryRouter>,
   );
@@ -49,7 +54,7 @@ describe("GuidePanel", () => {
     chat.error = null;
     chat.sendDigest.mockClear();
     chat.cancel.mockClear();
-    state.cachedIds = [];
+    state.guides = [];
     queryClient.invalidateQueries.mockClear();
   });
 
@@ -100,7 +105,7 @@ describe("GuidePanel", () => {
   });
 
   it("replays a cached guide on open without asking the model", () => {
-    state.cachedIds = ["b1"];
+    state.guides = [{ bookId: "b1", stale: false }];
     mount();
 
     expect(chat.sendDigest).toHaveBeenCalledWith("b1");
@@ -115,6 +120,16 @@ describe("GuidePanel", () => {
     await user.click(await screen.findByRole("button", { name: "取消生成" }));
 
     expect(chat.cancel).toHaveBeenCalledOnce();
+  });
+
+  it("says the guide is behind without spending tokens to fix it", () => {
+    chat.text = "旧导读";
+    state.guides = [{ bookId: "b1", stale: true }];
+    mount();
+
+    expect(screen.getByText(/重新生成才跟得上/)).toBeTruthy();
+    // Opening a stale guide is not consent to regenerate it.
+    expect(chat.sendDigest).not.toHaveBeenCalledWith("b1", true);
   });
 
   it("only calls refresh when the reader already has a guide", async () => {

@@ -15,7 +15,7 @@ use crate::ai::chat::{self, ChatMessage, Role};
 use crate::ai::{AiConfig, is_ready};
 use crate::db::Library;
 use crate::error::{AppError, AppResult};
-use crate::library::guide;
+use crate::library::{guide, timeline};
 use crate::state::AppState;
 
 /// Streamed chunks for one request.
@@ -693,10 +693,23 @@ pub async fn ai_digest(
     book_id: String,
     refresh: bool,
 ) -> AppResult<()> {
+    // Guides written before `book_insights` are moved over on the way in. It is
+    // idempotent, and doing it here means a reader who never opens the shelf's
+    // batch dialog still gets their old guides.
+    let model = crate::ai::config(&state.library).map(|config| config.model).unwrap_or_default();
+    state.library.with(|conn| guide::adopt_legacy(conn, &model))?;
+
+    // A stale guide is replayed, not regenerated: opening a panel is not
+    // consent to spend tokens. `ai.guide_status` says it is stale, and the
+    // panel offers 重新生成 next to the text.
     if !refresh && let Some(cached) = state.library.with(|conn| guide::cached(conn, &book_id))? {
         replay(&app, &request_id, cached);
         return Ok(());
     }
+
+    // The text the guide is written from, recorded with it so a re-extracted
+    // chapter can invalidate it later.
+    let chars = state.library.with(|conn| crate::library::chapters::total_chars(conn, &book_id))?;
 
     let config = crate::ai::config(&state.library)?;
     if !is_ready(&config) {
@@ -749,7 +762,9 @@ pub async fn ai_digest(
             if written.is_empty() {
                 return Err(AppError::Message("模型没有返回内容".into()));
             }
-            state.library.with(|conn| guide::store(conn, &book_id, written))?;
+            state
+                .library
+                .with(|conn| guide::store(conn, &book_id, written, chars, &config.model))?;
             Ok(())
         }
         Err(err) => {
@@ -762,12 +777,134 @@ pub async fn ai_digest(
     }
 }
 
-/// `ai.guide_status` — the ids of every book whose guide is already cached, so
-/// a batch run can skip them and price the rest before generating anything.
+/// One cached guide as the shelf and the panel need it.
+#[derive(specta::Type, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct GuideStatus {
+    pub book_id: String,
+    /// The book's text or the configured model changed since it was written.
+    /// The guide is still readable; this only says a rebuild would say
+    /// something different.
+    pub stale: bool,
+}
+
+/// `ai.guide_status` — every book whose guide is already cached.
+///
+/// A batch run uses the ids to skip books it would not generate; the panel uses
+/// `stale` to offer 重新生成 without regenerating on its own.
 #[tauri::command]
 #[specta::specta]
-pub fn ai_guide_status(state: State<'_, AppState>) -> AppResult<Vec<String>> {
-    state.library.with(guide::cached_ids)
+pub fn ai_guide_status(state: State<'_, AppState>) -> AppResult<Vec<GuideStatus>> {
+    let model = crate::ai::config(&state.library).map(|config| config.model).unwrap_or_default();
+    state.library.with(|conn| {
+        guide::adopt_legacy(conn, &model)?;
+        let entries = guide::cached_ids(conn, &model)?;
+        Ok(entries
+            .into_iter()
+            .map(|entry| GuideStatus { book_id: entry.book_id, stale: entry.stale })
+            .collect())
+    })
+}
+
+/// `ai.timeline` — the book's events, in chapter order.
+///
+/// Streams like the guide, but the answer is JSON: the caller shows a skeleton
+/// while this runs and renders only the validated result, so a half-written
+/// object never reaches the screen. A cache hit is returned without touching
+/// the model, and only a complete, parseable answer is stored.
+#[tauri::command]
+#[specta::specta]
+pub async fn ai_timeline(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    request_id: String,
+    book_id: String,
+    refresh: bool,
+) -> AppResult<timeline::Timeline> {
+    let config = crate::ai::config(&state.library)?;
+    if !is_ready(&config) {
+        return Err(AppError::InvalidArgument(NOT_CONFIGURED.into()));
+    }
+
+    // The keys the store writes, checked before the model is asked anything.
+    let chars = state.library.with(|conn| crate::library::chapters::total_chars(conn, &book_id))?;
+    if !refresh
+        && let Some(stored) = state.library.with(|conn| timeline::load(conn, &book_id))?
+        && stored.chars == chars
+        && stored.model == config.model
+        && stored.version == timeline::RECIPE
+    {
+        return Ok(stored.timeline);
+    }
+
+    let material = state.library.with(|conn| timeline::material(conn, &book_id))?;
+    let messages = vec![
+        ChatMessage::new(Role::System, timeline::PROMPT.to_string()),
+        ChatMessage::new(Role::User, material),
+    ];
+
+    // Held past `run_stream`: it removes the registry entry, but this Arc still
+    // reads the flag the agent watched, which is the difference between a stop
+    // and a complete answer.
+    let cancel = state.ai_runs.begin_or_get(&request_id);
+    let outcome = run_stream(
+        &app,
+        &state,
+        StreamArgs {
+            request_id: &request_id,
+            config: &config,
+            messages,
+            citations: Vec::new(),
+            tools: None,
+            book_id: Some(&book_id),
+            max_chapter: None,
+            context: None,
+        },
+    )
+    .await?;
+
+    if cancel.load(std::sync::atomic::Ordering::Relaxed) {
+        // A stopped run leaves a truncated object behind, and a timeline built
+        // from half a reply is worse than none: drop it and let the reader ask
+        // again.
+        return Err(AppError::Message("已停止生成".into()));
+    }
+
+    let parsed = timeline::parse(&outcome.text)?;
+    state.library.with(|conn| timeline::store(conn, &book_id, &parsed, chars, &config.model))?;
+    Ok(parsed)
+}
+
+/// What is stored for a book, and whether it still describes this text.
+#[derive(specta::Type, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct StoredTimeline {
+    pub timeline: timeline::Timeline,
+    /// The book's text or the configured model changed since it was written.
+    /// Still readable — the reader paid for it — but worth regenerating.
+    pub stale: bool,
+}
+
+/// `ai.timeline_get` — the stored timeline, if any.
+///
+/// Reads without a model check: a timeline already on disk stays readable after
+/// the Key is removed, the same rule the guide follows. `stale` is what tells
+/// the card to offer a rebuild.
+#[tauri::command]
+#[specta::specta]
+pub fn ai_timeline_get(
+    state: State<'_, AppState>,
+    book_id: String,
+) -> AppResult<Option<StoredTimeline>> {
+    let Some(stored) = state.library.with(|conn| timeline::load(conn, &book_id))? else {
+        return Ok(None);
+    };
+    let chars = state.library.with(|conn| crate::library::chapters::total_chars(conn, &book_id))?;
+    let model = crate::ai::config(&state.library).map(|config| config.model).unwrap_or_default();
+    Ok(Some(StoredTimeline {
+        stale: stored.chars != chars || stored.model != model || stored.version != timeline::RECIPE,
+        timeline: stored.timeline,
+    }))
 }
 
 /// Emits a stored answer as "one delta, then done", which is what a stream that

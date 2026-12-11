@@ -57,6 +57,7 @@ export function ReaderPanels({
   panel,
   bookId,
   onClose,
+  onOpenPanel,
   paired = false,
   toc,
   summary,
@@ -71,6 +72,8 @@ export function ReaderPanels({
   panel: Panel;
   bookId: string;
   onClose: () => void;
+  /** Cross-panel doorways: the guide's cards open the panels that own the data. */
+  onOpenPanel: (panel: Exclude<Panel, "none">) => void;
   /** True in a 对照阅读 pane — the drawer then fades in place instead of
    *  sliding, which would carry it across the seam onto the other book. */
   paired?: boolean;
@@ -254,7 +257,7 @@ export function ReaderPanels({
                 onJump={summary.onJump}
               />
             )}
-            {panel === "guide" && <GuidePanel bookId={bookId} />}
+            {panel === "guide" && <GuidePanel bookId={bookId} onOpenPanel={onOpenPanel} />}
           </Reveal>
         </ReaderDrawer>
       )}

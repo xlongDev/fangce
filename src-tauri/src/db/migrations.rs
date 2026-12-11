@@ -818,6 +818,48 @@ CREATE TABLE translation_terms (
 );
 "#,
     },
+    Migration {
+        version: 33,
+        name: "book_insights",
+        // Whole-book artifacts the reader asked for, keyed by what they are.
+        //
+        // One table for every kind on purpose: they share the same lifecycle
+        // (derived from the book, dies with it, regenerated on demand), and the
+        // only thing that differs is the JSON in `payload`. A table per kind
+        // would be five copies of the same six columns.
+        //
+        // `chars` and `model` are the same cheap invalidation keys
+        // `chapter_summaries` and `graph_extractions` use: a re-extracted
+        // chapter changes the sum, and a different model produces different
+        // events. Without them an insight outlives the text it describes, which
+        // is exactly the gap the guide's `settings` cache has today.
+        sql: r#"
+CREATE TABLE book_insights (
+  book_id    TEXT NOT NULL REFERENCES books (id) ON DELETE CASCADE,
+  kind       TEXT NOT NULL,
+  payload    TEXT NOT NULL,
+  chars      INTEGER NOT NULL,
+  model      TEXT NOT NULL,
+  created_at INTEGER NOT NULL,
+  PRIMARY KEY (book_id, kind)
+);
+"#,
+    },
+    Migration {
+        version: 34,
+        name: "book_insights_recipe",
+        // The recipe that produced an insight, so changing a prompt or a sampler
+        // invalidates what the old one wrote.
+        //
+        // `chars` and `model` catch the text and the engine; they cannot catch a
+        // better prompt. Without this, tuning the timeline's sampling left every
+        // stored timeline looking fresh and the reader had to know to press
+        // 重新生成. Existing rows default to 1, which is the recipe they were
+        // written with.
+        sql: r#"
+ALTER TABLE book_insights ADD COLUMN version INTEGER NOT NULL DEFAULT 1;
+"#,
+    },
 ];
 
 /// Applies every pending migration and returns the resulting schema version.

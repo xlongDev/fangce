@@ -13,3 +13,4 @@ pub mod note_structured;
 pub mod ocr;
 pub mod summary;
 pub mod tagging;
+pub mod timeline;

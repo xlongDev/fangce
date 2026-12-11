@@ -99,11 +99,32 @@ export const commands = {
   aiDigest: (requestId: string, bookId: string, refresh: boolean, options?: InvokeOptions) =>
     __TAURI_INVOKE<null>("ai_digest", { requestId, bookId, refresh }, options),
   /**
-   *  `ai.guide_status` — the ids of every book whose guide is already cached, so
-   *  a batch run can skip them and price the rest before generating anything.
+   *  `ai.guide_status` — every book whose guide is already cached.
+   *
+   *  A batch run uses the ids to skip books it would not generate; the panel uses
+   *  `stale` to offer 重新生成 without regenerating on its own.
    */
   aiGuideStatus: (options?: InvokeOptions) =>
-    __TAURI_INVOKE<string[]>("ai_guide_status", undefined, options),
+    __TAURI_INVOKE<GuideStatus[]>("ai_guide_status", undefined, options),
+  /**
+   *  `ai.timeline` — the book's events, in chapter order.
+   *
+   *  Streams like the guide, but the answer is JSON: the caller shows a skeleton
+   *  while this runs and renders only the validated result, so a half-written
+   *  object never reaches the screen. A cache hit is returned without touching
+   *  the model, and only a complete, parseable answer is stored.
+   */
+  aiTimeline: (requestId: string, bookId: string, refresh: boolean, options?: InvokeOptions) =>
+    __TAURI_INVOKE<Timeline_Serialize>("ai_timeline", { requestId, bookId, refresh }, options),
+  /**
+   *  `ai.timeline_get` — the stored timeline, if any.
+   *
+   *  Reads without a model check: a timeline already on disk stays readable after
+   *  the Key is removed, the same rule the guide follows. `stale` is what tells
+   *  the card to offer a rebuild.
+   */
+  aiTimelineGet: (bookId: string, options?: InvokeOptions) =>
+    __TAURI_INVOKE<StoredTimeline_Serialize | null>("ai_timeline_get", { bookId }, options),
   /**
    *  `ai.detectOcFerry` — points the reader's single AI slot at a running OC Ferry.
    *
@@ -3471,6 +3492,17 @@ export type GraphView = {
   relations: GraphRelation[];
 };
 
+/**  One cached guide as the shelf and the panel need it. */
+export type GuideStatus = {
+  bookId: string;
+  /**
+   *  The book's text or the configured model changed since it was written.
+   *  The guide is still readable; this only says a rebuild would say
+   *  something different.
+   */
+  stale: boolean;
+};
+
 /**  What happened to one file in the batch. */
 export type ImportOutcome =
   | { kind: "imported"; path: string; id: string; title: string }
@@ -4502,6 +4534,29 @@ export type StoredMessage_Serialize = {
   createdAt: number;
 };
 
+/**  What is stored for a book, and whether it still describes this text. */
+export type StoredTimeline = StoredTimeline_Serialize | StoredTimeline_Deserialize;
+
+/**  What is stored for a book, and whether it still describes this text. */
+export type StoredTimeline_Deserialize = {
+  timeline: Timeline_Deserialize;
+  /**
+   *  The book's text or the configured model changed since it was written.
+   *  Still readable — the reader paid for it — but worth regenerating.
+   */
+  stale: boolean;
+};
+
+/**  What is stored for a book, and whether it still describes this text. */
+export type StoredTimeline_Serialize = {
+  timeline: Timeline_Serialize;
+  /**
+   *  The book's text or the configured model changed since it was written.
+   *  Still readable — the reader paid for it — but worth regenerating.
+   */
+  stale: boolean;
+};
+
 /**  一本书的建议，带着书名是为了预览里不用再查一次库。 */
 export type Suggestion = {
   bookId: string;
@@ -4622,6 +4677,43 @@ export type Tally = {
   uploaded: number;
   downloaded: number;
   deleted: number;
+};
+
+export type Timeline = Timeline_Serialize | Timeline_Deserialize;
+
+/**  One event, anchored to the chapter it was read from. */
+export type TimelineEvent = TimelineEvent_Serialize | TimelineEvent_Deserialize;
+
+/**  One event, anchored to the chapter it was read from. */
+export type TimelineEvent_Deserialize = {
+  event: string;
+  /**
+   *  The chapter label as it appeared in the prompt. Free text: the model can
+   *  return one we did not send, and the row still renders — it simply has no
+   *  chapter to point at.
+   */
+  chapterRef: string;
+  descriptions?: string[];
+};
+
+/**  One event, anchored to the chapter it was read from. */
+export type TimelineEvent_Serialize = {
+  event: string;
+  /**
+   *  The chapter label as it appeared in the prompt. Free text: the model can
+   *  return one we did not send, and the row still renders — it simply has no
+   *  chapter to point at.
+   */
+  chapterRef: string;
+  descriptions: string[];
+};
+
+export type Timeline_Deserialize = {
+  events: TimelineEvent_Deserialize[];
+};
+
+export type Timeline_Serialize = {
+  events: TimelineEvent_Serialize[];
 };
 
 /**

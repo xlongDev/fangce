@@ -13,6 +13,7 @@ import type {
   Proposal,
   ReadingStats,
   TagSummary,
+  Timeline_Serialize,
 } from "@/types/ipc";
 
 /**
@@ -655,6 +656,36 @@ const CHAPTER_TITLES = [
   "第三章 演化的遗留",
   "第四章 现代环境",
 ];
+
+/**
+ * A timeline for the guide's card.
+ *
+ * `?demo=1` is the only place a browser can see this card with a body: the
+ * timeline comes from a model, and the web build has no model. Three events are
+ * enough to show the chapter chips, the folded details and the 展开 row.
+ */
+export const demoTimeline: Timeline_Serialize = {
+  events: [
+    {
+      event: "演化没有设计身体，只保留了还能用的部分",
+      chapterRef: "第一章 疾病的谜题",
+      descriptions: [
+        "每一处精妙旁边都躺着一处将就，身体因此更像修补过的机器。",
+        "作者用这个比喻先立起全书的问题：为什么身体会出故障。",
+      ],
+    },
+    {
+      event: "咳嗽与发烧是防御，不是故障",
+      chapterRef: "第二章 防御与修复",
+      descriptions: ["压掉这些反应往往是在帮倒忙，这是全书的第二个论点。"],
+    },
+    {
+      event: "基因与当下环境错位",
+      chapterRef: "第四章 现代环境",
+      descriptions: ["食物稀缺、寄生虫遍地的过去，与热量过剩的现在对不上。"],
+    },
+  ],
+};
 
 /** Enough body to scroll, paginate and select against. */
 const PARAGRAPHS = [

@@ -135,6 +135,20 @@ pub fn count(conn: &Connection, book_id: &str) -> AppResult<usize> {
     Ok(count as usize)
 }
 
+/// Total characters across a book's chapters.
+///
+/// The cheap invalidation key for anything derived from the whole text: a
+/// re-extracted chapter changes the sum, and a derived artifact that outlived
+/// the text it describes is worse than none.
+pub fn total_chars(conn: &Connection, book_id: &str) -> AppResult<i64> {
+    let total: i64 = conn.query_row(
+        "SELECT COALESCE(SUM(chars), 0) FROM chapters WHERE book_id = ?1",
+        params![book_id],
+        |row| row.get(0),
+    )?;
+    Ok(total)
+}
+
 /// Extracts a deferred book's chapter text, then clears the flag that asked
 /// for it. A no-op for every book that was not deferred, which is all of them
 /// except PDFs.

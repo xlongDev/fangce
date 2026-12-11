@@ -6,7 +6,11 @@ import { AiErrorCard } from "@/components/common/AiErrorCard";
 import { AiSpeechButton } from "@/components/common/AiSpeechButton";
 import { AiSpeechText } from "@/components/common/AiSpeechText";
 import { EmptyState } from "@/components/common/EmptyState";
+import { LiveHalo } from "@/components/glass/button";
+import { GuideCards } from "@/features/reader/GuideCards";
+import type { Panel } from "@/features/reader/ReaderChrome";
 import { useAiChat } from "@/hooks/useAi";
+import { cn } from "@/lib/cn";
 import { isDesktopRuntime, ipc } from "@/lib/ipc";
 
 /**
@@ -18,7 +22,14 @@ import { isDesktopRuntime, ipc } from "@/lib/ipc";
  * tokens. The backend replays a cache hit as one delta, so the panel still has
  * exactly one code path for the text itself.
  */
-export function GuidePanel({ bookId }: { bookId: string }) {
+export function GuidePanel({
+  bookId,
+  onOpenPanel,
+}: {
+  bookId: string;
+  /** The cards under the guide are doorways to the panels that own the data. */
+  onOpenPanel: (panel: Exclude<Panel, "none">) => void;
+}) {
   const queryClient = useQueryClient();
   const { text, streaming, error, sendDigest, cancel } = useAiChat();
   const cached = useQuery({
@@ -26,7 +37,11 @@ export function GuidePanel({ bookId }: { bookId: string }) {
     queryFn: () => ipc.aiGuideStatus(),
     enabled: isDesktopRuntime,
   });
-  const hasGuide = cached.data?.includes(bookId) ?? false;
+  const entry = cached.data?.find((item) => item.bookId === bookId);
+  const hasGuide = entry !== undefined;
+  // Still readable — a stale guide is replayed, never regenerated on open. The
+  // hint is what tells the reader a rebuild would say something different.
+  const guideStale = entry?.stale ?? false;
   // Outside the desktop shell the status query never runs: there is no cache
   // to find, so the empty state is the truth from the first frame.
   const known = !isDesktopRuntime || cached.data !== undefined;
@@ -69,6 +84,18 @@ export function GuidePanel({ bookId }: { bookId: string }) {
         ) : (
           <EmptyGuide onGenerate={() => request(false)} />
         )}
+
+        {/* Under the guide, not beside it: the drawer is 320px wide, and these
+            are the only other things the library already knows about the book.
+            They stay when the guide is missing — a reader who has not paid for
+            a guide can still jump to the outline, or start a timeline. */}
+        {guideStale && hasText && (
+          <p className="text-text-3 mt-2 text-[11px] leading-relaxed">
+            这本书的正文或模型换过了，重新生成才跟得上。
+          </p>
+        )}
+
+        <GuideCards bookId={bookId} onOpenPanel={onOpenPanel} />
       </div>
 
       {showFooter && (
@@ -88,15 +115,25 @@ export function GuidePanel({ bookId }: { bookId: string }) {
             streaming={streaming}
             label="朗读这份导读"
           />
+          {/* 霞: the control that owns the running job wears the rim, and it
+              stays a control — a disabled 重新生成 next to a stream is a dead
+              end, while 停止 is the one thing a reader wants mid-answer. The
+              accent steps back so the ramp owns the edge. */}
           <button
             type="button"
-            disabled={streaming}
-            onClick={() => request(true)}
-            title="基于书名、目录与章节开头重新生成，结果保存在本机"
-            className="glass-liquid text-text-1 hover:text-accent focus-visible:focus-ring press flex shrink-0 items-center gap-1 rounded-full px-2.5 py-1 text-[12px] disabled:opacity-60"
+            onClick={() => (streaming ? cancel() : request(true))}
+            title={
+              streaming
+                ? "停下这次生成，已收到的部分不会保存"
+                : "基于书名、目录与章节开头重新生成，结果保存在本机"
+            }
+            className={cn(
+              "focus-visible:focus-ring press relative flex shrink-0 items-center gap-1 rounded-full px-2.5 py-1 text-[12px] transition-colors",
+              streaming ? "ai-live text-text-1" : "glass-liquid text-text-1 hover:text-accent",
+            )}
           >
-            <ArrowClockwise size={12} />
-            {error ? "重试生成" : "重新生成"}
+            {streaming ? <LiveHalo /> : <ArrowClockwise size={12} />}
+            {streaming ? "停止" : error ? "重试生成" : "重新生成"}
           </button>
         </div>
       )}
@@ -108,7 +145,10 @@ export function GuidePanel({ bookId }: { bookId: string }) {
 function EmptyGuide({ onGenerate }: { onGenerate: () => void }) {
   return (
     <EmptyState
-      className="mx-auto max-w-[280px]"
+      // Not `h-full`: the cards below are real content, and a full-height empty
+      // state pushed them past the fold — the reader saw a dead end and never
+      // learned that the outline and the cast were one tap away.
+      className="mx-auto h-auto max-w-[280px] py-2"
       icon={<Sparkle size={22} className="text-accent" />}
       title="尚未生成导读"
       description="导读基于书名、目录与精选章节开头撰写，预计消耗约 1 万 tokens。生成结果保存在本机，可随时查看与朗读。"

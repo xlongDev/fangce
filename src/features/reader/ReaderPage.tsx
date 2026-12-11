@@ -2843,6 +2843,7 @@ export function ReaderView({
                 }
               : undefined,
           }}
+          onOpenPanel={setPanel}
           ai={{
             context: aiContext,
             onClearContext: () => setAiContext(null),
