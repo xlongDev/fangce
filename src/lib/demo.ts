@@ -109,6 +109,40 @@ function tagsEnabled(): boolean {
 }
 
 /**
+ * `?demo=1&publishers=1` gives the sample shelf publishers.
+ *
+ * The filter panel's publisher section is the one that grows past a screenful,
+ * so without a fixture it could only ever be looked at empty. Opt-in like
+ * `tags`: a publisher line changes every card, and the shelf specs measure
+ * those cards.
+ */
+function publishersEnabled(): boolean {
+  if (typeof window === "undefined") return false;
+  return new URLSearchParams(window.location.search).get("publishers") === "1";
+}
+
+const PUBLISHER_POOL = [
+  "上海译文出版社",
+  "中信出版集团",
+  "人民文学出版社",
+  "机械工业出版社",
+  "译林出版社",
+  "新星出版社",
+  "三联书店",
+  "北京联合出版公司",
+  "广西师范大学出版社",
+  "人民邮电出版社",
+  "上海人民出版社",
+  "电子工业出版社",
+];
+
+/** Four common houses, eight rare ones — enough rows to fold, with a clear
+ *  count order so a chip's place in the collapsed set is predictable. */
+function publisherOf(index: number): string {
+  return index < 16 ? PUBLISHER_POOL[index % 4]! : PUBLISHER_POOL[4 + (index - 16)]!;
+}
+
+/**
  * Three tiers on purpose. A shelf where every label is equally common has no
  * hierarchy to draw, and the bands, the folds and the frequency bars on the tag
  * page are all functions of how uneven the distribution is.
@@ -168,7 +202,7 @@ const shelf: BookSummary[] = Array.from({ length: COUNT }, (_, index) => ({
   subtitle: null,
   description: null,
   language: "zh",
-  publisher: null,
+  publisher: publishersEnabled() ? publisherOf(index) : null,
   // Plain text on purpose. The reader treats this as the prose path — no
   // foliate to load, no pdf.js page to render — so the demo renders straight
   // off `demoChapter` without anything else to mock.
@@ -560,6 +594,11 @@ const demoAnnotations: Annotation[] = [
  *  entry in place — every edit below replaces the element. */
 export function demoAnnotationList(bookId: string): Annotation[] {
   return demoAnnotations.filter((entry) => entry.bookId === bookId);
+}
+
+/** Every sample highlight, for the notes page's one-call aggregation. */
+export function demoAnnotationAll(): Annotation[] {
+  return [...demoAnnotations];
 }
 
 /** Writes (or clears) a note on a sample highlight; `null` when it is gone. */

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 
 import { desktopQuery, ipc, isDesktopRuntime, onDeleteProgress, onImportProgress } from "@/lib/ipc";
@@ -28,13 +28,35 @@ function settleDelete(invalidate: () => void) {
   invalidate();
 }
 
+/**
+ * 最近 and 收藏 are subsets of the shelf, not separate reads. Fetching them
+ * under their own keys made every tab switch ship the same 3450 rows again;
+ * the shared query below is cached once and narrowed here instead.
+ */
+const SHELF_SELECT: Record<
+  NonNullable<BookQuery["filter"]>,
+  (rows: BookSummary[]) => BookSummary[]
+> = {
+  all: (rows) => rows,
+  recent: (rows) => rows.filter((book) => book.lastReadAt != null),
+  favorites: (rows) => rows.filter((book) => book.favorite),
+};
+
 /** Shelf contents for one filter/sort/search combination. */
 export function useBooks(query: BookQuery) {
+  // Only the two shelf subsets share a fetch. Search, labels, filters and the
+  // bin keep their own query keys, so they never borrow the wrong rows.
+  const fetchQuery = useMemo<BookQuery>(
+    () =>
+      query.filter === "recent" || query.filter === "favorites"
+        ? { ...query, filter: "all" }
+        : query,
+    [query],
+  );
   return useQuery<BookSummary[]>({
-    // Keyed on the whole query, the same way facets are: enumerating fields
-    // here meant every new narrowing had to be remembered in two places, and
-    // forgetting one left the shelf showing the previous query's books.
-    queryKey: ["books", "list", query],
+    // Keyed on the fetch, not the tab: narrowing a cached shelf costs one
+    // filter pass here instead of another IPC round trip.
+    queryKey: ["books", "list", fetchQuery],
     queryFn: () => {
       // `?demo=1` is the sample shelf, and an explicit one: without it the web
       // build reads the books the reader imported here (IndexedDB), the same
@@ -43,12 +65,13 @@ export function useBooks(query: BookQuery) {
       // The bin answers empty: the fixture is a shelf, and a demo that showed
       // the whole library under 回收站 would be showing something the real one
       // never would.
-      if (demoEnabled()) return Promise.resolve(query.trash ? [] : demoBooks);
-      return ipc.bookList(query);
+      if (demoEnabled()) return Promise.resolve(fetchQuery.trash ? [] : demoBooks);
+      return ipc.bookList(fetchQuery);
     },
-    // Switching filters changes the key. Without a placeholder the shelf shows
-    // a six-tile skeleton for a frame, which collapses the list's height and
-    // clamps the scroller's scrollTop to the top.
+    select: query.filter === undefined ? undefined : SHELF_SELECT[query.filter],
+    // Switching filters changes the subset. Without a placeholder the shelf
+    // shows a six-tile skeleton for a frame, which collapses the list's height
+    // and clamps the scroller's scrollTop to the top.
     placeholderData: keepPreviousData,
     staleTime: 10_000,
   });

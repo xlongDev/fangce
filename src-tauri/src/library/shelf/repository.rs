@@ -4,7 +4,7 @@
 //! on them; they are fetched with one grouped query per list rather than one
 //! query per book.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
 use rusqlite::types::Value;
@@ -114,7 +114,6 @@ pub enum LibrarySort {
     TitleAsc,
     AuthorAsc,
     OldestAdded,
-    FormatAsc,
     SizeDesc,
 }
 
@@ -139,10 +138,6 @@ impl LibrarySort {
                    ORDER BY ba.position LIMIT 1) COLLATE NOCASE ASC, b.sort_title ASC"
             }
             LibrarySort::OldestAdded => "b.added_at ASC, b.sort_title ASC",
-            // `format` is stored lowercase ('epub', 'pdf', …), so the plain
-            // column collation already groups each format together; the title
-            // breaks ties so the group is readable rather than arbitrary.
-            LibrarySort::FormatAsc => "b.format ASC, b.sort_title COLLATE NOCASE ASC",
             // Largest first: the question this order answers is which books are
             // taking up the space, and that is asked from the top.
             LibrarySort::SizeDesc => "b.file_size DESC, b.sort_title COLLATE NOCASE ASC",
@@ -904,13 +899,17 @@ fn attach_authors(conn: &Connection, books: &mut [BookSummary]) -> AppResult<()>
           ORDER BY ba.position"
     ))?;
     let mut rows = stmt.query(rusqlite::params_from_iter(ids))?;
-    let mut by_book: Vec<(String, String)> = Vec::new();
+    let mut by_book: HashMap<String, Vec<String>> = HashMap::new();
     while let Some(row) = rows.next()? {
-        by_book.push((row.get(0)?, row.get(1)?));
+        by_book.entry(row.get(0)?).or_default().push(row.get(1)?);
     }
+    // Rows arrive ordered by position, so each book's vector keeps its own
+    // author order. Indexing by id keeps a whole shelf linear instead of
+    // rescanning every row once per book.
     for book in books.iter_mut() {
-        book.authors =
-            by_book.iter().filter(|(id, _)| id == &book.id).map(|(_, name)| name.clone()).collect();
+        if let Some(names) = by_book.get_mut(&book.id) {
+            book.authors = std::mem::take(names);
+        }
     }
     Ok(())
 }
@@ -928,13 +927,14 @@ fn attach_tags(conn: &Connection, books: &mut [BookSummary]) -> AppResult<()> {
           ORDER BY t.name"
     ))?;
     let mut rows = stmt.query(rusqlite::params_from_iter(ids))?;
-    let mut by_book: Vec<(String, String)> = Vec::new();
+    let mut by_book: HashMap<String, Vec<String>> = HashMap::new();
     while let Some(row) = rows.next()? {
-        by_book.push((row.get(0)?, row.get(1)?));
+        by_book.entry(row.get(0)?).or_default().push(row.get(1)?);
     }
     for book in books.iter_mut() {
-        book.tags =
-            by_book.iter().filter(|(id, _)| id == &book.id).map(|(_, name)| name.clone()).collect();
+        if let Some(names) = by_book.get_mut(&book.id) {
+            book.tags = std::mem::take(names);
+        }
     }
     Ok(())
 }
@@ -1536,6 +1536,28 @@ mod tests {
     }
 
     #[test]
+    fn grouped_authors_and_tags_land_on_their_own_book() {
+        let conn = seed();
+        add(&conn, "b1", "三体", &["甲", "乙"], "h1");
+        add(&conn, "b2", "球状闪电", &["乙"], "h2");
+        conn.execute("INSERT INTO tags (id, name) VALUES ('t1', 'a'), ('t2', 'b')", [])
+            .expect("tags");
+        conn.execute(
+            "INSERT INTO book_tags (book_id, tag_id) VALUES ('b1', 't2'), ('b1', 't1'), ('b2', 't1')",
+            [],
+        )
+        .expect("book tags");
+
+        let books = list(&conn, &BookQuery::default()).expect("list");
+        let first = books.iter().find(|book| book.id == "b1").expect("b1");
+        assert_eq!(first.authors, ["甲", "乙"]);
+        assert_eq!(first.tags, ["a", "b"]);
+        let second = books.iter().find(|book| book.id == "b2").expect("b2");
+        assert_eq!(second.authors, ["乙"]);
+        assert_eq!(second.tags, ["a"]);
+    }
+
+    #[test]
     fn export_voice_round_trips_without_touching_metadata() {
         let conn = seed();
         add(&conn, "b1", "三体", &["刘慈欣"], "h1");
@@ -1615,24 +1637,13 @@ mod tests {
         assert_eq!(books[0].id, "b2");
     }
 
-    /// The two orders the shelf gained: by format and by size on disk.
-    ///
-    /// The fixture is built so the two disagree — the largest file is also the
-    /// last format alphabetically — because a fixture where both orders produce
-    /// the same sequence would pass with one of the two `ORDER BY` clauses
-    /// wrong, or with both pointing at the same column.
+    /// 文件大小排序按它命名的列排，而不是按书名或加入时间串列。
     #[test]
-    fn format_and_size_sorts_order_by_the_column_they_name() {
+    fn size_sort_orders_by_file_size() {
         let conn = seed();
         add_as(&conn, "b1", "最大的 txt", &[], "h1", BookFormat::Text, 9_000_000);
         add_as(&conn, "b2", "最小的 epub", &[], "h2", BookFormat::Epub, 900);
         add_as(&conn, "b3", "中间的 pdf", &[], "h3", BookFormat::Pdf, 50_000);
-
-        let by_format =
-            list(&conn, &BookQuery { sort: LibrarySort::FormatAsc, ..Default::default() })
-                .expect("list");
-        let ids: Vec<&str> = by_format.iter().map(|b| b.id.as_str()).collect();
-        assert_eq!(ids, ["b2", "b3", "b1"], "epub < pdf < txt");
 
         let by_size = list(&conn, &BookQuery { sort: LibrarySort::SizeDesc, ..Default::default() })
             .expect("list");
@@ -1640,19 +1651,18 @@ mod tests {
         assert_eq!(ids, ["b1", "b3", "b2"], "从大到小");
     }
 
-    /// Ties fall back to the title, so a group of same-format or same-size
-    /// books comes back in a readable order rather than SQLite's own.
+    /// Ties fall back to the title, so same-size books come back in a readable
+    /// order rather than SQLite's own.
     #[test]
-    fn the_new_sorts_break_ties_by_title() {
+    fn size_sort_breaks_ties_by_title() {
         let conn = seed();
         add_as(&conn, "b1", "Zebra", &[], "h1", BookFormat::Epub, 4096);
         add_as(&conn, "b2", "apple", &[], "h2", BookFormat::Epub, 4096);
 
-        for sort in [LibrarySort::FormatAsc, LibrarySort::SizeDesc] {
-            let books = list(&conn, &BookQuery { sort, ..Default::default() }).expect("list");
-            let ids: Vec<&str> = books.iter().map(|b| b.id.as_str()).collect();
-            assert_eq!(ids, ["b2", "b1"], "{sort:?} 同键时按书名");
-        }
+        let books = list(&conn, &BookQuery { sort: LibrarySort::SizeDesc, ..Default::default() })
+            .expect("list");
+        let ids: Vec<&str> = books.iter().map(|b| b.id.as_str()).collect();
+        assert_eq!(ids, ["b2", "b1"], "同尺寸时按书名");
     }
 
     /// 进度排序：进度高的在前，没读过的（进度相同）沉底并按阅读时间回退。

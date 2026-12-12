@@ -18,7 +18,7 @@ test("all routes render without console errors", async ({ page }) => {
   // Lazy route chunks: first navigation triggers the network fetch. The
   // outgoing page stays mounted for the cross-fade, and it carries a search
   // field of its own, so the assertion has to pick the incoming one.
-  await page.getByRole("link", { name: "搜索" }).click();
+  await page.getByRole("link", { name: "检索", exact: true }).click();
   await expect(page.getByPlaceholder("搜索正文").first()).toBeVisible();
 
   // The plugin page is the second lazy route that carries its own data hooks.

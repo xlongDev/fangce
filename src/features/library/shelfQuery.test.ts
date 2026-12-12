@@ -16,7 +16,7 @@ describe("buildBookQuery", () => {
     // The whole point of the fix: the shelf's sort dropdown stops being a
     // fake control. Readers who open it and pick 文件大小 get the order they
     // asked for; readers who never touch it keep the store default.
-    const picks = ["recentlyAdded", "titleAsc", "authorAsc", "formatAsc", "sizeDesc"] as const;
+    const picks = ["recentlyAdded", "titleAsc", "authorAsc", "sizeDesc"] as const;
     for (const sort of picks) {
       expect(buildBookQuery("recent", sort, "", null).sort).toBe(sort);
     }

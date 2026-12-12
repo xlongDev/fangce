@@ -265,6 +265,15 @@ export const commands = {
   /**  `annotation.list` — every highlight for a book, in reading order. */
   annotationList: (bookId: string, options?: InvokeOptions) =>
     __TAURI_INVOKE<Annotation_Serialize[]>("annotation_list", { bookId }, options),
+  /**
+   *  `annotation.list_all` — every highlight on the shelf in one read.
+   *
+   *  The notes page aggregates across books. Calling `annotation.list` once per
+   *  book made a shelf of N books cost N serial reads of one connection; this
+   *  scans the indexed table once and lets the page group by `bookId`.
+   */
+  annotationListAll: (options?: InvokeOptions) =>
+    __TAURI_INVOKE<Annotation_Serialize[]>("annotation_list_all", undefined, options),
   /**  `annotation.delete` — removes one highlight. */
   annotationDelete: (id: string, options?: InvokeOptions) =>
     __TAURI_INVOKE<null>("annotation_delete", { id }, options),
@@ -3656,7 +3665,6 @@ export type LibrarySort =
   | "titleAsc"
   | "authorAsc"
   | "oldestAdded"
-  | "formatAsc"
   | "sizeDesc";
 
 /**  Aggregate counts shown above the shelf. */

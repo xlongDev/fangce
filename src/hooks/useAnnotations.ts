@@ -1,7 +1,9 @@
-import { useMutation, useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useMemo } from "react";
+import { useMutation, useQuery, useQueryClient, type QueryClient } from "@tanstack/react-query";
 
 import { ipc, isDesktopRuntime } from "@/lib/ipc";
 import {
+  demoAnnotationAll,
   demoAnnotationDelete,
   demoAnnotationList,
   demoAnnotationNote,
@@ -12,6 +14,17 @@ import type { Annotation, AnnotationStyle, NewAnnotation } from "@/types/ipc";
 /** The cache key every annotation view shares. Exported so the notes page can
  *  aggregate across books without inventing a second key for the same rows. */
 export const annotationsKey = (bookId: string) => ["annotations", bookId];
+
+/**
+ * The notes page's one-call read of every highlight on the shelf.
+ *
+ * Per-book keys stay the source of truth for the reader and for writes; this
+ * is a separate, read-only aggregate. A shelf of N books used to cost N
+ * `annotation_list` round trips plus 2N AI reads. One scan answers the page,
+ * and writes refetch/invalidate it through the shared `["annotations"]`
+ * prefix (see the mutations below).
+ */
+export const ALL_ANNOTATIONS_KEY = ["annotations", "all"] as const;
 
 /**
  * Browser dev with `?demo=1` reads the sample store instead of the backend.
@@ -29,6 +42,12 @@ function listAnnotations(bookId: string): Promise<Annotation[]> {
   return ipc.annotationList(bookId);
 }
 
+/** Every highlight on the shelf, in one call. */
+function listAllAnnotations(): Promise<Annotation[]> {
+  if (demoMode) return Promise.resolve(demoAnnotationAll());
+  return ipc.annotationListAll();
+}
+
 /** Every highlight for a book, in reading order. */
 export function useAnnotations(bookId: string | null) {
   return useQuery({
@@ -42,46 +61,58 @@ export function useAnnotations(bookId: string | null) {
 /**
  * Every book's highlights at once — the notes page's read path.
  *
- * One query per book, on the very key `useAnnotations` uses, so the two views
- * share cache entries: a note written in the reader is already here when the
- * page comes back, with no refetch and no second copy of the data. That is the
- * whole reason this is a view over the reader's store rather than a store of
- * its own.
+ * One bulk read instead of one per book: a shelf of N books used to cost N
+ * `annotation_list` round trips (all serialised on the single DB connection),
+ * and each one built a query observer whose combine/render cost showed up on
+ * the main thread. One indexed scan answers the whole page now, and the flat
+ * rows are grouped by `bookId` here — in reading order, since the backend
+ * orders by (book_id, chapter_idx, start_char).
  *
- * The cost is one command per book. `annotation_list` is the only enumeration
- * the backend has — there is no cross-book listing, and no count to filter by
- * first — so a shelf of N books costs N indexed reads. They run concurrently
- * and each is cheap, so a few hundred books land in about one round trip; but
- * it is N queries, not one, and this is the shape that would change if a bulk
- * command ever lands.
+ * The reader keeps its per-book keys; writes patch both via the shared
+ * `["annotations"]` prefix, so a note edited in either view is current in the
+ * other. `bookIds` is no longer needed to ask the question — kept in the
+ * signature so the page's call site reads as "these books' highlights", and
+ * so an id that is not on the shelf can be ignored at grouping time.
  */
 export function useAnnotationsByBook(bookIds: readonly string[]) {
-  return useQueries({
-    queries: bookIds.map((id) => ({
-      queryKey: annotationsKey(id),
-      queryFn: () => listAnnotations(id),
-      staleTime: 30_000,
-    })),
-    // Folded here rather than in the page so the array index never leaks out:
-    // `useQueries` answers in the order it was asked, and a caller that has to
-    // remember that is a caller that will eventually get it wrong.
-    combine: (results) => {
-      const byBook = new Map<string, Annotation[]>();
-      results.forEach((result, index) => {
-        const id = bookIds[index];
-        if (id !== undefined) byBook.set(id, result.data ?? []);
-      });
-      // The read failure, folded the same way `loading` is: callers surface it
-      // through <QueryError> rather than each writing their own empty state.
-      const error = results.find((result) => result.isError)?.error;
-      return {
-        byBook,
-        loading: results.some((result) => result.isPending),
-        error,
-        refetch: () => results.forEach((result) => void result.refetch()),
-      };
-    },
+  const query = useQuery<Annotation[]>({
+    queryKey: ALL_ANNOTATIONS_KEY,
+    queryFn: listAllAnnotations,
+    staleTime: 30_000,
   });
+  // Memoised on the query's data and the ids' *contents*, not the returned
+  // object: grouping on every render would hand callers a fresh Map (and a
+  // fresh id list) each time, re-running their own memos and the AI prefetch.
+  // The joined token keeps the Map stable even if a caller passes a fresh
+  // array, and rebuilding the set from it keeps every read inside the deps.
+  const idToken = bookIds.join(",");
+  const byBook = useMemo(() => {
+    const grouped = new Map<string, Annotation[]>();
+    const allowed = idToken !== "" ? new Set(idToken.split(",")) : null;
+    for (const annotation of query.data ?? []) {
+      if (allowed !== null && !allowed.has(annotation.bookId)) continue;
+      const list = grouped.get(annotation.bookId);
+      if (list) list.push(annotation);
+      else grouped.set(annotation.bookId, [annotation]);
+    }
+    return grouped;
+  }, [query.data, idToken]);
+  return {
+    byBook,
+    loading: query.isPending,
+    error: query.error,
+    refetch: () => void query.refetch(),
+  };
+}
+
+/**
+ * Keeps the bulk aggregate in step with a per-book write. The mutation's own
+ * `setQueryData(annotationsKey(id), …)` handles the reader's view; this also
+ * patches the one-call cache the notes page reads, invalidating nothing — so
+ * typing a note does not refetch the whole shelf on each keystroke's save.
+ */
+function patchAllAnnotations(queryClient: QueryClient, patch: (old: Annotation[]) => Annotation[]) {
+  queryClient.setQueryData<Annotation[]>(ALL_ANNOTATIONS_KEY, (old) => (old ? patch(old) : old));
 }
 
 /** Creates a highlight and inserts it into the cached list in place. */
@@ -108,6 +139,7 @@ export function useCreateAnnotation(bookId: string | null) {
           (a, b) => a.chapterIdx - b.chapterIdx || a.startChar - b.startChar,
         ),
       );
+      patchAllAnnotations(queryClient, (old) => [...old, created]);
     },
   });
 }
@@ -134,6 +166,7 @@ export function useDeleteAnnotation(bookId: string | null) {
       queryClient.setQueryData<Annotation[]>(annotationsKey(bookId), (old = []) =>
         old.filter((annotation) => annotation.id !== id),
       );
+      patchAllAnnotations(queryClient, (old) => old.filter((annotation) => annotation.id !== id));
     },
   });
 }
@@ -190,6 +223,9 @@ export function useUpdateAnnotation(bookId: string | null) {
       queryClient.setQueryData<Annotation[]>(annotationsKey(bookId), (old = []) =>
         old.map((annotation) => (annotation.id === updated.id ? updated : annotation)),
       );
+      patchAllAnnotations(queryClient, (old) =>
+        old.map((annotation) => (annotation.id === updated.id ? updated : annotation)),
+      );
     },
   });
 }
@@ -215,6 +251,9 @@ export function useAnchorAnnotation(bookId: string | null) {
       queryClient.setQueryData<Annotation[]>(annotationsKey(bookId), (old = []) =>
         old.map((annotation) => (annotation.id === updated.id ? updated : annotation)),
       );
+      patchAllAnnotations(queryClient, (old) =>
+        old.map((annotation) => (annotation.id === updated.id ? updated : annotation)),
+      );
     },
   });
 }
@@ -236,6 +275,9 @@ export function useSetAnnotationNote(bookId: string | null) {
     onSuccess: (updated) => {
       if (!bookId || !updated) return;
       queryClient.setQueryData<Annotation[]>(annotationsKey(bookId), (old = []) =>
+        old.map((annotation) => (annotation.id === updated.id ? updated : annotation)),
+      );
+      patchAllAnnotations(queryClient, (old) =>
         old.map((annotation) => (annotation.id === updated.id ? updated : annotation)),
       );
     },

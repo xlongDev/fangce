@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 
 import type { BookSummary } from "@/types/ipc";
 
@@ -111,7 +111,15 @@ export function useShelfSelection({
       return next;
     });
 
-  const allSelected = list.length > 0 && list.every((b) => selected.has(b.id));
+  // Both walk the whole shelf, and the shelf re-renders on every window slide.
+  const allSelected = useMemo(
+    () => list.length > 0 && list.every((b) => selected.has(b.id)),
+    [list, selected],
+  );
+  const selectedBooks = useMemo(
+    () => list.filter((book) => selected.has(book.id)),
+    [list, selected],
+  );
   const toggleAll = () => setSelected(allSelected ? new Set() : new Set(list.map((b) => b.id)));
 
   return {
@@ -127,7 +135,7 @@ export function useShelfSelection({
     requestTags: () => onRequestTags(list.filter((book) => selected.has(book.id))),
     /** The selection as book rows, for surfaces that need titles (the tag
      *  sheet, the batch guide). */
-    selectedBooks: list.filter((book) => selected.has(book.id)),
+    selectedBooks,
     favorite: (favorite: boolean) => onFavorite([...selected], favorite),
     /** Back onto the shelf, and the selection goes with them: the rows they
      *  pointed at are no longer in this list. */

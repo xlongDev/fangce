@@ -112,11 +112,13 @@ export function NotesPage() {
   const books = useBooks(SHELF_QUERY);
   const bookIds = useMemo(() => (books.data ?? []).map((book) => book.id), [books.data]);
   const annotations = useAnnotationsByBook(bookIds);
-  // Both saved AI reads are fired here, in parallel with the annotation
-  // queries, instead of at the tail of the waterfall when BookSection mounts.
-  // Same keys as the hooks inside each card, so those paint straight from cache.
-  usePrefetchSavedAi(bookIds);
   const { byBook, error: notesError, refetch: retryNotes } = annotations;
+  // Only books that actually carry a highlight render a BookSection with the
+  // two saved-AI cards. Prefetching the whole shelf meant 2×N queries for a
+  // handful of marked books — and on desktop each is a serial IPC read. By the
+  // time a section mounts, these keys are already in flight or cached.
+  const notedIds = useMemo(() => [...byBook.keys()], [byBook]);
+  usePrefetchSavedAi(notedIds);
 
   // What the list is narrowed to, from the settings store: following a
   // highlight into its book unmounts this page, and a reader who narrows to

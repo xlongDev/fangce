@@ -40,9 +40,13 @@ const ITEMS: NavItem[] = [
   { to: "/tags", label: "标签", icon: Tag },
   { to: "/notes", label: "笔记", icon: Notebook },
   { to: "/stats", label: "统计", icon: ChartLine },
-  { to: "/search", label: "搜索", icon: MagnifyingGlass },
+  // 检索, not 全文检索: the rail's other rows are two characters, and the
+  // four-character one was the only row that read longer than its neighbours.
+  // The page keeps the full 全文检索 title — that is where 「全文」 earns its
+  // keep, separating body-text search from the shelf's 搜索书名或作者 box.
+  { to: "/search", label: "检索", icon: MagnifyingGlass },
   { to: "/plugins", label: "插件", icon: PuzzlePiece },
-  // Last, and after 搜索 rather than beside 书库: the bin is a place you go on
+  // Last, and after 检索 rather than beside 书库: the bin is a place you go on
   // purpose, not a shelf you browse. Nothing in this list is hidden when it is
   // empty — a 回收站 that appears only after a delete would be a menu that
   // moves under the cursor.

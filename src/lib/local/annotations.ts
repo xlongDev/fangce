@@ -18,6 +18,11 @@ export async function annotationList(bookId: string): Promise<Annotation[]> {
     .toSorted((a, b) => a.chapterIdx - b.chapterIdx || a.startChar - b.startChar);
 }
 
+/** Every highlight, for the notes page's one-call aggregation. */
+export async function annotationListAll(): Promise<Annotation[]> {
+  return db.all<Annotation>("annotations");
+}
+
 export async function annotationCreate(
   bookId: string,
   chapterIdx: number,

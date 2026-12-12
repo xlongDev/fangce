@@ -73,6 +73,7 @@ const LOCAL_COMMANDS = [
   "readerChapter",
   "readerSetProgress",
   "annotationList",
+  "annotationListAll",
   "annotationCreate",
   "annotationDelete",
   "annotationDeleteMany",

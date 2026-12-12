@@ -214,6 +214,29 @@ export function withDefaults<T extends object>(
   return { ...defaults, ...extra };
 }
 
+/**
+ * Sorts retired from the backend must not survive a reload: `BookQuery.sort`
+ * is deserialised by Rust serde, and an unknown variant fails the whole
+ * `book_list` call — the shelf opens empty instead of falling back. Remap a
+ * retired value to that shelf's shipping order. This is a value-level check
+ * because a stored payload is untyped JSON the TS union cannot see through.
+ */
+const RETIRED_SORTS = new Set<string>(["formatAsc"]);
+
+export function normalizeShelfViews(
+  stored: Partial<ShelfViews> | null | undefined,
+  defaults: ShelfViews,
+): ShelfViews {
+  const merged = withDefaults(stored, defaults);
+  for (const filter of Object.keys(defaults) as (keyof ShelfViews)[]) {
+    const view = merged[filter];
+    if (view && RETIRED_SORTS.has(view.sort)) {
+      merged[filter] = { ...view, sort: defaults[filter].sort };
+    }
+  }
+  return merged;
+}
+
 export const useSettings = create<SettingsState>()(
   persist(
     (set) => ({
@@ -270,7 +293,7 @@ export const useSettings = create<SettingsState>()(
           accent: normalizeAccent(stored.accent) ?? current.accent,
           // One level deeper for the three records: these are the places a new
           // key gets added, and the shallow spread above would leave it missing.
-          shelfViews: withDefaults(stored.shelfViews, current.shelfViews),
+          shelfViews: normalizeShelfViews(stored.shelfViews, current.shelfViews),
           notesView: withDefaults(stored.notesView, current.notesView),
           lookupSources: withDefaults(stored.lookupSources, current.lookupSources),
         };

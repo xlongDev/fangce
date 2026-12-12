@@ -148,3 +148,54 @@ test("a multi-author list card searches the name that was clicked", async ({ pag
 
   await expect(page.getByLabel("搜索书名或作者")).toHaveValue("乔治·威廉斯");
 });
+
+/**
+ * 出版社 is the one filter dimension that grows past a screenful. It starts
+ * folded at eight rows, a picked house below the fold stays visible so it can
+ * be turned off again, and expanding adds a field that narrows the chips in
+ * place. The name of the house below the fold is read from the DOM rather than
+ * written down: the tail order comes from `localeCompare("zh")`, which the two
+ * engines need not agree on.
+ */
+test("publisher chips fold, keep picks visible, and search when expanded", async ({ page }) => {
+  await page.goto("/?demo=1&books=24&publishers=1");
+  await expect(page.locator("[data-book-cover]").first()).toBeVisible();
+
+  await page.getByRole("button", { name: "筛选" }).click();
+  const panel = page.getByRole("menu", { name: "筛选书库" });
+  const section = panel.getByText("出版社", { exact: true }).locator("..");
+  const chips = section.getByRole("menuitemcheckbox");
+
+  // Closed: eight chips and a way out. No field until asked for.
+  await expect(chips).toHaveCount(8);
+  await expect(section.getByLabel("搜索出版社")).toHaveCount(0);
+  const expand = section.getByRole("menuitem", { name: /展开其余/ });
+  await expect(expand).toBeVisible();
+
+  await expand.click();
+  await expect(chips).toHaveCount(12);
+  const search = section.getByLabel("搜索出版社");
+  await expect(search).toBeVisible();
+
+  // The ninth chip is the first one the fold was hiding. Pick it, then fold
+  // again: it must still be there and still checked.
+  const names = (await chips.allTextContents()).map((text) => text.replace(/\d+$/, "").trim());
+  const foldedOut = names[8]!;
+  await search.fill(foldedOut);
+  await expect(chips).toHaveCount(1);
+  await chips.first().click();
+  await expect(chips.first()).toHaveAttribute("aria-checked", "true");
+
+  await section.getByRole("menuitem", { name: "收起" }).click();
+  await expect(section.getByLabel("搜索出版社")).toHaveCount(0);
+  await expect(chips).toHaveCount(9);
+  const kept = section.getByRole("menuitemcheckbox", { name: new RegExp(foldedOut) });
+  await expect(kept).toBeVisible();
+  await expect(kept).toHaveAttribute("aria-checked", "true");
+
+  // An empty search says so instead of looking like the shelf lost its houses.
+  await section.getByRole("menuitem", { name: /展开其余/ }).click();
+  await section.getByLabel("搜索出版社").fill("没有这家出版社");
+  await expect(chips).toHaveCount(0);
+  await expect(section.getByText("没有匹配的出版社")).toBeVisible();
+});

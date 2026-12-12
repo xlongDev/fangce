@@ -1,7 +1,13 @@
 import { beforeEach, describe, expect, it } from "vitest";
 
 import { useCommandStore } from "@/stores/commands";
-import { accentHex, DEFAULT_SETTINGS, useSettings, withDefaults } from "@/stores/settings";
+import {
+  accentHex,
+  DEFAULT_SETTINGS,
+  normalizeShelfViews,
+  useSettings,
+  withDefaults,
+} from "@/stores/settings";
 import type { Command } from "@/lib/commands";
 
 const alpha: Command = { id: "a", title: "A", group: "g", run: () => {} };
@@ -167,5 +173,40 @@ describe("withDefaults", () => {
       DEFAULT_SETTINGS.shelfViews,
     );
     expect(withDefaults(null, DEFAULT_SETTINGS.shelfViews)).toEqual(DEFAULT_SETTINGS.shelfViews);
+  });
+});
+
+describe("normalizeShelfViews", () => {
+  it("maps a stored formatAsc back to that shelf's shipping order", () => {
+    // formatAsc was removed from LibrarySort; Rust serde rejects the unknown
+    // variant and the whole book_list call fails. A payload written while the
+    // order still existed must reload into a working shelf.
+    const stored = {
+      all: {
+        ...DEFAULT_SETTINGS.shelfViews.all,
+        sort: "formatAsc" as unknown as typeof DEFAULT_SETTINGS.shelfViews.all.sort,
+      },
+      recent: {
+        ...DEFAULT_SETTINGS.shelfViews.recent,
+        sort: "formatAsc" as unknown as typeof DEFAULT_SETTINGS.shelfViews.recent.sort,
+      },
+    };
+    const merged = normalizeShelfViews(stored, DEFAULT_SETTINGS.shelfViews);
+    expect(merged.all.sort).toBe(DEFAULT_SETTINGS.shelfViews.all.sort);
+    expect(merged.recent.sort).toBe(DEFAULT_SETTINGS.shelfViews.recent.sort);
+  });
+
+  it("leaves a live sort and the other shelf keys alone", () => {
+    const stored = {
+      all: { ...DEFAULT_SETTINGS.shelfViews.all, sort: "titleAsc" as const },
+      favorites: {
+        ...DEFAULT_SETTINGS.shelfViews.favorites,
+        sort: "sizeDesc" as unknown as typeof DEFAULT_SETTINGS.shelfViews.favorites.sort,
+      },
+    };
+    const merged = normalizeShelfViews(stored, DEFAULT_SETTINGS.shelfViews);
+    expect(merged.all.sort).toBe("titleAsc");
+    expect(merged.favorites.sort).toBe("sizeDesc");
+    expect(merged.trash).toEqual(DEFAULT_SETTINGS.shelfViews.trash);
   });
 });

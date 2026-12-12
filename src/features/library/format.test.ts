@@ -131,7 +131,6 @@ describe("sortOptions", () => {
       "progressDesc",
       "titleAsc",
       "authorAsc",
-      "formatAsc",
       "sizeDesc",
     ]);
   });

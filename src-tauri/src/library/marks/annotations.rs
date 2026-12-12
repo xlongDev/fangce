@@ -220,6 +220,21 @@ pub fn list(conn: &Connection, book_id: &str) -> AppResult<Vec<Annotation>> {
     Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
 }
 
+/// Every highlight on the shelf, ordered by book then reading position.
+///
+/// The notes page is a view over all books. Asking `list` once per book meant
+/// N round trips and N acquisitions of the single DB connection for a page
+/// that usually shows a handful of marked books. One scan of the
+/// `(book_id, chapter_idx, start_char)` index answers the whole page; each row
+/// carries its `book_id`, so the caller groups them without a second read.
+pub fn list_all(conn: &Connection) -> AppResult<Vec<Annotation>> {
+    let sql =
+        format!("SELECT {COLUMNS} FROM annotations ORDER BY book_id, chapter_idx, start_char");
+    let mut stmt = conn.prepare(&sql)?;
+    let rows = stmt.query_map([], from_row)?;
+    Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
+}
+
 /// Deletes one highlight; `NotFound` when it does not exist.
 ///
 /// The row goes for real — every local query stays free of a "not deleted"
@@ -451,6 +466,28 @@ mod tests {
         assert_eq!(all.len(), 2);
         assert_eq!(all[0].chapter_idx, 0);
         assert_eq!(all[1].chapter_idx, 1, "按章节与位置排序");
+    }
+
+    /// The notes page's one-call read: every book's rows in one scan, in book
+    /// then reading order, each still carrying its own `bookId` for grouping.
+    #[test]
+    fn list_all_returns_every_book_in_book_then_reading_order() {
+        let conn = seed();
+        conn.execute(
+            "INSERT INTO books (id, title, sort_title, format, content_hash, file_path, file_size, \
+             added_at, updated_at) VALUES ('a', 'A', 'a', 'txt', 'ha', 'pa', 1, 1, 1)",
+            [],
+        )
+        .expect("insert second book");
+        let b_later = create(&conn, "b", 1, 0, 3, "b later", None, None, None).expect("create");
+        let a = create(&conn, "a", 0, 0, 3, "a first", None, None, None).expect("create");
+        let b_first = create(&conn, "b", 0, 0, 3, "b first", None, None, None).expect("create");
+
+        let all = list_all(&conn).expect("list_all");
+        let ids: Vec<_> = all.iter().map(|row| row.id.as_str()).collect();
+        assert_eq!(ids, vec![a.id.as_str(), b_first.id.as_str(), b_later.id.as_str()]);
+        assert_eq!(all[0].book_id, "a");
+        assert!(all[1..].iter().all(|row| row.book_id == "b"));
     }
 
     /// The batch the notes page's selection mode needs: one transaction, one

@@ -1,7 +1,8 @@
-import type { ReactNode } from "react";
-import { Funnel } from "@phosphor-icons/react";
+import { useState, type ReactNode } from "react";
+import { CaretDown, Funnel } from "@phosphor-icons/react";
 
 import { GlassButton } from "@/components/glass/button";
+import { GlassInput } from "@/components/glass/input";
 import { GlassMenu } from "@/components/glass/menu";
 import { CHIP, CHIP_IDLE, CHIP_ON } from "@/features/library/chip";
 import {
@@ -37,11 +38,30 @@ const COVER_LABELS: Record<"has" | "none", string> = {
   none: "无封面",
 };
 
-function Section({ title, children }: { title: string; children: ReactNode }) {
+/** How many publisher chips the closed section shows. Eight is about two
+ *  wrapped rows in this panel — enough to read at a glance, short enough that
+ *  the sections below it stay in the same scroll view. */
+const COLLAPSED_PUBLISHERS = 8;
+
+function Section({
+  title,
+  children,
+  before,
+  after,
+}: {
+  title: string;
+  children: ReactNode;
+  /** Outside the wrapping chip row, so a full-width field or a note is not
+   *  itself laid out as a chip. */
+  before?: ReactNode;
+  after?: ReactNode;
+}) {
   return (
     <div className="px-1 py-1.5">
       <p className="text-text-3 mb-1 text-[11px]">{title}</p>
+      {before}
       <div className="flex flex-wrap gap-1">{children}</div>
+      {after}
     </div>
   );
 }
@@ -101,6 +121,11 @@ export function ShelfFilterMenu({
   facets: LibraryFacets | undefined;
 }) {
   const active = activeFilterCount(filters);
+  // Local to the open panel: GlassMenu unmounts its children on close, so a
+  // reopened panel starts folded with an empty field. No persistence to litter
+  // the shelf's filter state with a view preference.
+  const [publishersOpen, setPublishersOpen] = useState(false);
+  const [publisherSearch, setPublisherSearch] = useState("");
   const toggleFormat = (format: BookFormat) =>
     onChange({ ...filters, formats: toggleValue(filters.formats, format) });
   const togglePublisher = (value: string) =>
@@ -112,6 +137,25 @@ export function ShelfFilterMenu({
     const folded = filters.languages.map(foldLanguage);
     onChange({ ...filters, languages: toggleValue(folded, foldLanguage(value)) });
   };
+
+  const publishers = facets?.publishers ?? [];
+  const publisherQuery = publisherSearch.trim().toLocaleLowerCase();
+  const matches = publisherQuery
+    ? publishers.filter((facet) => facet.value.toLocaleLowerCase().includes(publisherQuery))
+    : publishers;
+  // The fold keeps the first eight by count — the same order the backend sent.
+  // A selected house below the fold still shows: a chip you picked and then
+  // could not see again would be one you could not turn off.
+  const visiblePublishers =
+    publishersOpen || publisherQuery !== ""
+      ? matches
+      : [
+          ...publishers.slice(0, COLLAPSED_PUBLISHERS),
+          ...publishers
+            .slice(COLLAPSED_PUBLISHERS)
+            .filter((facet) => filters.publishers.includes(facet.value)),
+        ];
+  const hiddenCount = publishers.length - COLLAPSED_PUBLISHERS;
 
   return (
     <GlassMenu
@@ -185,7 +229,7 @@ export function ShelfFilterMenu({
           ))}
         </Section>
 
-        <Section title="标签">
+        <Section title="标记状态">
           <OptionChip
             on={filters.untagged}
             count={facets?.untaggedCount}
@@ -211,8 +255,54 @@ export function ShelfFilterMenu({
         )}
 
         {(facets?.publishers.length ?? 0) > 0 && (
-          <Section title="出版社">
-            {facets?.publishers.map((facet) => (
+          <Section
+            title="出版社"
+            before={
+              publishersOpen ? (
+                <GlassInput
+                  aria-label="搜索出版社"
+                  placeholder="搜索出版社"
+                  value={publisherSearch}
+                  onChange={(event) => setPublisherSearch(event.target.value)}
+                  className="mb-1 h-7 text-xs"
+                />
+              ) : undefined
+            }
+            after={
+              <>
+                {publisherQuery !== "" && matches.length === 0 && (
+                  <p className="text-text-3 px-1 py-1 text-[11px]">没有匹配的出版社</p>
+                )}
+                {hiddenCount > 0 && (
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => {
+                      setPublishersOpen((open) => !open);
+                      setPublisherSearch("");
+                    }}
+                    className="press focus-visible:focus-ring text-text-2 hover:text-text-1 mt-1 flex items-center gap-1 rounded-md px-1 py-0.5 text-[11px]"
+                  >
+                    {/* Single glyph that turns: one 11px icon rotating 180° carries
+                        the open/closed state. Swapping two different glyphs made the
+                        direction read as a label change rather than a hinge, and a
+                        CSS transition on transform costs no glass repaint — the
+                        panel below still has to relayout, so animating its height
+                        would rasterise every chip on every frame. */}
+                    <CaretDown
+                      size={11}
+                      className={cn(
+                        "shrink-0 transition-transform duration-200 ease-out motion-reduce:transition-none",
+                        publishersOpen && "rotate-180",
+                      )}
+                    />
+                    {publishersOpen ? "收起" : `展开其余 ${hiddenCount} 家`}
+                  </button>
+                )}
+              </>
+            }
+          >
+            {visiblePublishers.map((facet) => (
               <OptionChip
                 key={facet.value}
                 on={filters.publishers.includes(facet.value)}

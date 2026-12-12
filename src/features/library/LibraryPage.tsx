@@ -381,7 +381,12 @@ export function LibraryPage({ filter }: { filter: LibraryFilter }) {
   const { cards, sections } = useMemo(() => shelfSections(list, group), [list, group]);
   const shelfLayout = useSettings((s) => s.shelfLayout);
   const setShelfLayout = useSettings((s) => s.setShelfLayout);
-  const continueReading = filter === "all" ? pickContinueReading(list) : undefined;
+  // Window and selection changes re-render the shelf; finding the most recent
+  // book is a whole-shelf scan, so it belongs to the list, not to every frame.
+  const continueReading = useMemo(
+    () => (filter === "all" ? pickContinueReading(list) : undefined),
+    [filter, list],
+  );
 
   /**
    * Only the lines the viewport can reach are rendered (see `useShelfWindow`);

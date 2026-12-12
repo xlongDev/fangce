@@ -36,7 +36,6 @@ export const sortOptions: { value: LibrarySort; label: string; desc: boolean }[]
   { value: "progressDesc", label: "阅读进度", desc: true },
   { value: "titleAsc", label: "书名", desc: false },
   { value: "authorAsc", label: "作者", desc: false },
-  { value: "formatAsc", label: "文件格式", desc: false },
   { value: "sizeDesc", label: "文件大小", desc: true },
 ];
 

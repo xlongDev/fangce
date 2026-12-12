@@ -83,6 +83,17 @@ pub fn annotation_list(state: State<'_, AppState>, book_id: String) -> AppResult
     state.library.with(|conn| annotations::list(conn, &book_id))
 }
 
+/// `annotation.list_all` — every highlight on the shelf in one read.
+///
+/// The notes page aggregates across books. Calling `annotation.list` once per
+/// book made a shelf of N books cost N serial reads of one connection; this
+/// scans the indexed table once and lets the page group by `bookId`.
+#[tauri::command]
+#[specta::specta]
+pub fn annotation_list_all(state: State<'_, AppState>) -> AppResult<Vec<Annotation>> {
+    state.library.with(annotations::list_all)
+}
+
 /// `annotation.delete` — removes one highlight.
 #[tauri::command]
 #[specta::specta]
