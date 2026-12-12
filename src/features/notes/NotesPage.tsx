@@ -47,7 +47,7 @@ import { AiSpeechText } from "@/components/common/AiSpeechText";
 import { PageHeader } from "@/components/layout/PageHeader";
 import { NoteCell } from "@/features/reader/AnnotationNote";
 import { AiNoteDialog } from "@/features/notes/AiNoteDialog";
-import { useSaveRecap, useSavedRecap } from "@/hooks/useAiNotes";
+import { usePrefetchSavedAi, useSaveRecap, useSavedRecap } from "@/hooks/useAiNotes";
 import { StructuredNotesCard } from "@/features/notes/StructuredNotesCard";
 import { FOLD_MS, useFoldHeight } from "@/features/notes/useFoldHeight";
 import { FoldToggle } from "@/features/notes/FoldToggle";
@@ -112,6 +112,10 @@ export function NotesPage() {
   const books = useBooks(SHELF_QUERY);
   const bookIds = useMemo(() => (books.data ?? []).map((book) => book.id), [books.data]);
   const annotations = useAnnotationsByBook(bookIds);
+  // Both saved AI reads are fired here, in parallel with the annotation
+  // queries, instead of at the tail of the waterfall when BookSection mounts.
+  // Same keys as the hooks inside each card, so those paint straight from cache.
+  usePrefetchSavedAi(bookIds);
   const { byBook, error: notesError, refetch: retryNotes } = annotations;
 
   // What the list is narrowed to, from the settings store: following a

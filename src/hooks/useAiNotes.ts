@@ -1,4 +1,10 @@
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import {
+  queryOptions,
+  useMutation,
+  useQueries,
+  useQuery,
+  useQueryClient,
+} from "@tanstack/react-query";
 
 import { demoEnabled, demoNoteDraftApply, demoNoteDraftOne, demoNoteDrafts } from "@/lib/demo";
 import { ipc, isDesktopRuntime } from "@/lib/ipc";
@@ -35,24 +41,55 @@ export function useApplyNoteDrafts() {
   });
 }
 
-/** The review this reader saved for one book, if any. Desktop only: the
- *  browser build has no settings table and never calls into Tauri. */
-export function useSavedRecap(bookId: string) {
-  return useQuery<string | null>({
+/** Both saved reads are tiny single-row SELECTs. The slow part of opening the
+ *  notes page was never the read — it was that these two queries only started
+ *  once the book group mounted, at the tail of books → annotations → groups.
+ *
+ *  Two things make them instant now, and both live here so the keys and
+ *  queryFns cannot drift between the prefetch and the reader:
+ *   1. a shared `queryOptions` factory, used by both the hook and the warm-up;
+ *   2. a `staleTime`: saves invalidate these keys explicitly, so between saves
+ *      the cached copy is authoritative — no need to re-ask on every page visit.
+ */
+const SAVED_STALE = 5 * 60_000;
+
+export const savedRecapOptions = (bookId: string) =>
+  queryOptions<string | null>({
     queryKey: ["ai", "recap", bookId],
     queryFn: () => (isDesktopRuntime ? ipc.notesRecapGet(bookId) : Promise.resolve(null)),
     enabled: isDesktopRuntime && bookId !== "",
+    staleTime: SAVED_STALE,
   });
+
+export const savedStructuredOptions = (bookId: string) =>
+  queryOptions<string | null>({
+    queryKey: ["ai", "structured", bookId],
+    queryFn: () => (isDesktopRuntime ? ipc.notesStructuredGet(bookId) : Promise.resolve(null)),
+    enabled: isDesktopRuntime && bookId !== "",
+    staleTime: SAVED_STALE,
+  });
+
+/** The review this reader saved for one book, if any. Desktop only: the
+ *  browser build has no settings table and never calls into Tauri. */
+export function useSavedRecap(bookId: string) {
+  return useQuery(savedRecapOptions(bookId));
 }
 
 /** The last complete sectioned notes for one book. Separate from the saved
  *  one-paragraph review: the backend writes this on completion, and the export
  *  switch decides whether it leaves the app. */
 export function useSavedStructured(bookId: string) {
-  return useQuery<string | null>({
-    queryKey: ["ai", "structured", bookId],
-    queryFn: () => (isDesktopRuntime ? ipc.notesStructuredGet(bookId) : Promise.resolve(null)),
-    enabled: isDesktopRuntime && bookId !== "",
+  return useQuery(savedStructuredOptions(bookId));
+}
+
+/** Fires both saved reads for every visible book the moment the shelf arrives,
+ *  alongside the annotation queries — not after them. By the time a BookSection
+ *  mounts, the exact same keys are already in flight or cached, so the two AI
+ *  cards paint from cache instead of adding a serial round-trip at the end of
+ *  the waterfall. Returns nothing: the hooks below read the shared cache. */
+export function usePrefetchSavedAi(bookIds: readonly string[]) {
+  useQueries({
+    queries: bookIds.flatMap((id) => [savedRecapOptions(id), savedStructuredOptions(id)]),
   });
 }
 
