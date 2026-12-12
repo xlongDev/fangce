@@ -34,7 +34,6 @@ import { isDesktopRuntime, ipc } from "@/lib/ipc";
 import { demoEnabled } from "@/lib/demo";
 import { useFillRun } from "@/stores/fillRun";
 import { useGuideBatch } from "@/stores/guideBatch";
-import { useTagRun } from "@/stores/tagRun";
 import { useAudiobookRun } from "@/stores/audiobookRun";
 import { BatchFillDialog } from "@/features/library/BatchFillDialog";
 import { AiTagDialog } from "@/features/library/AiTagDialog";
@@ -49,10 +48,6 @@ import type { AudiobookBatchTarget } from "@/features/library/AudiobookBatchDial
 const AudiobookBatchDialog = lazy(async () => {
   const module = await import("./AudiobookBatchDialog");
   return { default: module.AudiobookBatchDialog };
-});
-const AudiobookBatchSheet = lazy(async () => {
-  const module = await import("./AudiobookBatchDialog");
-  return { default: module.AudiobookBatchSheet };
 });
 
 type BatchDensity = "full" | "compact" | "tight";
@@ -157,10 +152,6 @@ export function ShelfBatchBar({
   const { choose: chooseExportPath, error: exportPathError } = useSavePath();
   /** 整架补全的进度。名字避开下面导读批处理那个 `run`。 */
   const fillRun = useFillRun();
-  /** 后台打标签跑完后，胶囊上的「审阅」把对话框打开。ids 用跑批时冻结的那批。
-   *  打开标志住 store，跨组件又不碰 effect 里的 setState。 */
-  const reviewSheetOpen = useTagRun((s) => s.reviewSheetOpen);
-  const reviewIds = useTagRun((s) => s.review?.ids);
   const audiobookStopping = useAudiobookRun(
     (s) => s.batch?.status === "stopping" || (s.run?.status === "stopping" && s.batch === null),
   );
@@ -680,33 +671,17 @@ export function ShelfBatchBar({
         </div>
       </GlassDialog>
 
-      {/* The shell pill can reopen this dialog from any page; it navigates to
-          the shelf first, because this is where the dialog is mounted. */}
+      {/* 书架上的「启动」入口：选中书后带 ids 打开。胶囊的「返回界面」重开
+          走 AppShell 上的全局 sheet（FillRunSheet / TagReviewSheet / AudiobookBatchSheet），
+          不依赖书架挂载，读者在任何页面都能就地看进度。 */}
       <BatchFillDialog
-        open={fillIds !== null || fillRun.sheetOpen}
+        open={fillIds !== null}
         ids={fillIds ?? []}
-        onClose={() => {
-          setFillIds(null);
-          useFillRun.getState().closeSheet();
-        }}
+        onClose={() => setFillIds(null)}
       />
 
-      <AiTagDialog
-        open={tagIds !== null || reviewSheetOpen}
-        ids={tagIds ?? reviewIds ?? []}
-        onClose={() => {
-          setTagIds(null);
-          useTagRun.getState().closeReviewSheet();
-        }}
-      />
+      <AiTagDialog open={tagIds !== null} ids={tagIds ?? []} onClose={() => setTagIds(null)} />
 
-      {/* Reopened from the shell pill's 「查看详情」. Mounted at the shelf root —
-          not inside the selection bar — so manage mode need not be active.
-          Stays lazy: the sheet itself returns null until batchSheetOpen, and
-          subscribing here would drag the whole run store into the first paint. */}
-      <Suspense fallback={null}>
-        <AudiobookBatchSheet />
-      </Suspense>
       <Suspense fallback={null}>
         <AudiobookBatchDialog
           open={audiobookIds !== null}

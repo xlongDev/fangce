@@ -5,7 +5,6 @@ import { CaretRight, MagicWand } from "@phosphor-icons/react";
 
 import { GlassButton } from "@/components/glass/button";
 import { OverlayPortal } from "@/components/glass/overlay";
-import { navigateTo } from "@/features/command/registerCoreCommands";
 import {
   runPillBottom,
   RUN_PILL_MAX_WIDTH,
@@ -46,9 +45,8 @@ function describe(state: FillRun): string {
   return extra ? `${head}：${counts}，${extra}。` : `${head}：${counts}。`;
 }
 
-// 同 TagRunPill：对话框挂在书架页，后台跑时读者可能在任何页面。
+// 详情层挂在 shell 全局层（见 AppShell），就地开，不必先跳书架。
 function openSheet() {
-  navigateTo("/");
   useFillRun.getState().openSheet();
 }
 

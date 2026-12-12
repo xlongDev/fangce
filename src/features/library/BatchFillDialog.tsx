@@ -819,3 +819,14 @@ export function preview(fill: Fill): string {
   if (fill.field === "description") return `将填入（${fill.to.length} 字）`;
   return fill.to.length > 32 ? `${fill.to.slice(0, 32)}…` : fill.to;
 }
+
+/**
+ * 胶囊「返回界面」的重开入口，挂在 shell 全局层（见 AppShell）。和书架上的
+ * 启动对话框是两个实例：这里 ids 为空，进度与结果全从 run store 读。
+ */
+export function FillRunSheet() {
+  const open = useFillRun((s) => s.sheetOpen);
+  return (
+    <BatchFillDialog open={open} ids={[]} onClose={() => useFillRun.getState().closeSheet()} />
+  );
+}

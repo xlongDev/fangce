@@ -135,14 +135,14 @@ describe("整架补全的常驻胶囊", () => {
     expect(screen.getByRole("button", { name: "折叠补全进度" })).toBeTruthy();
   });
 
-  it("返回界面先回书架，再打开完整补全界面", async () => {
+  it("返回界面就地打开完整补全界面，不跳书架", async () => {
     act(() => {
       useFillRun.setState({ running: true, total: 10, done: 4 });
     });
     show();
 
     await userEvent.click(screen.getByRole("button", { name: "返回界面" }));
-    expect(navigateTo).toHaveBeenCalledWith("/");
+    expect(navigateTo).not.toHaveBeenCalled();
     expect(useFillRun.getState().sheetOpen).toBe(true);
     expect(useFillRun.getState().background).toBe(false);
   });

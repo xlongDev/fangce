@@ -74,8 +74,8 @@ describe("批量打标签的常驻胶囊", () => {
     expect(screen.getByText("生成建议中")).toBeTruthy();
     await userEvent.click(screen.getByRole("button", { name: "返回界面" }));
     expect(useTagRun.getState().reviewSheetOpen).toBe(true);
-    // 对话框只挂书架页：必须先回书架再开窗，否则按钮点了没反应。
-    expect(navigateTo).toHaveBeenCalledWith("/");
+    // 详情层已挂 shell 全局：就地开，不把读者从当前页踢回书架。
+    expect(navigateTo).not.toHaveBeenCalled();
     // 进度又有了落脚处，右下角这条该让位（同 fillRun 的 openSheet）。
     // 只验 store 标志：退场动画期间 AnimatePresence 仍挂着 DOM。
     expect(useTagRun.getState().background).toBe(false);

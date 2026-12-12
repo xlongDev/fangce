@@ -18,9 +18,8 @@ import {
 import { useAudiobookRun } from "@/stores/audiobookRun";
 import { showToast } from "@/stores/toasts";
 
-/** Batch details live on the shelf, so the pill only has to navigate there. */
+/** 详情层挂在 shell 全局层（见 AppShell），就地开，不必先跳书架。 */
 function openBatchSheet() {
-  navigateTo("/");
   useAudiobookRun.getState().openBatchSheet();
 }
 

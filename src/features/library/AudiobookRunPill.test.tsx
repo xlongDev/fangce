@@ -390,7 +390,7 @@ describe("有声书导出的常驻胶囊", () => {
     expect(screen.getByRole("button", { name: "继续" })).toBeTruthy();
   });
 
-  it("批量结束保留胶囊，显示逐本结果并能回书架查看详情", async () => {
+  it("批量结束保留胶囊，显示逐本结果并能就地查看详情", async () => {
     batchFinished();
     render(<AudiobookRunPill />);
 
@@ -400,7 +400,8 @@ describe("有声书导出的常驻胶囊", () => {
     expect(screen.getByText(/合计 4.0 MB/)).toBeTruthy();
 
     await userEvent.click(screen.getByRole("button", { name: "查看详情" }));
-    expect(navigateTo).toHaveBeenCalledWith("/");
+    // 详情层已挂 shell 全局：就地开，不把读者从当前页踢回书架。
+    expect(navigateTo).not.toHaveBeenCalled();
     expect(useAudiobookRun.getState().batchSheetOpen).toBe(true);
   });
 

@@ -15,7 +15,7 @@ vi.mock("@/lib/ipc", () => ({
 }));
 vi.mock("@/lib/demo", () => ({ demoEnabled: () => false, demoProposals: () => [] }));
 
-import { BatchFillDialog } from "@/features/library/BatchFillDialog";
+import { BatchFillDialog, FillRunSheet } from "@/features/library/BatchFillDialog";
 import { ipc } from "@/lib/ipc";
 import { useFillRun } from "@/stores/fillRun";
 import { useToasts } from "@/stores/toasts";
@@ -208,5 +208,22 @@ describe("补全弹窗里的改书名开关", () => {
     await userEvent.click(screen.getByRole("button", { name: "补全 1 本" }));
     await waitFor(() => expect(ipc.metadataApply).toHaveBeenCalledTimes(1));
     expect(ipc.metadataApplyTitles).not.toHaveBeenCalled();
+  });
+});
+
+/** 「返回界面」的全局重开层：标志置真即就地打开，不必先回书架。 */
+describe("FillRunSheet", () => {
+  it("sheetOpen 置真时独立打开对话框，关闭时把标志交还", async () => {
+    useFillRun.setState({ sheetOpen: true, running: false, total: 10, done: 10 });
+    render(
+      <QueryClientProvider client={new QueryClient()}>
+        <FillRunSheet />
+      </QueryClientProvider>,
+    );
+
+    expect(screen.getByText("整架补全")).toBeTruthy();
+    expect(screen.getByText("10 / 10")).toBeTruthy();
+    await userEvent.click(screen.getByRole("button", { name: "关闭" }));
+    expect(useFillRun.getState().sheetOpen).toBe(false);
   });
 });

@@ -44,6 +44,24 @@ const AudiobookRunPill = lazy(() =>
     default: module.AudiobookRunPill,
   })),
 );
+// 三条后台任务的「返回界面 / 查看详情」详情层挂在 shell：进度跨页面继续，
+// 读者在任何页面都能就地打开，不必先跳回书架。三个 sheet 只在 store 标志
+// 置真时才渲染内容，lazy 不拖首屏。
+const FillRunSheet = lazy(() =>
+  import("@/features/library/BatchFillDialog").then((module) => ({
+    default: module.FillRunSheet,
+  })),
+);
+const TagReviewSheet = lazy(() =>
+  import("@/features/library/AiTagDialog").then((module) => ({
+    default: module.TagReviewSheet,
+  })),
+);
+const AudiobookBatchSheet = lazy(() =>
+  import("@/features/library/AudiobookBatchDialog").then((module) => ({
+    default: module.AudiobookBatchSheet,
+  })),
+);
 import { registerCoreCommands, useNavigationBridge } from "@/features/command/registerCoreCommands";
 import { DURATION, EASE_OUT } from "@/lib/motion";
 
@@ -498,6 +516,12 @@ export function AppShell() {
         {/* 全书有声书导出同理：对话框可以关，合成继续，进度留在 shell。 */}
         <Suspense fallback={null}>
           <AudiobookRunPill />
+        </Suspense>
+        {/* 三条 run 的详情层：胶囊的「返回界面 / 查看详情」就地打开，不跳书架。 */}
+        <Suspense fallback={null}>
+          <FillRunSheet />
+          <TagReviewSheet />
+          <AudiobookBatchSheet />
         </Suspense>
       </div>
     </TtsHost>

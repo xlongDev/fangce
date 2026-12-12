@@ -5,7 +5,6 @@ import { CaretRight, Tag } from "@phosphor-icons/react";
 
 import { GlassButton } from "@/components/glass/button";
 import { OverlayPortal } from "@/components/glass/overlay";
-import { navigateTo } from "@/features/command/registerCoreCommands";
 import {
   runPillBottom,
   RUN_PILL_MAX_WIDTH,
@@ -85,10 +84,8 @@ export function TagRunPill() {
   const visible = background && (showWrite || showReview);
   const slot = useRunPillSlot("tag", visible);
 
-  // 「返回界面」要先回书架：对话框挂在 ShelfBatchBar（书架页），后台跑时
-  // 读者可能已在阅读器或设置页。只置 reviewSheetOpen 不导航，对话框没挂载。
+  // 详情层挂在 shell 全局层（见 AppShell），就地开，不必先跳书架。
   const openReviewSheet = () => {
-    navigateTo("/");
     requestReview();
   };
 

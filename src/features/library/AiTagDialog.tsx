@@ -689,3 +689,19 @@ export function AiTagDialog({
     </GlassDialog>
   );
 }
+
+/**
+ * 胶囊「返回界面」的重开入口，挂在 shell 全局层（见 AppShell）。ids 从跑批
+ * 时冻结的 review 读，不依赖书架的选择状态；关闭时交还胶囊。
+ */
+export function TagReviewSheet() {
+  const open = useTagRun((s) => s.reviewSheetOpen);
+  const ids = useTagRun((s) => s.review?.ids);
+  return (
+    <AiTagDialog
+      open={open}
+      ids={ids ?? []}
+      onClose={() => useTagRun.getState().closeReviewSheet()}
+    />
+  );
+}
