@@ -81,7 +81,7 @@ test("a catalogue font installs, renders in a book, and uninstalls", async ({ pa
 
   await install.click();
   await expect(
-    page.getByText("「思源宋体 / Noto Serif SC」已安装，可以在阅读器的「字体」里选用。"),
+    page.getByText("「思源宋体 / Noto Serif SC」已安装，可在阅读器的「字体」中选用。"),
   ).toBeVisible({
     timeout: 15_000,
   });

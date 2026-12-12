@@ -68,7 +68,7 @@ async function rebind(page: Page, title: string, key: string): Promise<void> {
   await row(page, title)
     .getByRole("button", { name: `修改 ${title} 的按键` })
     .click();
-  await expect(page.getByText("按下新键…")).toBeVisible();
+  await expect(page.getByText("请按下新按键…")).toBeVisible();
   await page.keyboard.press(key);
   await page.waitForTimeout(200);
 }
@@ -110,14 +110,14 @@ test("the recorder takes the press it is given, not the one that would run a com
 test("Escape leaves the recorder without binding anything", async ({ page }) => {
   await openKeymap(page);
   await row(page, "向右翻页").getByRole("button", { name: "修改 向右翻页 的按键" }).click();
-  await expect(page.getByText("按下新键…")).toBeVisible();
+  await expect(page.getByText("请按下新按键…")).toBeVisible();
 
   // Escape is the way out, so it cannot also be a binding — a key the reader
   // could not cancel out of would be worse than one they cannot make.
   await page.keyboard.press("Escape");
   await page.waitForTimeout(200);
 
-  await expect(page.getByText("按下新键…")).toHaveCount(0);
+  await expect(page.getByText("请按下新按键…")).toHaveCount(0);
   expect(await badges(page, "向右翻页"), "取消之后还是原来的键").toEqual(["→"]);
 });
 
@@ -155,8 +155,8 @@ test("a rebind that takes a key away from something else is reported", async ({ 
 
   const section = page.locator('[data-section="keys"]');
   await expect(section.getByText("需要注意")).toBeVisible();
-  await expect(section, "点名的必须是按不到的那一条").toContainText("「上一章」按不到了");
-  await expect(section).toContainText("「下一章」");
+  await expect(section, "点名的必须是按不到的那一条").toContainText("「上一章」无法触发");
+  await expect(section, "还要点名是谁占了它").toContainText("已被「下一章」");
 });
 
 test("全部恢复默认 puts every key back", async ({ page }) => {

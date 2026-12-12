@@ -50,7 +50,7 @@ async function installLxgw(page: Page): Promise<void> {
   await expect(page.getByRole("heading", { name: "设置", level: 1 })).toBeVisible();
   await page.getByRole("button", { name: "字体", exact: true }).click();
   await page.getByRole("button", { name: "下载 霞鹜文楷" }).click();
-  await expect(page.getByText("「霞鹜文楷」已安装，可以在阅读器的「字体」里选用。")).toBeVisible({
+  await expect(page.getByText("「霞鹜文楷」已安装，可在阅读器的「字体」中选用。")).toBeVisible({
     timeout: 15_000,
   });
 }
