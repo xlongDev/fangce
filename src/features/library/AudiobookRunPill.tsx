@@ -97,9 +97,16 @@ export function AudiobookRunPill() {
     batch !== null
       ? recovered || (batchDone && batchFailed > 0)
       : run !== null && (run.failed !== null || run.status === "stopping" || completed || stopped);
+  // 批量分母是本数：已落地（含失败/暂停/停止）的本算整本，正在导出的那本
+  // 按章节比例补上。只数终态本会让第一本导到一半时进度条仍停在 0%。
+  // 只认 running/stopping：终态那本已经在 batchDoneCount 里，再加就重复。
+  const liveFraction =
+    run && run.total > 0 && (run.status === "running" || run.status === "stopping")
+      ? run.done / run.total
+      : 0;
   const percent =
     batch !== null && batch.items.length > 0
-      ? (batchDoneCount / batch.items.length) * 100
+      ? ((batchDoneCount + liveFraction) / batch.items.length) * 100
       : run && run.total > 0
         ? (run.done / run.total) * 100
         : 0;

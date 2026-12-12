@@ -227,6 +227,34 @@ describe("有声书导出的常驻胶囊", () => {
     expect(bar?.value).toBe(25);
   });
 
+  it("批量导出时进度条算上正在导出的那本的章节进度", () => {
+    running();
+    act(() => {
+      const current = useAudiobookRun.getState().run;
+      if (!current) throw new Error("a running export is required");
+      const request = { title: current.title, voice: current.voice, path: current.path };
+      useAudiobookRun.setState({
+        background: true,
+        batch: {
+          items: [
+            { ...request, bookId: current.bookId, phase: "running", requestId: current.requestId },
+            { ...request, bookId: "b2", phase: "pending" },
+          ],
+          next: 1,
+          status: "running",
+        },
+      });
+    });
+    render(<AudiobookRunPill />);
+
+    // 夹具是 3/12 章；两本书里一本还在跑，整体 = (0 本完成 + 3/12 本) / 2 = 12.5%。
+    // 修复前只数完成本数，这里会是 0%，即后台条一直不动的那只 bug。
+    const fill = document.querySelector<HTMLElement>(
+      "[data-audiobook-run-progress] .spectrum-fill",
+    );
+    expect(fill?.style.getPropertyValue("--spectrum-progress")).toBe("12.5%");
+  });
+
   it("「返回界面」回阅读页并开原对话框，胶囊让位", async () => {
     running();
     act(() => useAudiobookRun.setState({ background: true }));
