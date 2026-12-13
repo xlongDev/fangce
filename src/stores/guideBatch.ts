@@ -38,6 +38,8 @@ export interface GuideBatchRun {
   /** Titles of the books whose guide failed, in run order. */
   failed: string[];
   status: "running" | "stopping" | "done";
+  /** The run ended because the reader pressed 停止, not because it ran out. */
+  stopped: boolean;
 }
 
 interface GuideBatchState {
@@ -47,10 +49,13 @@ interface GuideBatchState {
    *  run always starts unfolded. */
   collapsed: boolean;
   setCollapsed: (collapsed: boolean) => void;
-  /** Generates a guide for each book, in order. Ignored while a run is live. */
+  /** Generates a guide for each book, in order. Appends to a live or settled
+   *  run rather than replacing the progress and results already on screen. */
   start: (books: readonly BookSummary[]) => Promise<void>;
   /** Asks the run to stop, including the book in flight. */
   stop: () => void;
+  /** Clears the finished result card. A live run cannot be dismissed away. */
+  dismiss: () => void;
 }
 
 /** The stream in flight; a delta from any other request drops itself. */
@@ -102,6 +107,13 @@ function generateOne(book: BookSummary): Promise<string | null> {
 let stopRequested = false;
 let runToken = 0;
 
+/** Books waiting for the one running loop. An append only pushes here: a
+ *  second stream would break both stop-now and the single request-id contract. */
+let queue: BookSummary[] = [];
+/** Ids submitted to this run, so a second selection cannot queue the same book
+ *  twice. Cleared on settle so a failed or stopped book stays retryable. */
+let submitted = new Set<string>();
+
 /** What to tell the reader when a run ends. */
 export function describeBatch(generated: number, failed: string[], stopped: boolean): string {
   const head = stopped ? `已停止：新增 ${generated} 份导读` : `已生成 ${generated} 份导读`;
@@ -116,39 +128,68 @@ export const useGuideBatch = create<GuideBatchState>()((set, get) => ({
   collapsed: false,
   setCollapsed: (collapsed) => set({ collapsed }),
   start: async (books) => {
+    if (books.length === 0) return;
     const current = get().run;
-    if (current && current.status !== "done") {
-      // One run at a time, and said out loud rather than silently dropped.
-      showToast("error", "正在生成导读，等它结束再开始。");
+    if (current?.status === "stopping") {
+      // 同有声书队列：停止正在结算，追加会把它的终态踩掉。
+      showToast("error", "正在停止生成，等它结束再追加。");
       return;
     }
-    const [first] = books;
-    if (!first) return;
 
+    const fresh = books.filter((book) => {
+      if (submitted.has(book.id)) return false;
+      submitted.add(book.id);
+      return true;
+    });
+    const skipped = books.length - fresh.length;
+    if (fresh.length === 0) {
+      showToast("error", "所选书籍已在当前生成任务里，没有新增任务。");
+      return;
+    }
+    const note = skipped > 0 ? `，跳过 ${skipped} 本重复` : "";
+
+    if (current?.status === "running") {
+      // The running loop drains this queue. Its counters, status and written
+      // guides stay untouched; only the total grows to include the new books.
+      queue.push(...fresh);
+      set((state) => ({
+        collapsed: false,
+        run: state.run ? { ...state.run, total: state.run.total + fresh.length } : state.run,
+      }));
+      showToast("success", `已追加 ${fresh.length} 本到当前生成任务${note}。`);
+      return;
+    }
+
+    // A settled run is extended, not replaced: the reader may not have read
+    // its result yet, and failures stay listed for a later retry.
+    const base = current ?? { total: 0, index: 0, generated: 0, failed: [] as string[] };
+    queue = [...fresh];
     stopRequested = false;
     const token = ++runToken;
     set({
       collapsed: false,
       run: {
-        total: books.length,
-        index: 1,
-        title: first.title,
-        generated: 0,
-        failed: [],
+        total: base.total + fresh.length,
+        index: base.total + 1,
+        title: fresh[0]!.title,
+        generated: base.generated,
+        failed: base.failed,
         status: "running",
+        stopped: false,
       },
     });
 
-    let generated = 0;
-    const failed: string[] = [];
+    let index = base.total;
+    let generated = base.generated;
+    const failed = [...base.failed];
+    const startGenerated = generated;
 
     try {
-      for (let index = 0; index < books.length; index++) {
-        const book = books[index];
-        if (!book || stopRequested || runToken !== token) break;
-        set((state) =>
-          state.run ? { run: { ...state.run, index: index + 1, title: book.title } } : {},
-        );
+      while (queue.length > 0) {
+        if (stopRequested || runToken !== token) break;
+        const book = queue.shift()!;
+        index += 1;
+        set((state) => (state.run ? { run: { ...state.run, index, title: book.title } } : {}));
         // One stream at a time is the contract: sequential is what makes
         // stop-now and a single request id possible.
         // oxlint-disable-next-line no-await-in-loop
@@ -165,19 +206,28 @@ export const useGuideBatch = create<GuideBatchState>()((set, get) => ({
       // 兜底：正常跑完、停止或意外抛出都要结算 UI，否则胶囊永远停在「正在停止」。
       // 被新一轮接管时把结算权交给它。这里不写 return —— 那会吞掉 try 里的异常。
       if (runToken === token) {
-        set({
+        // Books left by a stop were never processed; dropping the queue and
+        // the id ledger keeps them available for the next selection.
+        queue = [];
+        submitted = new Set();
+        set((state) => ({
           run: {
-            total: books.length,
-            index: books.length,
+            total: state.run?.total ?? index,
+            index,
             title: "",
             generated,
             failed,
             status: "done",
+            stopped: stopRequested,
           },
-        });
+        }));
         showToast(
-          failed.length === 0 ? "success" : "error",
-          describeBatch(generated, failed, stopRequested),
+          failed.length === base.failed.length ? "success" : "error",
+          describeBatch(
+            generated - startGenerated,
+            failed.slice(base.failed.length),
+            stopRequested,
+          ),
         );
       }
     }
@@ -199,4 +249,7 @@ export const useGuideBatch = create<GuideBatchState>()((set, get) => ({
       state.run?.status === "running" ? { run: { ...state.run, status: "stopping" } } : {},
     );
   },
+
+  dismiss: () =>
+    set((state) => (state.run?.status === "done" ? { run: null, collapsed: false } : {})),
 }));

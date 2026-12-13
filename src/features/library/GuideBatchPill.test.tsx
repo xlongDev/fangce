@@ -1,4 +1,4 @@
-import { act, render } from "@testing-library/react";
+import { act, fireEvent, render, within } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("@/lib/ipc", () => ({
@@ -16,6 +16,7 @@ const running: GuideBatchRun = {
   generated: 0,
   failed: [],
   status: "running",
+  stopped: false,
 };
 
 function pill(): HTMLElement | null {
@@ -62,5 +63,34 @@ describe("批量导读胶囊的霞光", () => {
     expect(host.querySelector(".spectrum-track")).toBeNull();
     const sparkle = host.querySelector("svg");
     expect(sparkle?.classList.contains("text-accent")).toBe(true);
+  });
+
+  it("完成后结果条留在屏幕上，能看出成功与失败并关闭", () => {
+    act(() => {
+      useGuideBatch.setState({
+        run: { ...running, status: "done", index: 7, generated: 6, failed: ["样书"] },
+      });
+    });
+    render(<GuideBatchPill />);
+    const host = pill()!;
+
+    expect(host.textContent).toContain("6 份导读");
+    expect(host.textContent).toContain("1 本失败，可稍后重试");
+    expect(host.querySelector("[data-guide-batch-count]")?.textContent).toContain("7 / 7");
+
+    fireEvent.click(within(host).getByRole("button", { name: /关闭/ }));
+    expect(useGuideBatch.getState().run).toBeNull();
+  });
+
+  it("停止后的结果条说清是停止，不是全部生成完", () => {
+    act(() => {
+      useGuideBatch.setState({
+        run: { ...running, status: "done", index: 2, generated: 1, stopped: true },
+      });
+    });
+    render(<GuideBatchPill />);
+    const host = pill()!;
+    expect(host.textContent).toContain("已停止");
+    expect(host.textContent).toContain("剩余书籍未生成");
   });
 });

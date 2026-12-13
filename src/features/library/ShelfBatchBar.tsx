@@ -179,10 +179,11 @@ export function ShelfBatchBar({
   const { data: config } = useAiConfig();
   const ready = !!config && config.model.trim() !== "" && config.baseUrl.trim() !== "";
 
-  /** The global run: its progress is the shell's pill, the bar only forbids a
-   *  second one. */
+  /** The global run: its progress is the shell's pill. Books picked while it
+   *  runs are appended to that same run; only a stop in progress must finish. */
   const run = useGuideBatch((s) => s.run);
-  const inFlight = run !== null && run.status !== "done";
+  const appending = run?.status === "running";
+  const stopping = run?.status === "stopping";
 
   // 收藏 and 取消收藏 are one toggle over the selection, not two commands: the
   // only question is which way the next click moves the batch. A mixed
@@ -483,7 +484,7 @@ export function ShelfBatchBar({
                         <GlassButton
                           size="sm"
                           variant="subtle"
-                          disabled={selection.count === 0 || inFlight || !isDesktopRuntime}
+                          disabled={selection.count === 0 || stopping || !isDesktopRuntime}
                           onClick={openGuideConfirm}
                         >
                           {/* Same mark as the reader's AI 导读 button. */}
@@ -581,7 +582,7 @@ export function ShelfBatchBar({
                         <GlassMenuItem
                           icon={<Sparkle size={14} weight="duotone" />}
                           label="生成导读"
-                          disabled={selection.count === 0 || inFlight || !isDesktopRuntime}
+                          disabled={selection.count === 0 || stopping || !isDesktopRuntime}
                           onClick={openGuideConfirm}
                         />
                         <GlassMenuItem
@@ -703,6 +704,8 @@ export function ShelfBatchBar({
       >
         <div className="space-y-3">
           <p className="text-text-2 text-sm leading-relaxed">
+            {appending &&
+              "已有生成任务正在进行，确认后会追加到同一任务，不覆盖已生成的导读与进度。"}
             选中 {selection.count} 本
             {selection.count > pending.length &&
               `，其中 ${selection.count - pending.length} 本已有导读会自动跳过`}
@@ -724,7 +727,7 @@ export function ShelfBatchBar({
                 void useGuideBatch.getState().start(pending);
               }}
             >
-              开始生成
+              {appending ? "追加生成" : "开始生成"}
             </GlassButton>
           </div>
         </div>

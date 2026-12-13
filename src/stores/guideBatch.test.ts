@@ -69,6 +69,7 @@ it("generates each book in order and finishes with a toast", async () => {
     generated: 2,
     failed: [],
     status: "done",
+    stopped: false,
   });
   expect(toast).toHaveBeenCalledWith("success", "已生成 2 份导读，已缓存在本机。");
 });
@@ -140,30 +141,123 @@ it("stop settles immediately even when the backend never emits done", async () =
   expect(toast).toHaveBeenCalledWith("success", "已停止：新增 0 份导读，已缓存在本机。");
 });
 
-it("refuses a second run while one is live", async () => {
-  /** Releases the held book: emit its done event, then let the command return. */
-  const release: { current: (() => void) | null } = { current: null };
+it("appends to a live run without replacing its progress or results", async () => {
+  /** One gate per book, released in submission order. */
+  const holders: Array<() => void> = [];
   digest.mockImplementation(async (requestId) => {
     await new Promise<void>((resolve) => {
-      release.current = () => {
+      holders.push(() => {
         hook.stream?.(done(requestId));
         resolve();
-      };
+      });
     });
     return null;
   });
 
   const first = useGuideBatch.getState().start([book("b1", "一")]);
-  await vi.waitFor(() => expect(run()?.status).toBe("running"));
+  await vi.waitFor(() => expect(digest).toHaveBeenCalledTimes(1));
 
-  await useGuideBatch.getState().start([book("b2", "二")]);
+  await useGuideBatch.getState().start([book("b2", "二"), book("b3", "三")]);
+  // One stream at a time: the new books wait in the queue, and nothing about
+  // the book already in flight changes.
   expect(digest).toHaveBeenCalledTimes(1);
-  expect(toast).toHaveBeenCalledWith("error", "正在生成导读，等它结束再开始。");
+  expect(run()).toMatchObject({ total: 3, index: 1, generated: 0, status: "running" });
+  expect(toast).toHaveBeenCalledWith("success", "已追加 2 本到当前生成任务。");
 
-  release.current?.();
+  holders[0]?.();
+  await vi.waitFor(() => expect(digest).toHaveBeenCalledTimes(2));
+  holders[1]?.();
+  await vi.waitFor(() => expect(digest).toHaveBeenCalledTimes(3));
+  holders[2]?.();
   await first;
 
-  expect(run()).toMatchObject({ generated: 1, failed: [], status: "done" });
+  expect(digest.mock.calls.map((call) => call[1])).toEqual(["b1", "b2", "b3"]);
+  expect(run()).toEqual({
+    total: 3,
+    index: 3,
+    title: "",
+    generated: 3,
+    failed: [],
+    status: "done",
+    stopped: false,
+  });
+  expect(toast).toHaveBeenCalledWith("success", "已生成 3 份导读，已缓存在本机。");
+});
+
+it("skips books already queued in the live run", async () => {
+  const holders: Array<() => void> = [];
+  digest.mockImplementation(async (requestId) => {
+    await new Promise<void>((resolve) => {
+      holders.push(() => {
+        hook.stream?.(done(requestId));
+        resolve();
+      });
+    });
+    return null;
+  });
+
+  const first = useGuideBatch.getState().start([book("b1", "一")]);
+  await vi.waitFor(() => expect(digest).toHaveBeenCalledTimes(1));
+
+  await useGuideBatch.getState().start([book("b1", "一"), book("b2", "二"), book("b2", "二")]);
+  expect(toast).toHaveBeenCalledWith("success", "已追加 1 本到当前生成任务，跳过 2 本重复。");
+  expect(run()?.total).toBe(2);
+
+  await useGuideBatch.getState().start([book("b1", "一")]);
+  expect(toast).toHaveBeenCalledWith("error", "所选书籍已在当前生成任务里，没有新增任务。");
+  expect(run()?.total).toBe(2);
+  expect(digest).toHaveBeenCalledTimes(1);
+
+  holders[0]?.();
+  await vi.waitFor(() => expect(digest).toHaveBeenCalledTimes(2));
+  holders[1]?.();
+  await first;
+  expect(digest.mock.calls.map((call) => call[1])).toEqual(["b1", "b2"]);
+});
+
+it("extends a settled run, keeping its failures and allowing a retry", async () => {
+  digest.mockImplementation(async (requestId, bookId) => {
+    if (bookId === "b1") throw new Error("接口不通");
+    hook.stream?.(done(requestId));
+    return null;
+  });
+
+  await useGuideBatch.getState().start([book("b1", "一"), book("b2", "二")]);
+  expect(run()).toMatchObject({ total: 2, generated: 1, failed: ["一"], status: "done" });
+
+  digest.mockImplementation(async (requestId) => {
+    hook.stream?.(done(requestId));
+    return null;
+  });
+  await useGuideBatch.getState().start([book("b1", "一"), book("b3", "三")]);
+  // The old total, counter and failure list survive; the new books extend them.
+  expect(run()).toEqual({
+    total: 4,
+    index: 4,
+    title: "",
+    generated: 3,
+    failed: ["一"],
+    status: "done",
+    stopped: false,
+  });
+  // The toast counts the new segment, not the guides written before it.
+  expect(toast).toHaveBeenCalledWith("success", "已生成 2 份导读，已缓存在本机。");
+});
+
+it("refuses to append while the run is stopping", async () => {
+  digest.mockImplementation(async () => {
+    await new Promise<void>(() => {});
+    return null;
+  });
+
+  const first = useGuideBatch.getState().start([book("b1", "一")]);
+  await vi.waitFor(() => expect(digest).toHaveBeenCalledTimes(1));
+
+  useGuideBatch.getState().stop();
+  await useGuideBatch.getState().start([book("b2", "二")]);
+  expect(toast).toHaveBeenCalledWith("error", "正在停止生成，等它结束再追加。");
+  expect(digest).toHaveBeenCalledTimes(1);
+  await first;
 });
 
 it("folding is presentation only: the run goes on, a new run unfolds", async () => {
@@ -197,6 +291,18 @@ it("folding is presentation only: the run goes on, a new run unfolds", async () 
   });
   await useGuideBatch.getState().start([book("b2", "二")]);
   expect(useGuideBatch.getState().collapsed).toBe(false);
+});
+
+it("keeps the result for the shell card until dismissed", async () => {
+  digest.mockImplementation(async (requestId) => {
+    hook.stream?.(done(requestId));
+    return null;
+  });
+
+  await useGuideBatch.getState().start([book("b1", "一")]);
+  expect(run()?.status).toBe("done");
+  useGuideBatch.getState().dismiss();
+  expect(run()).toBeNull();
 });
 
 it("describes the three endings differently", () => {

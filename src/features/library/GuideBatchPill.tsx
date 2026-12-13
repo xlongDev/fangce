@@ -1,5 +1,5 @@
 import { AnimatePresence, motion } from "motion/react";
-import { CaretRight, Sparkle } from "@phosphor-icons/react";
+import { CaretRight, Sparkle, X } from "@phosphor-icons/react";
 
 import { SpectrumBar } from "@/components/common/SpectrumBar";
 import { GlassButton } from "@/components/glass/button";
@@ -25,9 +25,9 @@ import { useGuideBatch } from "@/stores/guideBatch";
  * Deliberately small. Book titles run long — a boxed set's title can carry its
  * whole author list and tagline — so the name is truncated rather than given
  * room, and the counter stays visible while the title folds. The second line
- * only appears when there is actual news (a failure, a stop in progress);
- * "已完成 0" next to "1 / 4" is a number the reader can already see, and a
- * permanent second row doubles the pill's footprint for it.
+ * only appears when there is actual news (a failure, a stop in progress, or
+ * the finished result); "已完成 0" next to "1 / 4" is a number the reader can
+ * already see, and a permanent second row doubles the pill's footprint for it.
  *
  * Folding follows `FillRunPill`: the title body and actions sit in `1fr → 0fr`
  * grid columns, and the folded badge keeps only the sparkle. Hover or keyboard
@@ -40,12 +40,17 @@ export function GuideBatchPill() {
   const { fold, surface, entrance } = useRunPillMotion();
   const run = useGuideBatch((s) => s.run);
   const stop = useGuideBatch((s) => s.stop);
+  const dismiss = useGuideBatch((s) => s.dismiss);
   const collapsed = useGuideBatch((s) => s.collapsed);
   const setCollapsed = useGuideBatch((s) => s.setCollapsed);
   const { countHidden, peekHandlers } = useRunPillPeek(collapsed);
 
-  const hasNews = run !== null && (run.failed.length > 0 || run.status === "stopping");
-  const visible = run !== null && run.status !== "done";
+  // A finished run stays on screen until dismissed: a toast is gone in six
+  // seconds, and a reader who was in another book never learns whether the
+  // batch succeeded. This is the same terminal card 补全/有声书 keep.
+  const finished = run !== null && run.status === "done";
+  const hasNews = run !== null && (finished || run.failed.length > 0 || run.status === "stopping");
+  const visible = run !== null;
   const slot = useRunPillSlot("guide", visible);
 
   return (
@@ -130,8 +135,12 @@ export function GuideBatchPill() {
                     style={{ transition: fold }}
                   >
                     <p className="flex items-baseline gap-1.5 text-[12.5px] leading-snug">
-                      <span className="text-text-3 shrink-0">正在生成</span>
-                      <span className="truncate">《{run.title}》</span>
+                      <span className="text-text-3 shrink-0">
+                        {finished ? (run.stopped ? "已停止" : "已完成") : "正在生成"}
+                      </span>
+                      <span className="truncate">
+                        {finished ? `${run.generated} 份导读` : `《${run.title}》`}
+                      </span>
                     </p>
                     <div
                       className="grid overflow-hidden"
@@ -141,9 +150,21 @@ export function GuideBatchPill() {
                       }}
                     >
                       <p className="text-text-3 min-h-0 overflow-hidden text-[11px] leading-snug">
-                        已完成 {run.generated}
-                        {run.failed.length > 0 && `，失败 ${run.failed.length}`}
-                        {run.status === "stopping" && "，正在停止"}
+                        {finished ? (
+                          run.failed.length > 0 ? (
+                            `${run.failed.length} 本失败，可稍后重试`
+                          ) : run.stopped ? (
+                            "剩余书籍未生成"
+                          ) : (
+                            "已缓存在本机"
+                          )
+                        ) : (
+                          <>
+                            已完成 {run.generated}
+                            {run.failed.length > 0 && `，失败 ${run.failed.length}`}
+                            {run.status === "stopping" && "，正在停止"}
+                          </>
+                        )}
                       </p>
                     </div>
                   </div>
@@ -203,10 +224,11 @@ export function GuideBatchPill() {
                       variant="subtle"
                       className="shrink-0"
                       style={{ boxShadow: "none" }}
-                      disabled={run.status === "stopping"}
-                      onClick={stop}
+                      disabled={!finished && run.status === "stopping"}
+                      onClick={finished ? dismiss : stop}
                     >
-                      停止
+                      {finished ? <X size={13} /> : "停止"}
+                      {finished && "关闭"}
                     </GlassButton>
                     {/* A bare glyph, not a second glass button: the capsule is
                       the only surface here. No material, no rim, no shadow —
