@@ -736,6 +736,30 @@ it("does not revive books the reader stopped before quitting", async () => {
   expect(state().batch?.items.map((item) => item.phase)).toEqual(["cancelled", "cancelled"]);
 });
 
+it("restores a queue interrupted mid-pause as paused with its 继续 action intact", async () => {
+  sequentialIds();
+  startExport.mockImplementation(() => new Promise(() => {}));
+  storeQueue({
+    items: [
+      { ...request, phase: "running", requestId: "old-request", chapters: 5 },
+      { ...request, bookId: "b2", phase: "pending" },
+    ],
+    next: 1,
+    status: "stopping",
+  });
+
+  await act(async () => {
+    await useAudiobookRun.persist.rehydrate();
+  });
+
+  expect(state()).toMatchObject({ recovered: true, batch: { status: "paused", next: 1 } });
+  expect(state().batch?.items.map((item) => item.phase)).toEqual(["paused", "pending"]);
+
+  state().resumeBatch();
+  expect(startExport).toHaveBeenCalledWith("b1", request.voice, request.path, "req-1");
+  expect(state()).toMatchObject({ recovered: false, batch: { status: "running" } });
+});
+
 it("does not rewrite the queue on every progress event", () => {
   sequentialIds();
   startExport.mockImplementation(() => new Promise(() => {}));

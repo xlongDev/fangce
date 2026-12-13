@@ -519,8 +519,13 @@ function persistableBatch(batch: AudiobookBatch | null): AudiobookBatch | null {
 function restoredStatus(batch: AudiobookBatch): AudiobookBatch["status"] {
   if (batch.status === "running") return "paused";
   // 停止整批 already pushed `next` past the tail. A crash before its
-  // cooperative settle must not revive books the reader deliberately stopped.
-  return batch.status === "stopping" && batch.next >= batch.items.length ? "done" : batch.status;
+  // cooperative settle must not revive books the reader deliberately stopped;
+  // 暂停整批 leaves a pending tail and is just another interrupted batch, so it
+  // must come back as paused with 「继续队列」 still available.
+  if (batch.status === "stopping") {
+    return batch.next >= batch.items.length ? "done" : "paused";
+  }
+  return batch.status;
 }
 
 function restoreBatch(batch: AudiobookBatch): AudiobookBatch {
