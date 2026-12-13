@@ -42,6 +42,22 @@ async function openTags(page: Page): Promise<void> {
   await expect(rail(page)).toBeVisible();
 }
 
+test("adding the rail keeps the shelf grid mounted", async ({ page }) => {
+  await page.goto(TAGS);
+  await expect(page.locator("[data-book-cover]").first()).toBeVisible();
+
+  // The first switch used to replace this node: the tag shelf put `shelfBody`
+  // under a new parent, so React tore down every visible tile and mounted it
+  // again before the rail could appear. The rail is a column, not a new shelf.
+  const grid = await page.locator("[data-shelf-grid]").elementHandle();
+  if (!grid) throw new Error("shelf grid was not rendered");
+
+  await page.getByRole("link", { name: "标签", exact: true }).click();
+  await expect(rail(page)).toBeVisible();
+
+  expect(await page.evaluate((node) => document.contains(node), grid)).toBe(true);
+});
+
 test("the rail's field starts on the toolbar's line", async ({ page }) => {
   await openTags(page);
 

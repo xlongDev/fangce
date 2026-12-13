@@ -774,24 +774,36 @@ export function LibraryPage({ filter }: { filter: LibraryFilter }) {
         className="flex-1 overflow-y-auto px-8 pb-8 [overflow-anchor:none]"
       >
         {/* 标签不是筛选项，是这张页的目录：目录在左、书在右，而不是目录压在书上。
-            别的视图没有目录，保持原来的一列。 */}
-        {filter === "tags" ? (
-          // 容器查询而不是断点：窗口 1080 里侧栏和留白吃掉 250，内容区只剩 850，
-          // `lg:`（1024）会把这里误判成窄窗。
-          <div className="@container">
-            <div className="flex flex-col gap-5 @min-[720px]:grid @min-[720px]:grid-cols-[minmax(190px,232px)_minmax(0,1fr)] @min-[720px]:items-start @min-[720px]:gap-7">
+            别的视图没有目录，保持原来的一列。
+
+            🔴 三种视图共用同一个 DOM 骨架：标签页只是多插一列目录。原来标签页
+            把 `shelfBody` 换到新的父节点里，首次切过去会卸载整张书架网格和
+            所有可见封面再挂一次；用 `contents` 让没有目录的视图不留盒子，
+            并在两层都给书列固定 key，插目录时 React 才能保住原来的网格。 */}
+        <div className={filter === "tags" ? "@container" : "contents"}>
+          <div
+            className={
+              filter === "tags"
+                ? "flex flex-col gap-5 @min-[720px]:grid @min-[720px]:grid-cols-[minmax(190px,232px)_minmax(0,1fr)] @min-[720px]:items-start @min-[720px]:gap-7"
+                : "contents"
+            }
+          >
+            {filter === "tags" && (
+              // 容器查询而不是断点：窗口 1080 里侧栏和留白吃掉 250，内容区只剩 850，
+              // `lg:`（1024）会把这里误判成窄窗。
               <TagIndex
+                key="tag-index"
                 tags={tags.data ?? []}
                 selected={tag}
                 onSelect={(next) => update({ tag: next })}
                 total={stats.data?.total}
               />
-              <div className="min-w-0">{shelfBody}</div>
+            )}
+            <div key="shelf-column" className={filter === "tags" ? "min-w-0" : "contents"}>
+              {shelfBody}
             </div>
           </div>
-        ) : (
-          shelfBody
-        )}
+        </div>
       </div>
 
       <ShelfBatchBar
