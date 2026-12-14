@@ -35,8 +35,6 @@ import { demoEnabled } from "@/lib/demo";
 import { useFillRun } from "@/stores/fillRun";
 import { useGuideBatch } from "@/stores/guideBatch";
 import { useAudiobookRun } from "@/stores/audiobookRun";
-import { BatchFillDialog } from "@/features/library/BatchFillDialog";
-import { AiTagDialog } from "@/features/library/AiTagDialog";
 import { KindleSendSummary } from "@/features/library/KindleSendSummary";
 import type { ShelfSelection } from "@/features/library/useShelfSelection";
 import type { AudiobookBatchTarget } from "@/features/library/AudiobookBatchDialog";
@@ -48,6 +46,18 @@ import type { AudiobookBatchTarget } from "@/features/library/AudiobookBatchDial
 const AudiobookBatchDialog = lazy(async () => {
   const module = await import("./AudiobookBatchDialog");
   return { default: module.AudiobookBatchDialog };
+});
+
+// These two sheets are also opened from AppShell's global pills. Keeping the
+// library launcher on the same lazy() import lets Rollup share one chunk with
+// those sheets instead of pulling both dialogs into the first-paint bundle.
+const BatchFillDialog = lazy(async () => {
+  const module = await import("./BatchFillDialog");
+  return { default: module.BatchFillDialog };
+});
+const AiTagDialog = lazy(async () => {
+  const module = await import("./AiTagDialog");
+  return { default: module.AiTagDialog };
 });
 
 type BatchDensity = "full" | "compact" | "tight";
@@ -675,15 +685,15 @@ export function ShelfBatchBar({
       {/* 书架上的「启动」入口：选中书后带 ids 打开。胶囊的「返回界面」重开
           走 AppShell 上的全局 sheet（FillRunSheet / TagReviewSheet / AudiobookBatchSheet），
           不依赖书架挂载，读者在任何页面都能就地看进度。 */}
-      <BatchFillDialog
-        open={fillIds !== null}
-        ids={fillIds ?? []}
-        onClose={() => setFillIds(null)}
-      />
-
-      <AiTagDialog open={tagIds !== null} ids={tagIds ?? []} onClose={() => setTagIds(null)} />
-
       <Suspense fallback={null}>
+        <BatchFillDialog
+          open={fillIds !== null}
+          ids={fillIds ?? []}
+          onClose={() => setFillIds(null)}
+        />
+
+        <AiTagDialog open={tagIds !== null} ids={tagIds ?? []} onClose={() => setTagIds(null)} />
+
         <AudiobookBatchDialog
           open={audiobookIds !== null}
           books={audiobookIds ?? []}

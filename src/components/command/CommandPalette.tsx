@@ -1,10 +1,18 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
+import {
+  lazy,
+  Suspense,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type KeyboardEvent,
+} from "react";
 import { useNavigate } from "react-router-dom";
 import { ArrowUDownLeft, MagnifyingGlass } from "@phosphor-icons/react";
 
 import { effectiveKeys, formatShortcut, scoreCommand, type Command } from "@/lib/commands";
 import { useBookCommands } from "@/features/command/useBookCommands";
-import { SearchPanel } from "@/features/search/SearchPanel";
 import { ragHitPath, readerPathForHit } from "@/features/search/snippet";
 import { useCommandStore } from "@/stores/commands";
 import { useCommandPalette } from "@/stores/command-palette";
@@ -12,6 +20,12 @@ import { useSettings } from "@/stores/settings";
 import { GlassDialog } from "@/components/glass/overlay";
 import { cn } from "@/lib/cn";
 import { useMotion } from "@/lib/motion";
+
+// Only the ⌘F body renders it, and GlassDialog mounts children only while
+// open. Lazy keeps its search hooks and hit list out of the first paint.
+const SearchPanel = lazy(() =>
+  import("@/features/search/SearchPanel").then((module) => ({ default: module.SearchPanel })),
+);
 
 interface Scored {
   command: Command;
@@ -75,18 +89,20 @@ function GlobalSearchBody({ onClose }: { onClose: () => void }) {
           it grew with its results and spilled past the dialog, with nothing
           left to scroll. */}
       <div className="-mx-4 flex min-h-0 flex-1 flex-col">
-        <SearchPanel
-          focusOnMount
-          selectFirst
-          onPick={(hit, needle) => {
-            onClose();
-            navigate(readerPathForHit(hit, needle));
-          }}
-          onPickRag={(hit) => {
-            onClose();
-            navigate(ragHitPath(hit));
-          }}
-        />
+        <Suspense fallback={null}>
+          <SearchPanel
+            focusOnMount
+            selectFirst
+            onPick={(hit, needle) => {
+              onClose();
+              navigate(readerPathForHit(hit, needle));
+            }}
+            onPickRag={(hit) => {
+              onClose();
+              navigate(ragHitPath(hit));
+            }}
+          />
+        </Suspense>
       </div>
       <footer className="text-text-3 mt-3 flex items-center justify-between text-[11px]">
         <span className="inline-flex items-center gap-1">
