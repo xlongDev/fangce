@@ -1,4 +1,4 @@
-import type { PDFDocumentProxy } from "pdfjs-dist";
+import type { PDFDocumentLoadingTask, PDFDocumentProxy } from "pdfjs-dist";
 import type * as PdfjsModule from "pdfjs-dist";
 
 import { demoPdfBytes } from "@/lib/demo";
@@ -27,7 +27,74 @@ function loadPdfjs() {
   return pdfjsPromise;
 }
 
-const docs = new Map<string, Promise<PDFDocumentProxy>>();
+/**
+ * How many documents are kept parsed at once.
+ *
+ * The map used to be a session-long cache: every PDF ever opened stayed
+ * parsed — its file bytes in the pdf.js worker, its page tree, its fonts —
+ * until the app quit. A library of scanned books is hundreds of megabytes of
+ * that, and it is held by a worker the shelf's own allocations then have to
+ * compete with.
+ *
+ * Three, not one: 对照阅读 puts two documents on screen at once, and the
+ * third is the book the reader just left. Evicting down to the pair would make
+ * every hop between two books re-parse one of them, which is the opposite of
+ * what the cache is for.
+ */
+const MAX_DOCS = 3;
+
+/** One cached document: what the callers await, and how to let it go. */
+interface DocEntry {
+  promise: Promise<PDFDocumentProxy>;
+  /**
+   * Frees the document *and its worker*.
+   *
+   * `PDFDocumentProxy` has no `destroy` in pdf.js 6 — `cleanup()` only drops
+   * page and font caches, while the file's bytes stay in the transport. The
+   * loading task is the only handle that actually ends it, so it is kept here
+   * rather than discarded after `.promise`.
+   */
+  release: () => void;
+}
+
+/** Insertion order is recency order — `loadDoc` re-inserts on a hit. */
+const docs = new Map<string, DocEntry>();
+
+/**
+ * Books whose document must outlive the reader that opened it.
+ *
+ * The OCR run is the one such consumer: it renders page 300 of a book whose
+ * reader was unmounted ten minutes ago (see `stores/ocrRun.ts`). Pinned books
+ * are skipped by `trim` rather than counted against it, so a run can never be
+ * evicted out from under itself.
+ */
+const pinned = new Set<string>();
+
+export function pinDoc(bookId: string): void {
+  pinned.add(bookId);
+}
+
+export function unpinDoc(bookId: string): void {
+  pinned.delete(bookId);
+}
+
+/**
+ * Drops the least recently used documents until the map is back inside its
+ * budget.
+ *
+ * The reference is removed before the task is destroyed, so a `loadDoc` that
+ * lands while a destroy is in flight starts a fresh parse instead of being
+ * handed the dying document.
+ */
+function trim(): void {
+  for (const id of docs.keys()) {
+    if (docs.size <= MAX_DOCS) return;
+    if (pinned.has(id)) continue;
+    const entry = docs.get(id);
+    docs.delete(id);
+    entry?.release();
+  }
+}
 
 /**
  * The document's bytes: the book's own, from whichever store this build has.
@@ -47,23 +114,84 @@ async function bookBytes(bookId: string): Promise<ArrayBuffer> {
   return ipc.bookFile(bookId);
 }
 
-/** One document per book per session: pdf.js parses the byte stream once and
-    the reader then only asks for pages as the user flips. */
+/**
+ * How the document is opened: streamed from the protocol, or handed over whole.
+ *
+ * The whole-file path is the one cost that grows with the book — a 300 MB scan
+ * is 300 MB copied through the command channel before pdf.js can read the first
+ * byte of it, which is why opening a big book was slow exactly once per book
+ * (after that `docs` has it). The 方册 protocol already serves book files with
+ * HTTP Range, so pdf.js can fetch the first chunk and then only the pages the
+ * reader actually looks at — the same move the EPUB path made, and for the same
+ * reason (see `FoliateBookView`'s `bookSourceUrl` branch).
+ *
+ * The fallback is not decoration: `getDocument` rejects on its *first* request,
+ * so a platform where the custom scheme cannot be read this way fails at open,
+ * before anything is shown, and the whole-file path picks it up from there.
+ */
+async function openDocument(
+  bookId: string,
+  pdfjs: typeof PdfjsModule,
+): Promise<PDFDocumentLoadingTask> {
+  const options = {
+    // JPEG2000 and JBIG2 page images decode in the worker through the wasm
+    // files copied into `public/pdfjs/`; without them such pages (very
+    // common as a book's cover page) render as blank white.
+    wasmUrl: `${import.meta.env.BASE_URL}pdfjs/`,
+  };
+  if (isDesktopRuntime) {
+    const url = await ipc.bookSourceUrl(bookId);
+    const streamed = pdfjs.getDocument({ ...options, url });
+    try {
+      // Awaited here rather than by the caller: this is where "did the scheme
+      // work" can still be answered with a different opener instead of an
+      // error the reader would see.
+      await streamed.promise;
+      return streamed;
+    } catch (cause) {
+      console.warn("PDF 流式打开失败，回退整文件传输", cause);
+      void streamed.destroy().catch(() => {});
+    }
+  }
+  const bytes = new Uint8Array(await bookBytes(bookId));
+  return pdfjs.getDocument({ ...options, data: bytes });
+}
+
+/**
+ * The document for a book, parsed once and then kept while it is one of the
+ * `MAX_DOCS` most recent.
+ *
+ * The reader asks for pages as it flips, so the parse is the expensive part and
+ * reusing it is the point: reopening the book you were just reading is
+ * immediate. What it is *not* is permanent — see `trim`.
+ */
 export function loadDoc(bookId: string): Promise<PDFDocumentProxy> {
   const cached = docs.get(bookId);
-  if (cached) return cached;
+  if (cached) {
+    // Re-inserted, so the map's own order stays the recency order `trim`
+    // evicts by. A hit is what "still in use" looks like from here.
+    docs.delete(bookId);
+    docs.set(bookId, cached);
+    return cached.promise;
+  }
+  let task: PDFDocumentLoadingTask | null = null;
+  let released = false;
   const promise = (async () => {
     const pdfjs = await loadPdfjs();
-    const bytes = new Uint8Array(await bookBytes(bookId));
-    return pdfjs.getDocument({
-      data: bytes,
-      // JPEG2000 and JBIG2 page images decode in the worker through the wasm
-      // files copied into `public/pdfjs/`; without them such pages (very
-      // common as a book's cover page) render as blank white.
-      wasmUrl: `${import.meta.env.BASE_URL}pdfjs/`,
-    }).promise;
+    task = await openDocument(bookId, pdfjs);
+    // Trimmed while this document was still opening: the entry is already out
+    // of the map, so the one it just built has to be ended here instead.
+    if (released) void task.destroy().catch(() => {});
+    return task.promise;
   })();
-  docs.set(bookId, promise);
+  docs.set(bookId, {
+    promise,
+    release: () => {
+      released = true;
+      void task?.destroy().catch(() => {});
+    },
+  });
+  trim();
   return promise;
 }
 
@@ -139,6 +267,19 @@ export function loadPageAspect(bookId: string): Promise<number> {
     blank renders (undecodable cover images) so the shelf keeps its
     placeholder instead of a white rectangle. */
 export async function renderFirstPagePng(bookId: string): Promise<ArrayBuffer> {
+  // Pinned for the render: the shelf backfills covers in a loop, one document
+  // per book, and without the pin the fourth book's `loadDoc` would trim the
+  // first one out from under its own page render — which shows up as covers
+  // that silently never arrive, not as an error.
+  pinDoc(bookId);
+  try {
+    return await firstPagePng(bookId);
+  } finally {
+    unpinDoc(bookId);
+  }
+}
+
+async function firstPagePng(bookId: string): Promise<ArrayBuffer> {
   const doc = await loadDoc(bookId);
   const page = await doc.getPage(1);
   const base = page.getViewport({ scale: 1 });

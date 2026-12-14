@@ -23,6 +23,8 @@ import { GlassPanel } from "@/components/glass/panel";
 import { Wordmark } from "@/components/brand/Wordmark";
 import { ErrorBoundary } from "@/components/common/ErrorBoundary";
 import { BookCoverFlight } from "@/components/motion/BookCoverFlight";
+import { LibraryPage } from "@/features/library/LibraryPage";
+import type { LibraryFilter } from "@/features/library/shelfQuery";
 import { fontFaceCss, readerGlassVars } from "@/features/reader/theme";
 import { TtsHost } from "@/features/reader/TtsHost";
 import { TtsPlayer } from "@/features/reader/TtsPlayer";
@@ -64,6 +66,22 @@ const AudiobookBatchSheet = lazy(() =>
 );
 import { registerCoreCommands, useNavigationBridge } from "@/features/command/registerCoreCommands";
 import { DURATION, EASE_OUT } from "@/lib/motion";
+
+/** The shelf route that a pathname represents, or null for other pages. */
+function shelfFilterOf(pathname: string): LibraryFilter | null {
+  switch (pathname) {
+    case "/":
+      return "all";
+    case "/recent":
+      return "recent";
+    case "/favorites":
+      return "favorites";
+    case "/tags":
+      return "tags";
+    default:
+      return null;
+  }
+}
 
 /**
  * The rail's own header: the mark, and — off macOS — the toggle.
@@ -194,6 +212,20 @@ const swap: Variants = {
     transition: { duration: DURATION.fast, ease: EASE_OUT },
   }),
 };
+/**
+ * Shelf routes carry no content in their page wrapper — the real shelf is the
+ * persistent layer behind it. Fading this empty wrapper would dim the live
+ * shelf beneath it twice, so it keeps its step in Y but stays fully opaque.
+ */
+const shelfSwap: Variants = {
+  enter: (direction: number) => ({ y: direction * PAGE_SHIFT }),
+  center: { y: 0 },
+  exit: (direction: number) => ({
+    opacity: 0,
+    y: direction * -PAGE_SHIFT,
+    transition: { duration: DURATION.fast, ease: EASE_OUT },
+  }),
+};
 
 export function AppShell() {
   useHotkeys();
@@ -266,7 +298,30 @@ export function AppShell() {
    * `useOutlet()` hands back the element already resolved, so the child
    * AnimatePresence holds on to keeps showing the page it is leaving.
    */
-  const outlet = useOutlet();
+  const routedOutlet = useOutlet();
+  /**
+   * The shelf is mounted once, for the life of the shell, and only hidden while
+   * another page is active. Its first mount — 3,500 rows, a virtual window,
+   * hundreds of cards — was measured as the entire ~2.8s first-return freeze;
+   * hiding it with CSS after mounting did not help, so the mount itself has to
+   * move off the return path. The router still gets an empty page wrapper on
+   * shelf routes so the existing swap direction is unchanged; the actual shelf
+   * lives in the persistent layer below.
+   */
+  const currentShelfFilter = shelfFilterOf(pathname);
+  const [lastShelfFilter, setLastShelfFilter] = useState<LibraryFilter>(
+    currentShelfFilter ?? "all",
+  );
+  if (currentShelfFilter !== null && currentShelfFilter !== lastShelfFilter) {
+    setLastShelfFilter(currentShelfFilter);
+  }
+  const shelfFilter = currentShelfFilter ?? lastShelfFilter;
+  const outlet =
+    currentShelfFilter !== null ? (
+      <div data-shelf-slot className="pointer-events-none h-full" />
+    ) : (
+      routedOutlet
+    );
   // The paper the reader is painting, which the shell re-roots its own glass
   // tokens from: one resolution for the whole app — see `useReadingSurface`.
   const surface = useActiveReadingSurface();
@@ -410,6 +465,22 @@ export function AppShell() {
                 : "relative min-w-0 flex-1 overflow-hidden"
             }
           >
+            {/* One shelf for the life of the shell. The first mount of 3,500
+                books was measured as the whole first-return freeze; from here
+                on 返回 only fades this already-live page back in. It sits under
+                the routed page, which is empty on shelf routes, so there is
+                still exactly one `[data-shelf-scroller]` on screen. */}
+            <motion.div
+              data-persistent-shelf
+              className="absolute inset-0 h-full"
+              initial={false}
+              animate={{ opacity: currentShelfFilter === null ? 0 : 1 }}
+              transition={{ duration: reduce ? 0 : DURATION.fast, ease: EASE_OUT }}
+              style={{ pointerEvents: currentShelfFilter === null ? "none" : "auto" }}
+              aria-hidden={currentShelfFilter === null}
+            >
+              <LibraryPage filter={shelfFilter} />
+            </motion.div>
             {/* Per-route boundary: a crashing feature page keeps the sidebar and
               the command palette alive so the user can navigate away. */}
             <ErrorBoundary scope="页面" bare>
@@ -450,7 +521,7 @@ export function AppShell() {
                     key={swapKey}
                     data-page-swap={pathname}
                     custom={step}
-                    variants={swap}
+                    variants={currentShelfFilter !== null ? shelfSwap : swap}
                     initial={false}
                     animate={reduce || settled === swapKey ? "center" : "enter"}
                     exit={reduce ? undefined : "exit"}
@@ -462,7 +533,10 @@ export function AppShell() {
                     // reads as the new page taking over rather than two pages
                     // trading places; the arriving page keeps the house duration.
                     transition={{ duration: reduce ? 0 : DURATION.base, ease: EASE_OUT }}
-                    className="h-full"
+                    className={cn(
+                      "relative z-10 h-full",
+                      currentShelfFilter !== null && "pointer-events-none",
+                    )}
                   >
                     {outlet}
                   </motion.div>
@@ -501,7 +575,7 @@ export function AppShell() {
           {/* The cover carried from the shelf into the reader lives here, not in
             the reader: a route change blurs and scales the page it leaves, and
             an element inside that page would be dragged along with it. */}
-          <BookCoverFlight />
+          <BookCoverFlight pathname={pathname} />
         </div>
         <CommandPalette />
         {/* 备份进度同样跟着 shell：设置页可以离开，打包不能因此看不见。 */}

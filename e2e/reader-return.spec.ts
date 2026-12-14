@@ -4,10 +4,10 @@ import { expect, test } from "@playwright/test";
  * Where 返回 leads, and what the shelf remembers on the way.
  *
  * Neither is visible to the unit suite: both only exist *across* a route
- * change, and the shelf is unmounted for as long as a book is open. So an
- * arrangement held in component state does not survive the trip, even though
- * the reader looks like it is coming back to the same place — and a reader
- * that always navigates to `/` sends a reader who came from 笔记 to 书库.
+ * change. The shelf used to be unmounted for as long as a book was open, which
+ * made its first mount the whole cost of 返回; it now stays live underneath the
+ * reader. A reader that always navigates to `/` still sends a reader who came
+ * from 笔记 to 书库.
  *
  * `?demo=1` supplies the fixture books. It has to ride in on the boot
  * navigation (`/?demo=1`) because the router is a memory router and always
@@ -39,6 +39,71 @@ test("the shelf comes back in the order it was left in", async ({ page }) => {
   // the old `useState` was remounted with the route.
   await expect(page.locator("[data-shelf-scroller]")).toBeVisible();
   await expect(page.getByLabel("排序方式")).toHaveValue("titleAsc");
+});
+
+test("the open book stays mounted while the shelf arrives on 返回", async ({ page }) => {
+  await page.setViewportSize(VIEWPORT);
+  await page.goto("/?demo=1");
+  await expect(page.locator("[data-shelf-scroller]")).toBeVisible();
+
+  await page.locator(COVER).first().click();
+  const title = page.locator("[data-reader-title]");
+  await expect(title).toBeVisible();
+  const openedTitle = await title.textContent();
+  expect(openedTitle).toBeTruthy();
+
+  // The shell keeps the page it is leaving mounted for the length of its exit
+  // animation. Reading the raw URL in that farewell render used to turn
+  // `bookId` null and swap the whole book for the empty state in the same
+  // frame the route changed — tearing down foliate/PDF on the spot and freezing
+  // the main thread through the cover flight. Watch for a frame where the book
+  // and the incoming shelf coexist: that is the freeze target being deferred.
+  await page.evaluate(() => {
+    const w = window as unknown as { sawBookAndShelf?: boolean; returnObserver?: MutationObserver };
+    w.sawBookAndShelf = false;
+    const check = () => {
+      if (
+        document.querySelector("[data-reader-title]") &&
+        document.querySelector("[data-shelf-scroller]")
+      ) {
+        w.sawBookAndShelf = true;
+      }
+    };
+    const observer = new MutationObserver(check);
+    observer.observe(document.body, { childList: true, subtree: true });
+    check();
+    w.returnObserver = observer;
+  });
+
+  await page.getByRole("button", { name: "返回书库" }).first().click();
+  await expect(page.locator("[data-shelf-scroller]")).toBeVisible();
+
+  await expect
+    .poll(
+      () =>
+        page.evaluate(() => (window as unknown as { sawBookAndShelf?: boolean }).sawBookAndShelf),
+      { timeout: 2_000 },
+    )
+    .toBe(true);
+});
+
+test("the shelf is not remounted when a book opens and returns", async ({ page }) => {
+  await page.setViewportSize(VIEWPORT);
+  await page.goto("/?demo=1");
+  await expect(page.locator("[data-shelf-scroller]")).toBeVisible();
+
+  // Tag the live shelf node. If 返回 mounts a fresh LibraryPage, this marker is
+  // gone with the old DOM; the first mount of a 3,500-book shelf was measured
+  // as the entire 2.8s first-return freeze, so identity is the contract here.
+  await page.evaluate(() => {
+    document.querySelector("[data-shelf-scroller]")?.setAttribute("data-persist-probe", "kept");
+  });
+
+  await page.locator(COVER).first().click();
+  await expect(page.locator("[data-reader-title]")).toBeVisible();
+  await page.getByRole("button", { name: "返回书库" }).first().click();
+
+  await expect(page.locator('[data-shelf-scroller][data-persist-probe="kept"]')).toBeVisible();
 });
 
 test("an arrangement survives a reload, not just a trip into a book", async ({ page }) => {
@@ -128,6 +193,15 @@ test("with motion reduced the toggle swaps its words in place, without sliding",
         opacity: Number(getComputedStyle(el).opacity),
       })),
     );
+
+  // The shelf is now live from shell mount rather than fading in with the
+  // route, so its own controls may still be settling when the scroller first
+  // becomes visible. This test measures the resting state; wait for it.
+  await expect
+    .poll(async () => (await rest()).map((w) => w.opacity).toSorted(), {
+      timeout: 2_000,
+    })
+    .toEqual([0, 1]);
 
   const before = await rest();
   expect(before.map((w) => w.y)).toEqual([0, 0]);

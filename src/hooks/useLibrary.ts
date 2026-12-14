@@ -73,7 +73,15 @@ export function useBooks(query: BookQuery) {
     // shows a six-tile skeleton for a frame, which collapses the list's height
     // and clamps the scroller's scrollTop to the top.
     placeholderData: keepPreviousData,
-    staleTime: 10_000,
+    // The shelf unmounts for the whole time a book is open, and a reading
+    // session is longer than the old 10s window. So every 返回 refetched the
+    // entire shelf — on a 3000-book library that is 3000 rows over IPC, in the
+    // same commit that is already rebuilding the grid. Writes from the shelf
+    // (import/edit/delete/tag/cover) invalidate explicitly, and `useSetProgress`
+    // patches the one row reading changed, so there is no freshness to buy by
+    // refetching on every return. Invalidation still overrides `Infinity`:
+    // an explicitly invalidated query is stale and refetches on remount.
+    staleTime: Infinity,
   });
 }
 
@@ -92,7 +100,9 @@ export function useBookFacets(query: BookQuery) {
       if (demoEnabled()) return Promise.resolve(demoFacets);
       return ipc.bookFacets(query);
     },
-    staleTime: 10_000,
+    // Same reason as `useBooks`: this is another whole-library pass, and the
+    // dimensions it counts only change through a write that invalidates.
+    staleTime: Infinity,
   });
 }
 
@@ -104,7 +114,10 @@ export function useLibraryStats() {
       if (demoEnabled()) return Promise.resolve(demoLibraryStats);
       return ipc.bookStats();
     },
-    staleTime: 10_000,
+    // Another whole-library aggregate. Reading changes reading time, which the
+    // 统计 page asks its own query for — the shelf header need not re-aggregate
+    // 3000 books just because a reader came back.
+    staleTime: Infinity,
   });
 }
 
@@ -249,6 +262,12 @@ function useInvalidateShelf() {
     slow render never retries in a loop. */
 const coverAttempted = new Set<string>();
 
+/**
+ * Longer than the 420ms cover flight. The backfill's trailing invalidation
+ * refetches the whole shelf; on a first return it used to overlap the flight.
+ */
+const COVER_REFRESH_DELAY_MS = 600;
+
 /** A PDF's only cover is its first page, which Rust cannot rasterize — so the
     shelf backfills covers by rendering page 1 with pdf.js and handing the PNG
     to `book.cover_save`. Covers freshly imported PDFs too: they appear in the
@@ -275,6 +294,7 @@ export function usePdfCovers(books: BookSummary[]) {
      * invalidation — a pass that is already running is allowed to finish.
      */
     let cancelled = false;
+    let timer = 0;
     void (async () => {
       for (const book of pending) {
         coverAttempted.add(book.id);
@@ -285,10 +305,22 @@ export function usePdfCovers(books: BookSummary[]) {
           // Scanned or damaged PDFs simply keep the placeholder cover.
         }
       }
-      if (!cancelled) await queryClient.invalidateQueries({ queryKey: ["books"] });
+      if (cancelled) return;
+      // The invalidation refetches the *whole* shelf — 3000 rows over IPC on a
+      // large library — and re-lays out every card. On a first return this
+      // landed inside the 420ms cover flight and froze it halfway, which is
+      // why the flight was seen only on the second return. The pass runs at
+      // most once per book per session (`coverAttempted`), so showing the new
+      // cover half a second later costs nothing: by then the flight is over.
+      timer = window.setTimeout(() => {
+        if (!cancelled) {
+          void queryClient.invalidateQueries({ queryKey: ["books"] });
+        }
+      }, COVER_REFRESH_DELAY_MS);
     })();
     return () => {
       cancelled = true;
+      window.clearTimeout(timer);
     };
   }, [books, queryClient]);
 }

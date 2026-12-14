@@ -1,6 +1,7 @@
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 
 import { useMotion } from "@/lib/motion";
+import { SHELF_VIEWS } from "@/lib/routes";
 import { useBookHandoff, type CoverBox } from "@/stores/book-handoff";
 
 /**
@@ -15,13 +16,19 @@ import { useBookHandoff, type CoverBox } from "@/stores/book-handoff";
  *
  * It renders in the overlay host, so `fixed` means the window.
  */
-export function BookCoverFlight() {
+export function BookCoverFlight({ pathname }: { pathname: string }) {
   const m = useMotion();
   const id = useBookHandoff((s) => s.id);
+  const side = useBookHandoff((s) => s.side);
   const coverUrl = useBookHandoff((s) => s.coverUrl);
   const from = useBookHandoff((s) => s.from);
   const to = useBookHandoff((s) => s.to);
   const end = useBookHandoff((s) => s.end);
+  // Which route has to be on screen before the flight's patience clock starts.
+  // The handoff is begun in the click handler, *before* navigation; counting the
+  // 200ms from there meant a slow first commit spent all of it before the far
+  // end had even mounted, so the cover dissolved and no flight was ever seen.
+  const arrived = side === "reader" ? SHELF_VIEWS.has(pathname) : pathname === "/reader";
 
   // Nobody is going to fly this one: reduced motion, or a handoff that never
   // got an origin. Both ends hide their own cover for as long as `id` matches
@@ -37,32 +44,49 @@ export function BookCoverFlight() {
   // A fresh mount per flight, keyed by book: the launcher inside has to start
   // from "not launched" every time, and this component itself stays mounted
   // for the life of the app.
-  return <Flight key={id} coverUrl={coverUrl} from={from} to={to} onDone={end} />;
+  return <Flight key={id} coverUrl={coverUrl} from={from} to={to} onDone={end} arrived={arrived} />;
 }
 
 /**
- * How long a flight waits for somewhere to land before leaving without one.
+ * How long a flight waits, once the destination route is up, for its landing
+ * box before leaving without one.
  *
- * The far end registers its box as it mounts, a frame or two after this layer
- * does. Leaving in the meantime means leaving toward the *dissolve* box — up
- * and 16% larger — and the real box then arrives and turns the cover around in
- * mid-air (measured: scale 1.09 at y −25, then reversing to 0.2 at y −298). It
- * also re-targets the transition, and a re-targeted transition starts its
- * duration again, which parked the cover on the header for a further 350ms
- * after it had visibly arrived. Waiting a beat costs a frame nobody can see.
+ * The far end registers its box in a microtask after that commit, a frame or two
+ * after this layer does. Leaving in the meantime means leaving toward the
+ * *dissolve* box — up and 16% larger — and the real box then arrives and turns
+ * the cover around in mid-air (measured: scale 1.09 at y −25, then reversing to
+ * 0.2 at y −298). It also re-targets the transition, and a re-targeted
+ * transition starts its duration again, which parked the cover on the header
+ * for a further 350ms after it had visibly arrived. Waiting a beat costs a
+ * frame nobody can see.
+ *
+ * The clock used to start with the flight itself, in the click handler. On a
+ * first return from a large book the navigation commit could take longer than
+ * these 200ms, so the fallback always won and the cover dissolved before the
+ * shelf tile had registered — reported as "看不到飞回书架的动画". Starting it
+ * when the destination is actually on screen gives the tile its full beat.
  */
 const DISSOLVE_AFTER = 200;
+
+/**
+ * Absolute ceiling for the case where navigation never reaches the destination
+ * at all. Without it a handoff whose route change failed would leave a cover
+ * parked over the page for the rest of the session.
+ */
+const MAX_FLIGHT_WAIT = 2000;
 
 function Flight({
   coverUrl,
   from,
   to,
   onDone,
+  arrived,
 }: {
   coverUrl: string | null;
   from: CoverBox;
   to: CoverBox | null;
   onDone: () => void;
+  arrived: boolean;
 }) {
   /**
    * The frame this layer starts moving is the last frame the pad may aim at it.
@@ -78,6 +102,13 @@ function Flight({
   // the "at the shelf" transform committed *and painted* to transition from, or
   // it snaps straight to the end. A fresh `to` restarts that wait, which is what
   // keeps the aim on a destination that is still settling — see `useLandingBox`.
+  //
+  // Deliberately not gated on `image.decode()`. The cover URL is a 方册
+  // protocol URL: decode() there resolves only after another IPC round trip,
+  // which on a cold cache is exactly the wait that made even the *second*
+  // return stutter, and on a failed one holds the cover at the header until
+  // the backstop. The shelf tile and the reader header already paint this
+  // same URL, so the decoded bitmap is there when the flight needs it.
   const [launched, setLaunched] = useState(false);
   useEffect(() => {
     if (to === null) return;
@@ -88,17 +119,29 @@ function Flight({
     return () => cancelAnimationFrame(frame);
   }, [to, markLaunched]);
 
-  // ...but not forever. A cold route chunk can take longer than the gesture
-  // reads as connected, and a book with no cover never registers a landing at
-  // all; either way the cover lifts and dissolves rather than hovering. Setting
-  // an already-true state is a no-op, so this is safe to run unconditionally.
-  useEffect(() => {
-    const timer = window.setTimeout(() => {
-      markLaunched();
-      setLaunched(true);
-    }, DISSOLVE_AFTER);
-    return () => window.clearTimeout(timer);
+  // ...but not forever. Once the destination route is up, a book with no cover
+  // never registers a landing, so the cover lifts and dissolves rather than
+  // hovering. Before that route is up there is nothing to be patient *about*:
+  // counting the beat while the navigation commit is still blocked is what
+  // made the flight disappear on a first return from a large book.
+  const leave = useCallback(() => {
+    markLaunched();
+    setLaunched(true);
   }, [markLaunched]);
+
+  useEffect(() => {
+    if (!arrived) return;
+    const timer = window.setTimeout(leave, DISSOLVE_AFTER);
+    return () => window.clearTimeout(timer);
+  }, [arrived, leave]);
+
+  // Absolute backstop: a navigation that never lands must not leave a cover
+  // parked over the page forever. `markLaunched` and `setLaunched(true)` are
+  // both no-ops once the flight has already left.
+  useEffect(() => {
+    const timer = window.setTimeout(leave, MAX_FLIGHT_WAIT);
+    return () => window.clearTimeout(timer);
+  }, [leave]);
 
   // Without a landing box the cover still has to leave: a cold route chunk can
   // take longer than the gesture reads as connected, and a book with no cover

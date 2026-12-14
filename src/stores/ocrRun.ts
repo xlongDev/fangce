@@ -1,8 +1,9 @@
 import { create } from "zustand";
 
 import { pageImageDataUrl } from "@/features/reader/pdfOcr";
-import { runOcrBatch } from "@/features/reader/ocrBatch";
+import { runOcrBatch, type OcrBatchResult } from "@/features/reader/ocrBatch";
 import { ipc } from "@/lib/ipc";
+import { pinDoc, unpinDoc } from "@/lib/pdf";
 import { showToast } from "@/stores/toasts";
 
 /**
@@ -31,11 +32,13 @@ import { showToast } from "@/stores/toasts";
  *   button again resumes exactly where it stopped, with no bookkeeping to
  *   recover.
  *
- * 🔴 **This leans on `loadDoc` keeping the document for the session.** Rendering
- * page 300 of a book whose reader has been unmounted only works because
- * `lib/pdf.ts` caches one `PDFDocumentProxy` per book and never destroys it. If
- * a "release the document when the reader closes" cleanup is ever added, this
- * run starts failing a few pages in, and it will look like the provider's fault.
+ * 🔴 **This leans on `loadDoc` keeping the document alive for the whole run.**
+ * Rendering page 300 of a book whose reader has been unmounted only works
+ * because `lib/pdf.ts` holds a `PDFDocumentProxy` per book. That cache is
+ * bounded now (`MAX_DOCS`, three), so the run pins its book for its lifetime:
+ * without the pin, opening three other PDFs mid-run would evict this one and
+ * the run would start failing a few pages in, looking like the provider's
+ * fault.
  */
 export type OcrRunStatus = "running" | "stopping" | "done";
 
@@ -87,22 +90,30 @@ export const useOcrRun = create<OcrRunState>()((set, get) => ({
     }
 
     stopRequested = false;
+    // Pinned before the first page and released when the loop lets go, so the
+    // document this run is walking cannot be trimmed away under it.
+    pinDoc(bookId);
     set({
       run: { bookId, total: pages.length, index: 0, stored: [], failed: [], status: "running" },
     });
 
-    const result = await runOcrBatch(pages, {
-      recognisePage: async (page) => {
-        // 0-based page to the 1-based one the renderer speaks, then back to the
-        // 0-based one the command takes — the only place the two conventions
-        // meet, and the reason both numbers are written out here.
-        const image = await pageImageDataUrl(bookId, page + 1);
-        await ipc.ocrPage(bookId, page, image);
-      },
-      onProgress: ({ index }) =>
-        set((state) => (state.run ? { run: { ...state.run, index } } : {})),
-      isCancelled: () => stopRequested,
-    });
+    let result: OcrBatchResult;
+    try {
+      result = await runOcrBatch(pages, {
+        recognisePage: async (page) => {
+          // 0-based page to the 1-based one the renderer speaks, then back to
+          // the 0-based one the command takes — the only place the two
+          // conventions meet, and the reason both numbers are written out here.
+          const image = await pageImageDataUrl(bookId, page + 1);
+          await ipc.ocrPage(bookId, page, image);
+        },
+        onProgress: ({ index }) =>
+          set((state) => (state.run ? { run: { ...state.run, index } } : {})),
+        isCancelled: () => stopRequested,
+      });
+    } finally {
+      unpinDoc(bookId);
+    }
 
     const finished: OcrRun = {
       bookId,

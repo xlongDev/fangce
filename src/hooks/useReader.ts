@@ -3,7 +3,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { ipc } from "@/lib/ipc";
 import { demoBooks, demoChapter, demoEnabled, demoToc } from "@/lib/demo";
 import { readPdfOutline, type PdfOutlineItem } from "@/lib/pdf";
-import type { BookImage, ChapterMeta } from "@/types/ipc";
+import type { BookImage, BookSummary, ChapterMeta } from "@/types/ipc";
 import { showToast } from "@/stores/toasts";
 
 /** A single book for the reader header. */
@@ -102,13 +102,39 @@ export function usePdfOutline(bookId: string | null, enabled: boolean) {
   });
 }
 
-/** Records a reading position. `location` is an opaque CFI for foliate books;
- *  leaving it out keeps whatever anchor is already stored. */
+/**
+ * Records a reading position. `location` is an opaque CFI for foliate books;
+ * leaving it out keeps whatever anchor is already stored.
+ *
+ * The shelf is unmounted while reading and its list query no longer refetches
+ * on every return (see `useBooks`), so the row reading just changed is patched
+ * into every cached list here. `repository::set_progress` writes exactly these
+ * four columns — patching them keeps the progress bar, the 最近 sort and the
+ * next open's resume point honest without sending 3000 rows over IPC again.
+ */
 export function useSetProgress(bookId: string | null) {
+  const queryClient = useQueryClient();
   return useMutation({
     mutationFn: ({ progress, location }: { progress: number; location?: string }) => {
       if (!bookId) return Promise.resolve();
       return ipc.readerSetProgress(bookId, progress, location ?? null);
+    },
+    onSuccess: (_result, { progress, location }) => {
+      if (!bookId) return;
+      const at = Math.floor(Date.now() / 1000);
+      queryClient.setQueriesData<BookSummary[]>({ queryKey: ["books", "list"] }, (rows) => {
+        if (!rows?.some((row) => row.id === bookId)) return rows;
+        return rows.map((row) =>
+          row.id === bookId
+            ? {
+                ...row,
+                progress,
+                lastReadAt: at,
+                location: location ?? row.location,
+              }
+            : row,
+        );
+      });
     },
   });
 }

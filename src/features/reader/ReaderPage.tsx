@@ -3054,6 +3054,46 @@ export function ReaderPage() {
   const initialAnnotation = searchParams.get("annotation");
   const [picking, setPicking] = useState(false);
 
+  /**
+   * Freeze the last book the URL named, so the reader the shell is sending out
+   * keeps rendering a real book through its exit animation.
+   *
+   * `AnimatePresence` re-renders the page it is leaving with the *new* route's
+   * context. On 返回 that URL is the shelf's — no `book` parameter — so reading
+   * it raw turns `bookId` null and `ReaderHost` swaps the whole book for its
+   * empty state. Measured in the dev probe: `路由提交 shelf` and `ReaderView
+   * 卸载` landed in the same +31ms frame, then the main thread froze for
+   * ~2.8s while foliate/PDF tore down and the cover flight sat stuck. Deferring
+   * that teardown until the exit actually ends lets the flight finish first.
+   *
+   * Only the *rendered* target is frozen. The sync effect below still reads the
+   * raw ids, so pairing keeps following the real URL; a fresh book always wins
+   * (the state sits in render, with a guard, so there is no extra commit).
+   */
+  const target = useMemo(
+    () => ({
+      bookId,
+      pairedId,
+      initialChapter,
+      initialOffset,
+      initialQuery,
+      initialSnippet,
+      initialAnnotation,
+    }),
+    [
+      bookId,
+      pairedId,
+      initialChapter,
+      initialOffset,
+      initialQuery,
+      initialSnippet,
+      initialAnnotation,
+    ],
+  );
+  const [frozen, setFrozen] = useState(target);
+  if (target.bookId !== null && target !== frozen) setFrozen(target);
+  const live = target.bookId === null ? frozen : target;
+
   // One effect keeps the URL and the store telling the same story, and the
   // order inside it is the whole point: a solo open of a book that is
   // remembered in a pair must *restore* the pair, while a pair the reader
@@ -3098,8 +3138,9 @@ export function ReaderPage() {
   }, [bookId, pairedId, searchParams, setSearchParams]);
 
   // A book paired with itself is not a pair; the URL reads as solo so the
-  // reader page never renders the same book twice.
-  const split = bookId !== null && pairedId !== null && pairedId !== bookId;
+  // reader page never renders the same book twice. Derived from the frozen
+  // target so the outgoing page keeps its pair until the exit ends.
+  const split = live.bookId !== null && live.pairedId !== null && live.pairedId !== live.bookId;
 
   // One way out, shared by the seam's ✕ and the picker's own button.
   const exitPair = () => {
@@ -3116,8 +3157,8 @@ export function ReaderPage() {
   const picker = (
     <PairPicker
       open={picking}
-      currentId={bookId}
-      partnerId={pairedId}
+      currentId={live.bookId}
+      partnerId={live.pairedId}
       onPick={(id) => {
         setPicking(false);
         const next = new URLSearchParams(searchParams);
@@ -3133,13 +3174,13 @@ export function ReaderPage() {
     return (
       <>
         <SplitReader
-          bookId={bookId}
-          partnerId={pairedId}
-          initialChapter={initialChapter}
-          initialQuery={initialQuery}
-          initialSnippet={initialSnippet}
-          initialOffset={initialOffset}
-          initialAnnotation={initialAnnotation}
+          bookId={live.bookId!}
+          partnerId={live.pairedId!}
+          initialChapter={live.initialChapter}
+          initialQuery={live.initialQuery}
+          initialSnippet={live.initialSnippet}
+          initialOffset={live.initialOffset}
+          initialAnnotation={live.initialAnnotation}
           onOpenPair={() => setPicking(true)}
           onExitPair={exitPair}
         />
@@ -3151,12 +3192,12 @@ export function ReaderPage() {
   return (
     <>
       <ReaderHost
-        bookId={bookId}
-        initialChapter={initialChapter}
-        initialQuery={initialQuery}
-        initialSnippet={initialSnippet}
-        initialOffset={initialOffset}
-        initialAnnotation={initialAnnotation}
+        bookId={live.bookId}
+        initialChapter={live.initialChapter}
+        initialQuery={live.initialQuery}
+        initialSnippet={live.initialSnippet}
+        initialOffset={live.initialOffset}
+        initialAnnotation={live.initialAnnotation}
         onOpenPair={() => setPicking(true)}
       />
       {picker}
