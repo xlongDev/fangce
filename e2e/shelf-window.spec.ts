@@ -29,6 +29,20 @@ test("the shelf renders a window of the list, and holds its true height", async 
   const shelf = page.locator("[data-shelf-scroller]");
   await expect(shelf).toBeVisible();
   await expect(page.locator("[data-book-cover]").first()).toBeVisible();
+  // The shelf is mounted for the life of the shell now, so its first tiles can
+  // still be in their staggered entrance when `toBeVisible` resolves. The
+  // sampler below is about tiles arriving *from a scroll*; letting the entrance
+  // bleed into it would read that first opacity:0 as a scroll fade-in.
+  await expect
+    .poll(() =>
+      page.evaluate(() =>
+        [...document.querySelectorAll("[data-book-cover]")].every((cover) => {
+          const card = cover.parentElement?.parentElement;
+          return card ? Number.parseFloat(getComputedStyle(card).opacity) > 0.99 : true;
+        }),
+      ),
+    )
+    .toBe(true);
 
   // Counts the tiles and the palest a card ever gets, sampled inside the page:
   // both exist for the length of a scroll frame.

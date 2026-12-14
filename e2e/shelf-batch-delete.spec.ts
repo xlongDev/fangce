@@ -199,7 +199,25 @@ async function go(page: Page, name: string): Promise<void> {
   // page in place, and a count of one would then pass on the page we meant to
   // leave.
   await expect(page.getByRole("heading", { level: 1, name })).toBeVisible();
-  await expect(page.locator("[data-shelf-scroller]")).toHaveCount(1);
+  // One *visible* shelf. AppShell keeps a shelf mounted for the life of the
+  // shell, and fades it out on non-shelf routes, so a raw count sees both the
+  // hidden persistent layer and the arriving page's own shelf. Only the layer
+  // that is actually painted counts as "the swap has landed".
+  await expect
+    .poll(() =>
+      page.locator("[data-shelf-scroller]").evaluateAll(
+        (els) =>
+          els.filter((el) => {
+            let node: HTMLElement | null = el as HTMLElement;
+            while (node) {
+              if (Number.parseFloat(getComputedStyle(node).opacity) < 0.01) return false;
+              node = node.parentElement;
+            }
+            return true;
+          }).length,
+      ),
+    )
+    .toBe(1);
 }
 
 test("a batch delete moves the books to the bin, and emptying it takes their rows", async ({
@@ -295,8 +313,11 @@ test("a batch delete moves the books to the bin, and emptying it takes their row
     bookmarks: 2,
   });
 
-  // Send them back and take the irreversible path.
-  await page.getByRole("button", { name: "选择", exact: true }).click();
+  // Send them back and take the irreversible path. The shelf is persistent
+  // now (AppShell keeps it mounted), so selection mode can still be on from
+  // the first pass — only enter it if the toolbar is offering "选择".
+  const toggle = page.getByRole("button", { name: /^(选择|完成)$/ }).first();
+  if ((await toggle.textContent())?.trim() === "选择") await toggle.click();
   const shelfBar = page.locator("[data-batch-bar]").filter({ hasText: "打标签" });
   await shelfBar.getByRole("button", { name: "全选" }).click();
   await shelfBar.getByRole("button", { name: "删除" }).click();
