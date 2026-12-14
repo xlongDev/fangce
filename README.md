@@ -174,6 +174,7 @@ Requirements: **Node 22+, pnpm 11+, Rust 1.94+**; macOS also needs Xcode Command
 | `pnpm verify:rust` | rustfmt check + clippy (`-D warnings`) + cargo test    |
 | `pnpm verify:all`  | Frontend gates + Rust gates                            |
 | `pnpm tauri build` | Build the current platform's installer                 |
+| `pnpm build:dmg`   | Build the macOS DMG (detaches stale volumes first)     |
 
 Rust also has `pnpm rust:check` / `rust:fmt` / `rust:lint` / `rust:test`.
 

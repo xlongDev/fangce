@@ -21,6 +21,7 @@
     "verify:rust": "pnpm rust:fmt:check && pnpm rust:lint && pnpm rust:test",
     "verify:all": "pnpm verify && pnpm verify:rust",
     "tauri": "tauri",
+    "build:dmg": "bash scripts/build-dmg.sh",
     "icons": "python3 scripts/generate-icons.py",
     "hooks": "git config core.hooksPath .githooks",
     "rust:check": "cargo check --manifest-path src-tauri/Cargo.toml --all-targets",

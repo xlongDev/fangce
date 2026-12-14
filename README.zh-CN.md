@@ -174,6 +174,7 @@ pnpm dev        # 加 ?demo=1 得到一份样本书架（?demo=1&books=84 可放
 | `pnpm verify:rust` | rustfmt 检查 + clippy（`-D warnings`）+ cargo test |
 | `pnpm verify:all`  | 前端门禁 + Rust 门禁                               |
 | `pnpm tauri build` | 打包当前平台安装包                                 |
+| `pnpm build:dmg`   | 打包 macOS DMG（先弹出残留同名卷，保住背景）       |
 
 Rust 侧另有 `pnpm rust:check` / `rust:fmt` / `rust:lint` / `rust:test`。
 
