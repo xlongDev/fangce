@@ -52,7 +52,9 @@ async function openBook(page: Page) {
  * polled, on the one engine this app ships on.
  */
 async function chapter(page: Page): Promise<{ index: number; total: number }> {
-  const text = (await page.locator("header p").nth(1).textContent()) ?? "";
+  // Scope to the routed page: AppShell keeps the shelf mounted behind it, so
+  // a document-wide `header p` picks up the shelf's "所有导入的书籍" instead.
+  const text = (await page.locator("[data-page-swap] header p").nth(1).textContent()) ?? "";
   const match = /第\s*(\d+)\s*\/\s*(\d+)\s*[章页]/.exec(text);
   if (!match) throw new Error(`章节读不出来：${JSON.stringify(text)}`);
   return { index: Number(match[1]), total: Number(match[2]) };
@@ -60,7 +62,7 @@ async function chapter(page: Page): Promise<{ index: number; total: number }> {
 
 /** `-1` while the header has not settled, so a poll can ride out a transition. */
 async function chapterIndex(page: Page): Promise<number> {
-  const text = (await page.locator("header p").nth(1).textContent()) ?? "";
+  const text = (await page.locator("[data-page-swap] header p").nth(1).textContent()) ?? "";
   const match = /第\s*(\d+)\s*\/\s*(\d+)\s*[章页]/.exec(text);
   return match ? Number(match[1]) : -1;
 }

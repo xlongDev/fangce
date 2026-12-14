@@ -184,7 +184,8 @@ async function spreadColumn(page: Page): Promise<number> {
  * animates — which is exactly when this is being polled.
  */
 async function chapterIndex(page: Page): Promise<number> {
-  const text = (await page.locator("header p").nth(1).textContent()) ?? "";
+  // Scope to the routed page: the persistent shelf behind it also has a header.
+  const text = (await page.locator("[data-page-swap] header p").nth(1).textContent()) ?? "";
   const match = /第\s*(\d+)\s*\/\s*(\d+)\s*[章页]/.exec(text);
   return match ? Number(match[1]) : -1;
 }

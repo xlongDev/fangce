@@ -59,8 +59,12 @@ function measure(): Metrics {
   const viewport = document.querySelector("[data-reading-viewport]");
   const drawer = viewport?.querySelector("aside") ?? null;
   const scroller = drawer?.querySelector<HTMLElement>(".overflow-y-auto") ?? null;
-  const header = rect(document.querySelector("header"));
-  const footer = rect(document.querySelector("footer"));
+  // The shelf is persistent behind the routed page (AppShell keeps it mounted
+  // to avoid the first-return remount stall), so a document-wide query would
+  // hit the shelf's chrome instead of the reader's. Scope to the routed page.
+  const pageRoot = document.querySelector("[data-page-swap]");
+  const header = rect(pageRoot?.querySelector("header") ?? null);
+  const footer = rect(pageRoot?.querySelector("footer") ?? null);
   const vp = rect(viewport);
   const d = rect(drawer);
   return {
