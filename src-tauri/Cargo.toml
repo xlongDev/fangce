@@ -78,6 +78,10 @@ tokio-tungstenite = { version = "0.30.0", features = ["rustls-tls-native-roots"]
 # aws-lc-rs is the maintained provider (ring's is deprecated since 0.23.48 and
 # has no post-quantum key exchange); `ring` stays on for tokio-tungstenite.
 rustls = { version = "0.23.48", default-features = false, features = ["aws_lc_rs", "ring", "std", "tls12"] }
+# The Edge socket shares one rustls config so TLS sessions can resume across
+# the fresh connections each utterance opens; the same native root store
+# tokio-tungstenite loads by default is built here directly.
+rustls-native-certs = "0.8.5"
 chrono = { version = "0.4.45", default-features = false, features = ["std", "clock"] }
 tokio = { version = "1.54.1", features = ["time", "sync"] }
 tauri-plugin-deep-link = "2.6.3"

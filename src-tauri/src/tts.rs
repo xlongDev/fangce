@@ -42,8 +42,8 @@
 
 use std::future::Future;
 use std::net::{IpAddr, Ipv4Addr};
-use std::sync::OnceLock;
 use std::sync::atomic::{AtomicI64, Ordering};
+use std::sync::{Arc, OnceLock};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use base64::Engine as _;
@@ -56,7 +56,7 @@ use tokio_tungstenite::tungstenite::Message;
 use tokio_tungstenite::tungstenite::client::IntoClientRequest;
 use tokio_tungstenite::tungstenite::handshake::client::Request as WsRequest;
 use tokio_tungstenite::tungstenite::http::{HeaderName, HeaderValue, Response, StatusCode};
-use tokio_tungstenite::{MaybeTlsStream, WebSocketStream, client_async_tls};
+use tokio_tungstenite::{Connector, MaybeTlsStream, WebSocketStream, client_async_tls_with_config};
 
 use crate::ai::AiConfig;
 use crate::error::{AppError, AppResult};
@@ -974,6 +974,45 @@ struct RawTag {
     categories: Vec<String>,
 }
 
+/// One rustls config for every Edge connection.
+///
+/// The socket itself is still new per utterance (see [`turn`]), but building
+/// a fresh default connector per turn also threw away rustls's in-memory
+/// session store: every chunk paid a full TLS handshake. Sharing this config
+/// keeps that store alive, so later connections resume the session instead.
+fn edge_tls_config() -> AppResult<Arc<rustls::ClientConfig>> {
+    static CONFIG: OnceLock<Result<Arc<rustls::ClientConfig>, String>> = OnceLock::new();
+    CONFIG
+        .get_or_init(|| {
+            // reqwest 0.13 turns on rustls's `aws_lc_rs` provider while
+            // tokio-tungstenite's TLS keeps `ring` enabled; with both features
+            // on, rustls refuses to guess and `ClientConfig::builder()` panics
+            // before the socket is ever used — debug builds lose the invoke
+            // silently (the renderer waits forever on a promise that is never
+            // answered), release builds abort the process. Pin the default
+            // once; a second call is a no-op error we ignore. aws-lc-rs is the
+            // maintained provider: ring's was deprecated in rustls 0.23.48 for
+            // having no post-quantum key exchange.
+            let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
+            let rustls_native_certs::CertificateResult { certs, errors, .. } =
+                rustls_native_certs::load_native_certs();
+            if !errors.is_empty() {
+                tracing::warn!(?errors, "系统根证书加载有错误，Edge TLS 使用其余可用证书");
+            }
+            if certs.is_empty() {
+                return Err("系统根证书为空，无法连接 Edge 语音服务".into());
+            }
+            let mut roots = rustls::RootCertStore::empty();
+            let (added, ignored) = roots.add_parsable_certificates(certs);
+            tracing::debug!(added, ignored, "Edge TLS 根证书已加载");
+            Ok(Arc::new(
+                rustls::ClientConfig::builder().with_root_certificates(roots).with_no_client_auth(),
+            ))
+        })
+        .clone()
+        .map_err(AppError::Message)
+}
+
 /// Opens the socket, trying every address the host resolves to.
 ///
 /// `TcpStream::connect("host:port")` stops at the first address that completes a
@@ -983,16 +1022,7 @@ struct RawTag {
 /// address that works ever being tried. Resolving here and running the whole
 /// handshake per address is what lets that case fall through.
 async fn connect() -> Result<WebSocketStream<MaybeTlsStream<TcpStream>>, Attempt> {
-    // reqwest 0.13 turns on rustls's `aws_lc_rs` provider while
-    // tokio-tungstenite's TLS keeps `ring` enabled; with both features on,
-    // rustls refuses to guess and `client_async_tls` panics before the socket
-    // is ever used — debug builds lose the invoke silently (the renderer waits
-    // forever on a promise that is never answered), release builds abort the
-    // process. Pin the default once; a second call is a no-op error we ignore.
-    // aws-lc-rs is the maintained provider: ring's was deprecated in rustls
-    // 0.23.48 for having no post-quantum key exchange.
-    // ponytail: revisit if tokio-tungstenite ever grows an explicit-provider API.
-    let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
+    let connector = Connector::Rustls(edge_tls_config().map_err(Attempt::Failed)?);
     let addresses = lookup_host((WSS_HOST, 443)).await.map_err(|err| {
         // The resolver hands out EAI_AGAIN on a congested network; waiting is
         // the answer, while a 1s retry just asks the same failing resolver.
@@ -1007,7 +1037,14 @@ async fn connect() -> Result<WebSocketStream<MaybeTlsStream<TcpStream>>, Attempt
                 continue;
             }
         };
-        match client_async_tls(handshake_request()?, stream).await {
+        match client_async_tls_with_config(
+            handshake_request()?,
+            stream,
+            None,
+            Some(connector.clone()),
+        )
+        .await
+        {
             Ok((socket, _)) => return Ok(socket),
             // A refusal is the service answering, so another address gets the
             // same answer; let it decide whether this was a clock after all.
@@ -1419,6 +1456,13 @@ mod tests {
         assert_eq!(value("origin"), "chrome-extension://jdiccldimpdaibmpdkjnbmckianbfold");
         assert!(value("cookie").starts_with("muid="), "{}", value("cookie"));
         assert!(value("user-agent").contains("Edg/"), "{}", value("user-agent"));
+    }
+
+    #[test]
+    fn the_edge_tls_config_is_shared_so_sessions_can_resume() {
+        let first = edge_tls_config().expect("config");
+        let second = edge_tls_config().expect("config");
+        assert!(Arc::ptr_eq(&first, &second), "同一份 ClientConfig 才能共享会话存储");
     }
 
     #[test]
