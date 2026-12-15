@@ -42,6 +42,7 @@
 
 use std::future::Future;
 use std::net::{IpAddr, Ipv4Addr};
+use std::sync::OnceLock;
 use std::sync::atomic::{AtomicI64, Ordering};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
@@ -724,6 +725,27 @@ pub fn custom_voice(config: &AiConfig) -> Option<EdgeVoice> {
     })
 }
 
+/// One client for every custom-voice request. A fresh `reqwest::Client` per
+/// utterance threw away its connection pool, so consecutive sentences and
+/// export chunks paid a new TCP+TLS handshake each; the shared client keeps
+/// pooled connections alive between requests.
+fn custom_client() -> AppResult<reqwest::Client> {
+    static CLIENT: OnceLock<Result<reqwest::Client, String>> = OnceLock::new();
+    CLIENT
+        .get_or_init(|| {
+            reqwest::Client::builder()
+                .timeout(CUSTOM_SPEAK_TIMEOUT)
+                // Same dual-stack trap as Edge: a host that answers over IPv6
+                // but resets one layer up would fail every request on such a
+                // network.
+                .local_address(IpAddr::V4(Ipv4Addr::UNSPECIFIED))
+                .build()
+                .map_err(|err| format!("无法创建语音客户端：{err}"))
+        })
+        .clone()
+        .map_err(AppError::Message)
+}
+
 /// Synthesises one utterance through the reader's own OpenAI-compatible
 /// `/audio/speech` service.
 ///
@@ -750,13 +772,7 @@ pub async fn speak_custom(text: &str, config: &AiConfig) -> AppResult<EdgeClip> 
         ));
     }
 
-    let client = reqwest::Client::builder()
-        .timeout(CUSTOM_SPEAK_TIMEOUT)
-        // Same dual-stack trap as Edge: a host that answers over IPv6 but
-        // resets one layer up would fail every request on such a network.
-        .local_address(IpAddr::V4(Ipv4Addr::UNSPECIFIED))
-        .build()
-        .map_err(|err| AppError::Message(format!("无法创建语音客户端：{err}")))?;
+    let client = custom_client()?;
     let body = serde_json::json!({
         "model": model,
         "voice": voice,
