@@ -9,6 +9,7 @@ import {
   pdfWashNeedle,
   queuePosition,
   speechSeconds,
+  SPEECH_UNIT_MAX_CHARS,
   speechUnits,
   stepIndex,
   unitAtChar,
@@ -41,6 +42,16 @@ describe("speechUnits", () => {
       { text: "第二句。", source: 0, start: 4, end: 8 },
       { text: "第三句。", source: 3, start: 0, end: 4 },
     ]);
+  });
+
+  it("cuts an unpunctuated run longer than one request into request-sized units", () => {
+    const text = "长".repeat(2000);
+    const units = speechUnits([{ index: 0, text }], SPEECH_UNIT_MAX_CHARS);
+    expect(units.map((unit) => unit.text.length)).toEqual([900, 900, 200]);
+    expect(units.map((unit) => unit.start)).toEqual([0, 900, 1800]);
+    for (const unit of units) {
+      expect(text.slice(unit.start, unit.end)).toBe(unit.text);
+    }
   });
 
   it("keeps sentence offsets sliceable out of the raw text", () => {

@@ -13,6 +13,7 @@ import {
   cursorAt,
   paragraphIndex,
   pdfWashNeedle,
+  SPEECH_UNIT_MAX_CHARS,
   speechUnits,
   stepIndex,
   washSpan,
@@ -219,7 +220,7 @@ export function useReadAloud({
   // another document. The reader's highlight level is not part of the cut (see
   // `speechUnits`), so changing it never recuts the queue under the voice.
   const speechQueue = useMemo(
-    () => (useFoliate ? [] : speechUnits(speechSources(paragraphs ?? []))),
+    () => (useFoliate ? [] : speechUnits(speechSources(paragraphs ?? []), SPEECH_UNIT_MAX_CHARS)),
     [useFoliate, paragraphs],
   );
   /**

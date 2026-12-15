@@ -307,14 +307,45 @@ export function wordCues(text: string, words: readonly { at: number; text: strin
  * would then land on a different run of the same text, which is exactly the
  * jump this avoids.
  */
-export function speechUnits(sources: readonly SpeechSource[]): SpeechUnit[] {
+/**
+ * One request's ceiling for a spoken unit. `tts::MAX_TEXT_CHARS` is 1000 and
+ * the export path leaves the same 100-character headroom for SSML escaping; a
+ * single unpunctuated run longer than this used to fail validation and end the
+ * whole read-aloud session, so readers pass this limit and get request-sized
+ * units instead. Callers with their own cutter (AI answers prefer a
+ * punctuation boundary) leave it unset and keep whole sentences.
+ */
+export const SPEECH_UNIT_MAX_CHARS = 900;
+
+export function speechUnits(
+  sources: readonly SpeechSource[],
+  maxChars: number = Number.POSITIVE_INFINITY,
+): SpeechUnit[] {
   const units: SpeechUnit[] = [];
   for (const source of sources) {
     if (source.text.trim() === "") continue;
     for (const span of sentenceSpans(source.text)) {
       const { text, start, end } = trimSpan(source.text.slice(span.start, span.end), span.start);
       if (text === "") continue;
-      units.push({ text, source: source.index, start, end });
+      if (text.length <= maxChars) {
+        units.push({ text, source: source.index, start, end });
+        continue;
+      }
+      let cursor = 0;
+      while (cursor < text.length) {
+        let stop = Math.min(cursor + maxChars, text.length);
+        // Never split a surrogate pair across two utterances.
+        const code = text.charCodeAt(stop - 1);
+        if (stop < text.length && code >= 0xd800 && code <= 0xdbff) stop -= 1;
+        const piece = text.slice(cursor, stop);
+        const lead = piece.length - piece.trimStart().length;
+        const clean = piece.trim();
+        if (clean !== "") {
+          const from = start + cursor + lead;
+          units.push({ text: clean, source: source.index, start: from, end: from + clean.length });
+        }
+        cursor = stop;
+      }
     }
   }
   return units;

@@ -25,7 +25,7 @@ import { EASE_OUT } from "@/lib/motion";
 import type { LayoutMode, PageTransition } from "./theme";
 import { nextChapterSection } from "./foliateChapters";
 import { DEFAULT_MARGIN_X } from "@/stores/reader";
-import { speechUnits, unitsFromOffset } from "./speech";
+import { SPEECH_UNIT_MAX_CHARS, speechUnits, unitsFromOffset } from "./speech";
 import type { SpeechUnit, Span } from "./speech";
 import { foliateWash } from "./ttsWash";
 import type { TtsWashStyle } from "./ttsWash";
@@ -811,7 +811,10 @@ const firstVisibleBlock = (blocks: readonly TextBlock[], host: HTMLElement | nul
  */
 const unitsFrom = (blocks: readonly TextBlock[], block: number, offset: number): SpeechUnit[] =>
   unitsFromOffset(
-    speechUnits(blocks.map((entry, index) => ({ index, text: entry.text }))),
+    speechUnits(
+      blocks.map((entry, index) => ({ index, text: entry.text })),
+      SPEECH_UNIT_MAX_CHARS,
+    ),
     block,
     offset,
   );
