@@ -17,7 +17,7 @@
 //!
 //! Nothing in here writes to the library database. Export is derived output.
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::future::Future;
 use std::path::Path;
 use std::time::Duration;
@@ -52,8 +52,11 @@ const MAX_CHUNK_CHARS: usize = MAX_UTTERANCE;
 /// waiting on the service, so a bounded window overlaps handshake and
 /// synthesis latency without turning the export into a burst the free endpoint
 /// answers with 429.
-/// ponytail: fixed 6-way window; a 109-chunk live run at 3 hit zero 429s.
-const MAX_IN_FLIGHT_CHUNKS: usize = 6;
+/// ponytail: fixed 8-way window. A sustained 10-way real export drew a reset
+/// storm (54 TCP resets in 3 minutes, 13 of them failing twice into 10s
+/// cooldowns); 8-way drew 2 resets, both recovered by the immediate retry.
+/// Drop to 6 if 8 starts resetting repeatedly too.
+const MAX_IN_FLIGHT_CHUNKS: usize = 8;
 /// A long batch makes the free Edge endpoint stall now and then. One timeout
 /// must not throw away a whole book: retry each utterance like DeepRead does —
 /// three attempts, 1s then 3s between them — and only fail when all are spent.
@@ -878,11 +881,14 @@ where
     let mut chapter_skips = 0usize;
     // Every chapter before `cursor` is fully processed (cached or committed).
     let mut cursor = 0usize;
-    // `buffered` polls up to MAX_IN_FLIGHT_CHUNKS chunks at once but yields
-    // them in input order, so audio, progress, chapter writes and errors stay
-    // in reading order. Breaking on stop drops whatever is still in flight.
-    let mut stream = futures_util::stream::iter(work)
-        .map(|(position, chunk)| {
+    // `buffer_unordered` keeps every slot busy on a live request: `buffered`
+    // held a finished chunk's slot until all earlier chunks finished too
+    // (head-of-line blocking), which a live trace showed leaving 21% of an
+    // 8-way window idle. Results are re-sequenced below so audio, progress,
+    // chapter writes and errors still follow reading order. Breaking on stop
+    // drops whatever is still in flight.
+    let mut stream = futures_util::stream::iter(work.into_iter().enumerate())
+        .map(|(ordinal, (position, chunk))| {
             let planned = &planned;
             let synthesize = &synthesize;
             let cancelled = &cancelled;
@@ -891,124 +897,130 @@ where
                 let outcome =
                     synthesize_chunk(synthesize, &part.texts, &part.voice_ids, &chunk, cancelled)
                         .await;
-                (position, chunk, outcome)
+                (ordinal, position, chunk, outcome)
             }
         })
-        .buffered(MAX_IN_FLIGHT_CHUNKS);
+        .buffer_unordered(MAX_IN_FLIGHT_CHUNKS);
+    let mut pending: BTreeMap<usize, (usize, Chunk, ChunkOutcome)> = BTreeMap::new();
+    let mut next_ordinal = 0usize;
 
-    loop {
+    'chunks: loop {
         // 整章跳过也要看暂停标志：全缓存的书一秒跑完，句边界一次都不经过，
         // 不然读者点了暂停却拿到「导出完成」。
         if cancelled() {
             stopped = true;
             break;
         }
-        let Some((position, chunk, outcome)) = stream.next().await else { break };
-        // Cached chapters have no chunks to wait for: record them as soon as
-        // the reading order reaches them.
-        while cursor < position {
-            let part = &planned[cursor];
-            let entry = reusable
-                .get(&part.chapter.idx)
-                .expect("a skipped chapter always has its manifest entry");
-            let (index, title) = record_cached(
-                part,
-                entry,
-                &mut manifest,
-                &voice,
-                &mut skipped,
-                &mut voice_switches,
-                &mut done,
-            );
-            emit(done, index, &title, "已导出，跳过", false);
-            cursor += 1;
-        }
-        let part = &planned[position];
-        let index = part.chapter.idx;
-        if chunk.voice != voice {
-            voice_switches += chunk.count;
-        }
-        match outcome {
-            ChunkOutcome::Clip(clip) => {
-                append_audio(&mut audio, &clip)?;
-                done += chunk.count;
-                emit(done, index, &part.chapter.title, "正在合成", false);
+        let Some((ordinal, position, chunk, outcome)) = stream.next().await else { break };
+        pending.insert(ordinal, (position, chunk, outcome));
+        while let Some((position, chunk, outcome)) = pending.remove(&next_ordinal) {
+            next_ordinal += 1;
+            // Cached chapters have no chunks to wait for: record them as soon as
+            // the reading order reaches them.
+            while cursor < position {
+                let part = &planned[cursor];
+                let entry = reusable
+                    .get(&part.chapter.idx)
+                    .expect("a skipped chapter always has its manifest entry");
+                let (index, title) = record_cached(
+                    part,
+                    entry,
+                    &mut manifest,
+                    &voice,
+                    &mut skipped,
+                    &mut voice_switches,
+                    &mut done,
+                );
+                emit(done, index, &title, "已导出，跳过", false);
+                cursor += 1;
             }
-            ChunkOutcome::Stopped => {
-                stopped = true;
-                break;
+            let part = &planned[position];
+            let index = part.chapter.idx;
+            if chunk.voice != voice {
+                voice_switches += chunk.count;
             }
-            ChunkOutcome::Failed { sentence, error } => {
-                // Keep the provider's own message ("Edge 语音请求超时…")
-                // and say where it happened, so a retry-exhausted run is
-                // actionable rather than just "something went wrong".
-                return Err(AppError::Message(format!(
-                    "第 {} 章第 {} 句合成失败：{}",
-                    index + 1,
-                    sentence + 1,
-                    error
-                )));
-            }
-            ChunkOutcome::Split(sentences) => {
-                for (offset, sentence) in sentences.into_iter().enumerate() {
-                    let at = chunk.first + offset;
-                    match sentence {
-                        Some(clip) => {
-                            append_audio(&mut audio, &clip)?;
-                            done += 1;
-                            emit(done, index, &part.chapter.title, "正在合成", false);
-                        }
-                        None => {
-                            skipped_sentences.push(SkippedUtterance {
-                                chapter: index + 1,
-                                sentence: at + 1,
-                                text: clip_text(&part.texts[at], 120),
-                            });
-                            chapter_skips += 1;
-                            done += 1;
-                            emit(done, index, &part.chapter.title, "跳过无法朗读的句子", false);
+            match outcome {
+                ChunkOutcome::Clip(clip) => {
+                    append_audio(&mut audio, &clip)?;
+                    done += chunk.count;
+                    emit(done, index, &part.chapter.title, "正在合成", false);
+                }
+                ChunkOutcome::Stopped => {
+                    stopped = true;
+                    break 'chunks;
+                }
+                ChunkOutcome::Failed { sentence, error } => {
+                    // Keep the provider's own message ("Edge 语音请求超时…")
+                    // and say where it happened, so a retry-exhausted run is
+                    // actionable rather than just "something went wrong".
+                    return Err(AppError::Message(format!(
+                        "第 {} 章第 {} 句合成失败：{}",
+                        index + 1,
+                        sentence + 1,
+                        error
+                    )));
+                }
+                ChunkOutcome::Split(sentences) => {
+                    for (offset, sentence) in sentences.into_iter().enumerate() {
+                        let at = chunk.first + offset;
+                        match sentence {
+                            Some(clip) => {
+                                append_audio(&mut audio, &clip)?;
+                                done += 1;
+                                emit(done, index, &part.chapter.title, "正在合成", false);
+                            }
+                            None => {
+                                skipped_sentences.push(SkippedUtterance {
+                                    chapter: index + 1,
+                                    sentence: at + 1,
+                                    text: clip_text(&part.texts[at], 120),
+                                });
+                                chapter_skips += 1;
+                                done += 1;
+                                emit(done, index, &part.chapter.title, "跳过无法朗读的句子", false);
+                            }
                         }
                     }
                 }
             }
+            // 最后一句合成完才按暂停：句边界已经过了，写盘前再看一次，
+            // 否则这一章写完就正常收尾，暂停同样被吞掉。
+            if cancelled() {
+                stopped = true;
+                break 'chunks;
+            }
+            // Only the last chunk of a chapter validates and writes it.
+            if chunk.first + chunk.count < part.texts.len() {
+                continue;
+            }
+            // A couple of foreign quotes are a gap in an otherwise good chapter;
+            // a chapter that is mostly unpronounceable is a wrong voice. Fail it
+            // instead of shipping a near-empty MP3 that looks like a successful one.
+            if chapter_skips * 2 >= part.texts.len() {
+                return Err(AppError::Message(format!(
+                    "第 {} 章有 {}/{} 句无法用当前音色朗读，请切换音色后重新导出",
+                    index + 1,
+                    chapter_skips,
+                    part.texts.len()
+                )));
+            }
+            let file = chapter_file(index, &part.chapter.title);
+            write_atomic(&dir.join(&file), &audio)?;
+            manifest.chapters.push(ManifestChapter {
+                index,
+                title: part.chapter.title.clone(),
+                file,
+                chars: part.texts.iter().map(|text| text.chars().count()).sum(),
+                bytes: audio.len(),
+                fingerprint: part.fingerprint.clone(),
+            });
+            // A manifest written per chapter is what makes a crash resumable:
+            // an unfinished chapter is simply absent from it and will be redone.
+            write_manifest(dir, &manifest)?;
+            audio.clear();
+            chapter_skips = 0;
+            cursor = position + 1;
         }
-        // 最后一句合成完才按暂停：句边界已经过了，写盘前再看一次，
-        // 否则这一章写完就正常收尾，暂停同样被吞掉。
-        if cancelled() {
-            stopped = true;
-            break;
-        }
-        // Only the last chunk of a chapter validates and writes it.
-        if chunk.first + chunk.count < part.texts.len() {
-            continue;
-        }
-        // A couple of foreign quotes are a gap in an otherwise good chapter;
-        // a chapter that is mostly unpronounceable is a wrong voice. Fail it
-        // instead of shipping a near-empty MP3 that looks like a successful one.
-        if chapter_skips * 2 >= part.texts.len() {
-            return Err(AppError::Message(format!(
-                "第 {} 章有 {}/{} 句无法用当前音色朗读，请切换音色后重新导出",
-                index + 1,
-                chapter_skips,
-                part.texts.len()
-            )));
-        }
-        let file = chapter_file(index, &part.chapter.title);
-        write_atomic(&dir.join(&file), &audio)?;
-        manifest.chapters.push(ManifestChapter {
-            index,
-            title: part.chapter.title.clone(),
-            file,
-            chars: part.texts.iter().map(|text| text.chars().count()).sum(),
-            bytes: audio.len(),
-            fingerprint: part.fingerprint.clone(),
-        });
-        // A manifest written per chapter is what makes a crash resumable: an
-        // unfinished chapter is simply absent from it and will be redone.
-        write_manifest(dir, &manifest)?;
-        audio.clear();
-        chapter_skips = 0;
-        cursor = position + 1;
     }
     // Trailing cached chapters have no chunk to carry them into the loop.
     if !stopped {
@@ -1524,7 +1536,7 @@ mod tests {
     #[test]
     fn chunks_run_in_a_bounded_window_and_keep_reading_order() {
         let dir = std::env::temp_dir().join(format!("fangce-export-{}", Uuid::new_v4().simple()));
-        let tags = ["甲", "乙", "丙", "丁", "戊", "己", "庚", "辛"];
+        let tags = ["甲", "乙", "丙", "丁", "戊", "己", "庚", "辛", "壬", "癸"];
         let paragraphs: Vec<String> =
             tags.iter().map(|tag| format!("{tag}{}", "长".repeat(499))).collect();
         let borrowed: Vec<&str> = paragraphs.iter().map(String::as_str).collect();
@@ -1558,11 +1570,11 @@ mod tests {
             || false,
         ))
         .expect("export");
-        assert_eq!(calls.load(Ordering::SeqCst), 8);
+        assert_eq!(calls.load(Ordering::SeqCst), 10);
         assert_eq!(peak.load(Ordering::SeqCst), MAX_IN_FLIGHT_CHUNKS, "并发窗口必须封顶");
         assert_eq!(result.chapters, 1);
         let audio = std::fs::read(dir.join(chapter_file(0, "第0章"))).expect("mp3");
-        assert_eq!(audio, "甲乙丙丁戊己庚辛".as_bytes(), "音频必须按阅读顺序拼接");
+        assert_eq!(audio, "甲乙丙丁戊己庚辛壬癸".as_bytes(), "音频必须按阅读顺序拼接");
         std::fs::remove_dir_all(&dir).ok();
     }
 
