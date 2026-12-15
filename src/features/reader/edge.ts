@@ -110,17 +110,21 @@ function messageOf(error: unknown): string {
  *  clip stays valid across any number of speed changes and the timings it
  *  carries are read back through the rate in force at playout. */
 interface Ready {
-  /** Decoded, unstretched. Stretched copies are made per playout. */
+  /** Decoded, unstretched. Stretched copies are made per playout rate and cached. */
   buffer: AudioBuffer;
   cues: WordCue[];
   /** Characters of the utterance as synthesised (after any head trim). The
    *  whole-utterance position handed over when the service timed no words. */
   chars: number;
+  /** WSOLA-stretched copies keyed by tempo, filled while prefetching so the
+   *  playout path never runs the stretch synchronously at a sentence boundary. */
+  stretched: Map<number, AudioBuffer>;
 }
 
-/** How far ahead to synthesise. Two clips is roughly ten seconds of speech:
- *  enough to ride out a slow request, far short of holding a chapter in memory. */
-const AHEAD = 2;
+/** How far ahead to synthesise. Three clips keeps the pipeline ahead even for
+ *  short dialogue sentences; reading keeps at most four requests in flight
+ *  (current + 3), well below the export window that drew Edge resets. */
+const AHEAD = 3;
 
 /** What the engine reports as the voice moves. */
 export interface EdgeEvents {
@@ -244,30 +248,52 @@ export function createEdgeEngine(events: EdgeEvents): EdgeEngine {
       // Specta types `f64` as `number | null` (JSON cannot carry NaN/Infinity);
       // the service always reports a finite offset, so a missing one is zero.
       const words = clip.words.map((word) => ({ at: word.at ?? 0, text: word.text }));
-      ready.set(index, { buffer, cues: wordCues(text, words), chars: text.length });
+      const entry: Ready = {
+        buffer,
+        cues: wordCues(text, words),
+        chars: text.length,
+        stretched: new Map(),
+      };
+      // Stretch while the clip is still a prefetch, not at the sentence
+      // boundary: WSOLA over one sentence is tens of milliseconds of
+      // main-thread work and used to land exactly where the next clip starts.
+      if (rate !== 1) stretched(entry, rate);
+      ready.set(index, entry);
     } catch (error) {
-      if (generation !== current) return;
-      events.fail(messageOf(error));
-      stop();
+      // A stale generation or voice must not report into the live session;
+      // the caller decides whether this failure is critical.
+      if (generation !== current || mine !== settings) return;
+      throw error;
     }
   }
 
-  async function ensure(index: number, current: number): Promise<Ready | null> {
+  async function ensure(index: number, current: number, critical = false): Promise<Ready | null> {
     if (index >= texts.length) return null;
     const cached = ready.get(index);
     if (cached) return cached;
-    const running = inflight.get(index);
-    if (running) {
-      await running;
-      return ready.get(index) ?? null;
+    const mine = settings;
+    let task = inflight.get(index);
+    if (!task) {
+      // Registered before the first suspension point, so a parallel caller for
+      // the same index joins this one instead of starting a second request.
+      task = synthesize(index, current);
+      inflight.set(index, task);
     }
-    // Registered before the first suspension point, so a parallel caller for
-    // the same index joins this one instead of starting a second request.
-    const task = synthesize(index, current);
-    inflight.set(index, task);
-    await task;
-    // Only if the entry is still ours: a settings change may have replaced it.
-    if (inflight.get(index) === task) inflight.delete(index);
+    try {
+      await task;
+    } catch (error) {
+      // A failed prefetch must not tear down the session while the current
+      // clip is still fine; only the clip the voice is actually waiting for
+      // reports the failure. The next attempt is made when playout reaches it.
+      if (generation === current && mine === settings && critical) {
+        events.fail(messageOf(error));
+        stop();
+      }
+      return null;
+    } finally {
+      // Only if the entry is still ours: a settings change may have replaced it.
+      if (inflight.get(index) === task) inflight.delete(index);
+    }
     return ready.get(index) ?? null;
   }
 
@@ -334,6 +360,8 @@ export function createEdgeEngine(events: EdgeEvents): EdgeEngine {
    *  not `playbackRate`. */
   function stretched(clip: Ready, tempo: number): AudioBuffer {
     if (tempo === 1) return clip.buffer;
+    const cached = clip.stretched.get(tempo);
+    if (cached) return cached;
     const channels: Float32Array<ArrayBuffer>[] = [];
     for (let c = 0; c < clip.buffer.numberOfChannels; c += 1) {
       channels.push(timeStretch(clip.buffer.getChannelData(c), clip.buffer.sampleRate, tempo));
@@ -344,16 +372,21 @@ export function createEdgeEngine(events: EdgeEvents): EdgeEngine {
       clip.buffer.sampleRate,
     );
     channels.forEach((channel, c) => out.copyToChannel(channel, c));
+    clip.stretched.set(tempo, out);
     return out;
   }
 
   async function start(index: number, current: number): Promise<void> {
+    // Kick the next clips off before awaiting this one: on play/seek the first
+    // request and its followers then share the same round trip instead of
+    // waiting for the first clip to start playing before warming the rest.
+    warm(index, current);
     // A prefetched clip is already decoded, so there is nothing to wait for.
     // Setting `loading` on every utterance made the player's bars flash once
     // per sentence — a visible stutter even while the audio never stopped,
     // and most noticeable on short AI answers with many clips.
     if (!ready.has(index)) events.loading(true);
-    const clip = await ensure(index, current);
+    const clip = await ensure(index, current, true);
     // Unconditional: a generation cancelled mid-`ensure` still has to take
     // the bars down. `setLoading(false)` on an already-false state is free.
     events.loading(false);
@@ -387,7 +420,6 @@ export function createEdgeEngine(events: EdgeEvents): EdgeEngine {
     );
     startedAt = ctx.currentTime;
     source.start();
-    warm(index, current);
     follow(index, clip.cues, current, tempo);
   }
 
