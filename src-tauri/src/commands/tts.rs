@@ -4,7 +4,7 @@
 //! headers its own webview refuses to let script set, and the signature is a
 //! hash of the raw clock, so both live behind the IPC boundary.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::Ordering;
 
 use tauri::{AppHandle, Emitter, State};
@@ -68,6 +68,20 @@ pub async fn tts_edge_speak(
     }
     let key = tts_cache::edge_key(&voice, &text);
     tts_cache::cached(cache.as_deref(), &key, || tts::speak(&text, &voice)).await
+}
+
+/// Rebuilds one export chunk from the per-sentence cache entries the reader
+/// wrote while reading aloud. `None` when the cache is unavailable, the chunk
+/// is a single sentence (its chunk key is the sentence key), or any sentence
+/// is missing — the caller then synthesises the whole chunk in one request.
+fn cached_chunk(cache: Option<&Path>, keys: &[String]) -> Option<EdgeClip> {
+    let dir = cache?;
+    if keys.len() < 2 {
+        return None;
+    }
+    let clips: Vec<EdgeClip> =
+        keys.iter().map(|key| tts_cache::read(dir, key)).collect::<Option<_>>()?;
+    tts_export::concat_clips(&clips).ok()
 }
 
 /// `tts.exportBook` — synthesise every chapter into one MP3 each, plus a
@@ -156,21 +170,43 @@ pub async fn tts_export_book(
 
     let synthesize_config = config.clone();
     let synthesize_cache = cache.clone();
-    let synthesize = move |text: &str, voice: &str| {
-        let text = text.to_string();
+    let synthesize = move |sentences: &[String], voice: &str| {
+        let sentences = sentences.to_vec();
         let voice = voice.to_string();
         let config = synthesize_config.clone();
         let cache = synthesize_cache.clone();
         async move {
+            // One chunk is one request: sentences share a single round trip
+            // and a single cache entry, joined by a space as they would be read.
+            let text = sentences.join(" ");
             if voice == CUSTOM_VOICE_ID {
                 let key = tts_cache::custom_key(&config, &text);
-                tts_cache::cached(cache.as_deref(), &key, || tts::speak_custom(&text, &config))
-                    .await
+                let keys: Vec<String> = sentences
+                    .iter()
+                    .map(|sentence| tts_cache::custom_key(&config, sentence))
+                    .collect();
+                tts_cache::cached(cache.as_deref(), &key, || async {
+                    if let Some(clip) = cached_chunk(cache.as_deref(), &keys) {
+                        return Ok(clip);
+                    }
+                    tts::speak_custom(&text, &config).await
+                })
+                .await
             } else {
                 let key = tts_cache::edge_key(&voice, &text);
-                // Export owns its 3-attempt backoff; `speak` retries for the
-                // reader and would multiply the sockets per sentence here.
-                tts_cache::cached(cache.as_deref(), &key, || tts::speak_once(&text, &voice)).await
+                let keys: Vec<String> = sentences
+                    .iter()
+                    .map(|sentence| tts_cache::edge_key(&voice, sentence))
+                    .collect();
+                tts_cache::cached(cache.as_deref(), &key, || async {
+                    if let Some(clip) = cached_chunk(cache.as_deref(), &keys) {
+                        return Ok(clip);
+                    }
+                    // Export owns its 3-attempt backoff; `speak` retries for the
+                    // reader and would multiply the sockets per sentence here.
+                    tts::speak_once(&text, &voice).await
+                })
+                .await
             }
         }
     };

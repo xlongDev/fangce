@@ -42,6 +42,11 @@ const MANIFEST: &str = "manifest.json";
 /// The Edge service caps one request at 1000 characters. Leave headroom for
 /// SSML escaping and for voices that expand abbreviations.
 const MAX_UTTERANCE: usize = 900;
+/// Several consecutive sentences sharing one voice ride in a single request up
+/// to the same character ceiling. Opening a fresh connection per sentence spent
+/// most of a book's export time on TCP/TLS/WebSocket handshakes; the join
+/// space is counted so the request stays within the cap.
+const MAX_CHUNK_CHARS: usize = MAX_UTTERANCE;
 /// A long batch makes the free Edge endpoint stall now and then. One timeout
 /// must not throw away a whole book: retry each utterance like DeepRead does —
 /// three attempts, 1s then 3s between them — and only fail when all are spent.
@@ -198,9 +203,42 @@ struct PlannedChapter {
     fingerprint: String,
 }
 
+/// Consecutive sentences sent in one synthesis request.
+///
+/// Sentences stay the unit of progress, cache fallback and error messages;
+/// only the network round trip is shared. `first`/`count` index into the
+/// chapter's sentence list.
+struct Chunk {
+    first: usize,
+    count: usize,
+    voice: String,
+    chars: usize,
+}
+
+fn chunks(texts: &[String], voice_ids: &[String]) -> Vec<Chunk> {
+    debug_assert_eq!(texts.len(), voice_ids.len());
+    let mut out: Vec<Chunk> = Vec::new();
+    for (index, (text, voice)) in texts.iter().zip(voice_ids).enumerate() {
+        let len = text.chars().count();
+        if let Some(last) = out.last_mut()
+            && last.voice == *voice
+            && last.chars + 1 + len <= MAX_CHUNK_CHARS
+        {
+            last.chars += 1 + len;
+            last.count += 1;
+            continue;
+        }
+        out.push(Chunk { first: index, count: 1, voice: voice.clone(), chars: len });
+    }
+    out
+}
+
 /// One hash per chapter over everything that changes the audio. The token is
 /// per utterance because a foreign-language book can use several voices; the
 /// key is absent on purpose, exactly as it is in the utterance cache.
+///
+/// Still hashed per sentence, not per chunk: chunking only changes how the
+/// audio is fetched, so manifests written before chunking stay reusable.
 fn fingerprint(voice_tokens: &[String], texts: &[String]) -> String {
     debug_assert_eq!(voice_tokens.len(), texts.len());
     let mut hasher = Sha256::new();
@@ -538,12 +576,30 @@ fn mp3_payload(bytes: &[u8]) -> &[u8] {
     body
 }
 
-fn append_audio(out: &mut Vec<u8>, clip: &EdgeClip) -> AppResult<()> {
+fn decode_payload(clip: &EdgeClip) -> AppResult<Vec<u8>> {
     let raw = base64::engine::general_purpose::STANDARD
         .decode(&clip.audio)
         .map_err(|err| AppError::Message(format!("音频解码失败：{err}")))?;
-    out.extend_from_slice(mp3_payload(&raw));
+    Ok(mp3_payload(&raw).to_vec())
+}
+
+fn append_audio(out: &mut Vec<u8>, clip: &EdgeClip) -> AppResult<()> {
+    out.extend_from_slice(&decode_payload(clip)?);
     Ok(())
+}
+
+/// Joins several clips into one, stripping each clip's container tags so no
+/// ID3 header lands in the middle of the stream. Used to rebuild a chunk from
+/// per-sentence cache entries the reader already paid for.
+pub(crate) fn concat_clips(clips: &[EdgeClip]) -> AppResult<EdgeClip> {
+    let mut audio = Vec::new();
+    for clip in clips {
+        audio.extend_from_slice(&decode_payload(clip)?);
+    }
+    Ok(EdgeClip {
+        audio: base64::engine::general_purpose::STANDARD.encode(&audio),
+        words: Vec::new(),
+    })
 }
 
 fn write_atomic(path: &Path, bytes: &[u8]) -> AppResult<()> {
@@ -570,10 +626,62 @@ fn load_manifest(dir: &Path) -> Option<Manifest> {
     (manifest.format == FORMAT && manifest.version == VERSION).then_some(manifest)
 }
 
+/// Outcome of one request after the export's retry policy is spent.
+enum Synthesis {
+    Clip(EdgeClip),
+    /// A clean `turn.end` with zero audio frames: deterministic for this
+    /// text+voice pair, so it is reported as a skip instead of retried.
+    Empty,
+    /// Cancelled during a backoff wait; nothing more is requested.
+    Stopped,
+    Failed(AppError),
+}
+
+async fn attempt<F, Fut, C>(
+    synthesize: &F,
+    sentences: &[String],
+    voice: &str,
+    cancelled: &C,
+) -> Synthesis
+where
+    F: Fn(&[String], &str) -> Fut,
+    Fut: Future<Output = AppResult<EdgeClip>>,
+    C: Fn() -> bool,
+{
+    let mut last_error = None;
+    for attempt in 0..SYNTH_ATTEMPTS {
+        match synthesize(sentences, voice).await {
+            Ok(clip) => return Synthesis::Clip(clip),
+            Err(err) => {
+                if matches!(err, AppError::EmptyAudio(_)) {
+                    return Synthesis::Empty;
+                }
+                let wait = retry_wait(attempt, err.is_transient());
+                last_error = Some(err);
+                if let Some(wait) = wait {
+                    // Cancellation is honoured in the backoff too: a
+                    // cooling-down retry must not add a dead wait after the
+                    // reader already pressed stop.
+                    if cancelled() {
+                        return Synthesis::Stopped;
+                    }
+                    tokio::time::sleep(wait).await;
+                    if cancelled() {
+                        return Synthesis::Stopped;
+                    }
+                }
+            }
+        }
+    }
+    Synthesis::Failed(last_error.expect("a failed attempt always records its error"))
+}
+
 /// Runs the whole export against one prepared set of chapters.
 ///
-/// `synthesize` and the two callbacks are injected so the resume and cancel
-/// rules can be tested without a network connection or an AppHandle.
+/// `synthesize` receives the sentences of one request (one chunk, or a single
+/// sentence when a silent chunk is split back up) and the voice for them; the
+/// two callbacks are injected so the resume and cancel rules can be tested
+/// without a network connection or an AppHandle.
 pub async fn export_book<F, Fut, P, C>(
     dir: &Path,
     job: ExportJob,
@@ -582,7 +690,7 @@ pub async fn export_book<F, Fut, P, C>(
     cancelled: C,
 ) -> AppResult<AudiobookExportSummary>
 where
-    F: Fn(&str, &str) -> Fut + Send,
+    F: Fn(&[String], &str) -> Fut + Send,
     Fut: Future<Output = AppResult<EdgeClip>> + Send,
     P: Fn(AudiobookExportProgress) + Send,
     C: Fn() -> bool + Send,
@@ -687,83 +795,93 @@ where
 
         let mut audio = Vec::new();
         let mut chapter_skips = 0usize;
-        for (sentence, text) in texts.iter().enumerate() {
+        for chunk in chunks(&texts, &voice_ids) {
             if cancelled() {
                 stopped = true;
                 break;
             }
-            let id = &voice_ids[sentence];
-            if id != &voice {
-                voice_switches += 1;
+            if chunk.voice != voice {
+                voice_switches += chunk.count;
             }
-            let mut clip = None;
-            let mut last_error = None;
-            let mut empty_audio = false;
-            for attempt in 0..SYNTH_ATTEMPTS {
-                match synthesize(text, id).await {
-                    Ok(got) => {
-                        clip = Some(got);
-                        break;
-                    }
-                    Err(err) => {
-                        // A clean `turn.end` with zero frames is deterministic
-                        // for this text+voice pair. Three retries only spend
-                        // three sockets; leave the sentence for the summary.
-                        if matches!(err, AppError::EmptyAudio(_)) {
-                            empty_audio = true;
-                            last_error = Some(err);
-                            break;
-                        }
-                        let wait = retry_wait(attempt, err.is_transient());
-                        last_error = Some(err);
-                        if let Some(wait) = wait {
-                            // Cancellation is honoured in the backoff too:
-                            // a cooling-down retry must not add a dead wait
-                            // after the reader already pressed stop.
-                            if cancelled() {
-                                stopped = true;
-                                break;
-                            }
-                            tokio::time::sleep(wait).await;
-                            if cancelled() {
-                                stopped = true;
-                                break;
-                            }
-                        }
-                    }
+            let range = chunk.first..chunk.first + chunk.count;
+            match attempt(&synthesize, &texts[range.clone()], &chunk.voice, &cancelled).await {
+                Synthesis::Clip(clip) => {
+                    append_audio(&mut audio, &clip)?;
+                    done += chunk.count;
+                    emit(done, index, &chapter.title, "正在合成", false);
                 }
-            }
-            if stopped {
-                break;
-            }
-            let clip = match clip {
-                Some(clip) => clip,
-                None if empty_audio => {
-                    skipped_sentences.push(SkippedUtterance {
-                        chapter: index + 1,
-                        sentence: sentence + 1,
-                        text: clip_text(text, 120),
-                    });
-                    chapter_skips += 1;
-                    done += 1;
-                    emit(done, index, &chapter.title, "跳过无法朗读的句子", false);
-                    continue;
+                Synthesis::Stopped => {
+                    stopped = true;
+                    break;
                 }
-                None => {
+                Synthesis::Failed(err) => {
                     // Keep the provider's own message ("Edge 语音请求超时…")
                     // and say where it happened, so a retry-exhausted run is
                     // actionable rather than just "something went wrong".
                     return Err(AppError::Message(format!(
                         "第 {} 章第 {} 句合成失败：{}",
                         index + 1,
-                        sentence + 1,
-                        last_error.expect("a failed attempt always records its error")
+                        chunk.first + 1,
+                        err
                     )));
                 }
-            };
-            append_audio(&mut audio, &clip)?;
-            done += 1;
-            emit(done, index, &chapter.title, "正在合成", false);
+                // A single sentence that comes back silent is deterministic:
+                // report it and leave the gap. A whole silent chunk is split
+                // back into single sentences so one unpronounceable line does
+                // not drop the readable neighbours riding with it.
+                Synthesis::Empty if chunk.count == 1 => {
+                    skipped_sentences.push(SkippedUtterance {
+                        chapter: index + 1,
+                        sentence: chunk.first + 1,
+                        text: clip_text(&texts[chunk.first], 120),
+                    });
+                    chapter_skips += 1;
+                    done += 1;
+                    emit(done, index, &chapter.title, "跳过无法朗读的句子", false);
+                }
+                Synthesis::Empty => {
+                    for sentence in range {
+                        if cancelled() {
+                            stopped = true;
+                            break;
+                        }
+                        let id = &voice_ids[sentence];
+                        let single = std::slice::from_ref(&texts[sentence]);
+                        match attempt(&synthesize, single, id, &cancelled).await {
+                            Synthesis::Clip(clip) => {
+                                append_audio(&mut audio, &clip)?;
+                                done += 1;
+                                emit(done, index, &chapter.title, "正在合成", false);
+                            }
+                            Synthesis::Stopped => {
+                                stopped = true;
+                                break;
+                            }
+                            Synthesis::Failed(err) => {
+                                return Err(AppError::Message(format!(
+                                    "第 {} 章第 {} 句合成失败：{}",
+                                    index + 1,
+                                    sentence + 1,
+                                    err
+                                )));
+                            }
+                            Synthesis::Empty => {
+                                skipped_sentences.push(SkippedUtterance {
+                                    chapter: index + 1,
+                                    sentence: sentence + 1,
+                                    text: clip_text(&texts[sentence], 120),
+                                });
+                                chapter_skips += 1;
+                                done += 1;
+                                emit(done, index, &chapter.title, "跳过无法朗读的句子", false);
+                            }
+                        }
+                    }
+                    if stopped {
+                        break;
+                    }
+                }
+            }
         }
         // A couple of foreign quotes are a gap in an otherwise good chapter;
         // a chapter that is mostly unpronounceable is a wrong voice. Fail it
@@ -874,7 +992,7 @@ mod tests {
         let result = tauri::async_runtime::block_on(export_book(
             &dir,
             job("r1", vec![chapter(0, &["一句。"])]),
-            move |_text: &str, _voice: &str| {
+            move |_sentences: &[String], _voice: &str| {
                 let attempt = seen.fetch_add(1, Ordering::SeqCst);
                 async move {
                     if attempt + 1 < SYNTH_ATTEMPTS {
@@ -902,7 +1020,7 @@ mod tests {
         let err = tauri::async_runtime::block_on(export_book(
             &dir,
             job("r1", vec![chapter(2, &["一句。", "二句。"])]),
-            move |_text: &str, _voice: &str| {
+            move |_sentences: &[String], _voice: &str| {
                 seen.fetch_add(1, Ordering::SeqCst);
                 async {
                     Err(AppError::Message("Edge 语音请求超时，请检查网络后重试".into()))
@@ -927,9 +1045,11 @@ mod tests {
         let result = tauri::async_runtime::block_on(export_book(
             &dir,
             job("r1", vec![chapter(0, &["一句。二句。三句。"])]),
-            move |text: &str, _voice: &str| {
+            move |sentences: &[String], _voice: &str| {
                 seen.fetch_add(1, Ordering::SeqCst);
-                let unusable = text == "二句。";
+                // A mixed chunk would normally still speak its readable lines;
+                // returning empty here drives the split-back-up fallback.
+                let unusable = sentences.iter().any(|text| text == "二句。");
                 async move {
                     if unusable {
                         Err(AppError::EmptyAudio("该句没有音频".into()))
@@ -942,8 +1062,8 @@ mod tests {
             || false,
         ))
         .expect("one bad sentence must not fail the chapter");
-        // No retry: an empty answer after a clean turn.end is deterministic.
-        assert_eq!(calls.load(Ordering::SeqCst), 3);
+        // Chunk attempt + three sentence attempts; no retry for EmptyAudio.
+        assert_eq!(calls.load(Ordering::SeqCst), 4);
         assert_eq!(result.chapters, 1);
         assert_eq!(result.skipped_sentences.len(), 1);
         assert_eq!(result.skipped_sentences[0].chapter, 1);
@@ -962,7 +1082,7 @@ mod tests {
         let err = tauri::async_runtime::block_on(export_book(
             &dir,
             job("r1", vec![chapter(0, &["С.О.。Предъявленными。"])]),
-            move |_text: &str, _voice: &str| {
+            move |_sentences: &[String], _voice: &str| {
                 seen.fetch_add(1, Ordering::SeqCst);
                 async { Err(AppError::EmptyAudio("该句没有音频".into())) }
             },
@@ -970,7 +1090,8 @@ mod tests {
             || false,
         ))
         .expect_err("a near-empty chapter must not look like a successful export");
-        assert_eq!(calls.load(Ordering::SeqCst), 2);
+        // One chunk attempt, then two sentence attempts after the empty chunk.
+        assert_eq!(calls.load(Ordering::SeqCst), 3);
         assert!(err.to_string().contains("2/2 句"));
         assert!(err.to_string().contains("请切换音色"));
         assert!(!dir.join(MANIFEST).exists(), "失败的章节不进 manifest");
@@ -1052,7 +1173,7 @@ mod tests {
 
         let calls = Arc::new(AtomicUsize::new(0));
         let seen = calls.clone();
-        let synthesize = move |_text: &str, _voice: &str| {
+        let synthesize = move |_sentences: &[String], _voice: &str| {
             seen.fetch_add(1, Ordering::SeqCst);
             async { Ok(clip()) }
         };
@@ -1087,7 +1208,7 @@ mod tests {
         let stop = Arc::new(AtomicBool::new(false));
         let seen = calls.clone();
         let flag = stop.clone();
-        let synthesize = move |_text: &str, _voice: &str| {
+        let synthesize = move |_sentences: &[String], _voice: &str| {
             seen.fetch_add(1, Ordering::SeqCst);
             flag.store(true, Ordering::Relaxed);
             async { Ok(clip()) }
@@ -1100,8 +1221,8 @@ mod tests {
             || stop.load(Ordering::Relaxed),
         ))
         .expect("export");
-        // The flag is checked between sentences, so the in-flight one finishes
-        // but the remaining two are never requested.
+        // The flag is checked between requests, so the in-flight chunk finishes
+        // but nothing after it is requested.
         assert_eq!(calls.load(Ordering::SeqCst), 1);
         assert!(result.cancelled);
         assert_eq!(result.chapters, 0, "半章不写进 manifest，下次才会重做");
@@ -1112,7 +1233,7 @@ mod tests {
         let result2 = tauri::async_runtime::block_on(export_book(
             &dir,
             job("r2", vec![chapter(0, &["一句。", "二句。"])]),
-            move |_text: &str, _voice: &str| {
+            move |_sentences: &[String], _voice: &str| {
                 seen2.fetch_add(1, Ordering::SeqCst);
                 async { Ok(clip()) }
             },
@@ -1158,7 +1279,7 @@ mod tests {
         let result = tauri::async_runtime::block_on(export_book(
             &dir,
             job("r1", vec![old]),
-            move |_text: &str, _voice: &str| {
+            move |_sentences: &[String], _voice: &str| {
                 seen.fetch_add(1, Ordering::SeqCst);
                 async { Ok(clip()) }
             },
@@ -1209,13 +1330,14 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("fangce-export-{}", Uuid::new_v4().simple()));
         let voices = Arc::new(Mutex::new(Vec::new()));
         let seen = voices.clone();
-        let mut foreign = job("r1", vec![chapter(0, &["С.О.。Предъявленными。"])]);
+        // Two scripts force two voices; a chunk never mixes voices.
+        let mut foreign = job("r1", vec![chapter(0, &["С.О.。Hello."])]);
         foreign.voice = "zh-CN-YunjianNeural".into();
         foreign.voice_token = foreign.voice.clone();
         let result = tauri::async_runtime::block_on(export_book(
             &dir,
             foreign,
-            move |_text: &str, voice: &str| {
+            move |_sentences: &[String], voice: &str| {
                 seen.lock().expect("voice log").push(voice.to_string());
                 async { Ok(clip()) }
             },
@@ -1225,11 +1347,75 @@ mod tests {
         .expect("a Russian book must not fail just because the chosen voice is Chinese");
         assert_eq!(
             voices.lock().expect("voice log").as_slice(),
-            ["ru-RU-SvetlanaNeural", "ru-RU-SvetlanaNeural"]
+            ["ru-RU-SvetlanaNeural", "en-US-AriaNeural"]
         );
         assert_eq!(result.voice_switches, 2);
         assert!(result.skipped_sentences.is_empty());
         std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn chunks_stop_at_the_character_ceiling_and_voice_changes() {
+        let long = "长".repeat(400);
+        let texts = vec![long.clone(), long.clone(), long];
+        let same = vec!["v".to_string(); 3];
+        let packed = chunks(&texts, &same);
+        assert_eq!(packed.len(), 2, "400 + 1 + 400 能装进一次请求，第三句超限");
+        assert_eq!((packed[0].first, packed[0].count), (0, 2));
+        assert_eq!((packed[1].first, packed[1].count), (2, 1));
+
+        let short = vec!["一。".to_string(), "二。".to_string(), "三。".to_string()];
+        let voices = vec!["v".to_string(), "v".to_string(), "w".to_string()];
+        let split = chunks(&short, &voices);
+        assert_eq!(split.len(), 2, "换音色必须切开");
+        assert_eq!((split[0].first, split[0].count), (0, 2));
+        assert_eq!((split[1].first, split[1].count), (2, 1));
+        assert_eq!(split[1].voice, "w");
+    }
+
+    #[test]
+    fn short_sentences_share_one_request_without_losing_sentences() {
+        let dir = std::env::temp_dir().join(format!("fangce-export-{}", Uuid::new_v4().simple()));
+        let calls = Arc::new(AtomicUsize::new(0));
+        let seen_calls = calls.clone();
+        let sent = Arc::new(Mutex::new(Vec::new()));
+        let seen_text = sent.clone();
+        let progress = Arc::new(Mutex::new(Vec::new()));
+        let seen_progress = progress.clone();
+        let result = tauri::async_runtime::block_on(export_book(
+            &dir,
+            job("r1", vec![chapter(0, &["一句。二句。三句。"])]),
+            move |sentences: &[String], _voice: &str| {
+                seen_calls.fetch_add(1, Ordering::SeqCst);
+                seen_text.lock().expect("text log").push(sentences.join("|"));
+                async { Ok(clip()) }
+            },
+            move |event| {
+                seen_progress.lock().expect("progress log").push((event.done, event.total))
+            },
+            || false,
+        ))
+        .expect("export");
+        assert_eq!(calls.load(Ordering::SeqCst), 1, "同一音色的短句只发一次请求");
+        assert_eq!(
+            sent.lock().expect("text log").as_slice(),
+            ["一句。|二句。|三句。"],
+            "合批后句子顺序和边界不变"
+        );
+        assert_eq!(result.chapters, 1);
+        assert!(progress.lock().expect("progress log").contains(&(3, 3)), "进度仍按句计数");
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn concatenated_clips_drop_each_inner_id3_tag() {
+        let tag = base64::engine::general_purpose::STANDARD;
+        let first =
+            EdgeClip { audio: tag.encode(b"ID3\x04\x00\x00\x00\x00\x00\x00one"), words: vec![] };
+        let second = EdgeClip { audio: tag.encode(b"two"), words: vec![] };
+        let combined = concat_clips(&[first, second]).expect("concat");
+        let bytes = tag.decode(combined.audio).expect("decode");
+        assert_eq!(bytes, b"onetwo");
     }
 
     #[test]
@@ -1251,7 +1437,7 @@ mod tests {
         let result = tauri::async_runtime::block_on(export_book(
             &dir,
             job("r1", vec![chapter(0, &["一句。"])]),
-            move |_text: &str, _voice: &str| {
+            move |_sentences: &[String], _voice: &str| {
                 flag.store(true, Ordering::Relaxed);
                 async { Ok(clip()) }
             },
