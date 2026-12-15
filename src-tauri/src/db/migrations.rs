@@ -860,6 +860,18 @@ CREATE TABLE book_insights (
 ALTER TABLE book_insights ADD COLUMN version INTEGER NOT NULL DEFAULT 1;
 "#,
     },
+    Migration {
+        version: 35,
+        name: "favorite_at",
+        // When a book was starred, so 收藏 can be ordered by what the reader
+        // just did rather than by when the file was imported. `updated_at`
+        // cannot stand in for it: reading, metadata and covers all move that
+        // stamp, so sorting on it would make an edited book look newly starred.
+        // `NULL` until first starred; the existing `favorite` flag is untouched.
+        sql: r#"
+ALTER TABLE books ADD COLUMN favorite_at INTEGER;
+"#,
+    },
 ];
 
 /// Applies every pending migration and returns the resulting schema version.

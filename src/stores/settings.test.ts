@@ -81,6 +81,7 @@ describe("useSettings", () => {
   it("opens 最近 in the order that answers why it was opened", () => {
     expect(DEFAULT_SETTINGS.shelfViews.recent.sort).toBe("recentlyRead");
     expect(DEFAULT_SETTINGS.shelfViews.all.sort).toBe("recentlyAdded");
+    expect(DEFAULT_SETTINGS.shelfViews.favorites.sort).toBe("favoriteAtDesc");
   });
 
   it("keeps one shelf's arrangement off the others", () => {

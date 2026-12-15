@@ -57,6 +57,10 @@ pub struct BookSummary {
     /// other format, which restarts from `progress` alone.
     pub location: Option<String>,
     pub favorite: bool,
+    /// Unix seconds when the book was last starred; `None` until then. The
+    /// shelf's 最近收藏 order reads this instead of `updated_at`, which moves
+    /// on every read and metadata edit and would misreport those as stars.
+    pub favorite_at: Option<i64>,
     /// The edition's ISBN, when something actually said so.
     ///
     /// Its own column rather than `identifier`: that one holds whatever the
@@ -111,6 +115,8 @@ pub enum LibrarySort {
     RecentlyAdded,
     RecentlyRead,
     ProgressDesc,
+    /// Most recently starred first; books never starred sort last.
+    FavoriteAtDesc,
     TitleAsc,
     AuthorAsc,
     OldestAdded,
@@ -129,6 +135,12 @@ impl LibrarySort {
             // started). Unread books sink to the bottom in both directions.
             LibrarySort::ProgressDesc => {
                 "b.progress DESC, b.last_read_at DESC, b.sort_title COLLATE NOCASE ASC"
+            }
+            // NULL sorts last in SQLite's DESC, so books starred before this
+            // column existed sink below the ones with a real stamp; ties fall
+            // back to import order, then title, as elsewhere.
+            LibrarySort::FavoriteAtDesc => {
+                "b.favorite_at DESC, b.added_at DESC, b.sort_title COLLATE NOCASE ASC"
             }
             LibrarySort::TitleAsc => "b.sort_title COLLATE NOCASE ASC",
             LibrarySort::AuthorAsc => {
@@ -441,7 +453,7 @@ pub fn cover_path(conn: &Connection, id: &str) -> AppResult<Option<PathBuf>> {
 
 const SELECT_COLUMNS: &str = "b.id, b.title, b.subtitle, b.description, b.language, b.publisher, \
      b.format, b.file_size, b.cover_path, b.added_at, b.updated_at, b.last_read_at, b.progress, \
-     b.location, b.favorite, b.isbn, b.published_year, b.rating, b.rating_count, \
+     b.location, b.favorite, b.favorite_at, b.isbn, b.published_year, b.rating, b.rating_count, \
      b.rating_source, b.douban_url";
 
 /// SQL conditions and their bound parameters for one shelf query.
@@ -788,6 +800,7 @@ fn summary_from_row(row: &rusqlite::Row<'_>) -> AppResult<BookSummary> {
         progress: row.get("progress")?,
         location: row.get("location")?,
         favorite: row.get::<_, i64>("favorite")? != 0,
+        favorite_at: row.get("favorite_at")?,
         isbn: row.get("isbn")?,
         published_year: row.get("published_year")?,
         rating: row.get("rating")?,
@@ -1182,8 +1195,15 @@ pub fn find_by_hash(conn: &Connection, hash: &str) -> AppResult<Option<(String, 
 }
 
 fn set_favorite_one(conn: &Connection, id: &str, favorite: bool) -> AppResult<()> {
+    // Only a real flag change stamps the order: `book_update` and the CSV
+    // restore call this on every write, and an unconditional stamp would let
+    // a metadata edit push a book to the front of 最近收藏. SQLite reads the
+    // CASE's `favorite` from the pre-update row, so it compares old to new.
     let changed = conn.execute(
-        "UPDATE books SET favorite = ?1, updated_at = ?2 WHERE id = ?3",
+        "UPDATE books SET favorite = ?1, \
+         favorite_at = CASE WHEN favorite = ?1 THEN favorite_at \
+                            WHEN ?1 = 1 THEN ?2 ELSE NULL END, \
+         updated_at = ?2 WHERE id = ?3",
         params![i64::from(favorite), crate::library::now_seconds(), id],
     )?;
     if changed == 0 {
@@ -1684,6 +1704,41 @@ mod tests {
                 .expect("list");
         let ids: Vec<&str> = books.iter().map(|b| b.id.as_str()).collect();
         assert_eq!(ids, ["b3", "b2", "b1", "b4"], "进度从高到低，未读沉底");
+    }
+
+    #[test]
+    fn favorite_at_sort_puts_the_last_star_first() {
+        let conn = seed();
+        add(&conn, "b1", "先收藏", &[], "h1");
+        add(&conn, "b2", "后收藏", &[], "h2");
+        add(&conn, "b3", "没收藏", &[], "h3");
+        set_favorite(&conn, "b1", true).expect("favorite");
+        set_favorite(&conn, "b2", true).expect("favorite");
+        // `now_seconds` can be equal inside one test, so pin the stamps.
+        conn.execute("UPDATE books SET favorite_at = 100 WHERE id = 'b1'", []).expect("stamp");
+        conn.execute("UPDATE books SET favorite_at = 200 WHERE id = 'b2'", []).expect("stamp");
+
+        let books =
+            list(&conn, &BookQuery { sort: LibrarySort::FavoriteAtDesc, ..Default::default() })
+                .expect("list");
+        let ids: Vec<&str> = books.iter().map(|b| b.id.as_str()).collect();
+        assert_eq!(ids, ["b2", "b1", "b3"], "最近收藏优先，未收藏的沉底");
+    }
+
+    #[test]
+    fn only_a_real_favorite_change_stamps_the_order() {
+        let conn = seed();
+        add(&conn, "b1", "书", &[], "h1");
+        set_favorite(&conn, "b1", true).expect("favorite");
+        // A fixed stamp far from now makes an accidental re-stamp visible.
+        conn.execute("UPDATE books SET favorite_at = 100 WHERE id = 'b1'", []).expect("stamp");
+
+        set_favorite(&conn, "b1", true).expect("repeat star");
+        conn.execute("UPDATE books SET progress = 0.5 WHERE id = 'b1'", []).expect("progress");
+        assert_eq!(get(&conn, "b1").expect("get").expect("book").favorite_at, Some(100));
+
+        set_favorite(&conn, "b1", false).expect("unfavorite");
+        assert_eq!(get(&conn, "b1").expect("get").expect("book").favorite_at, None);
     }
 
     #[test]

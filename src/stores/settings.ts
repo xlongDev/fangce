@@ -174,7 +174,7 @@ export const DEFAULT_SETTINGS = {
   shelfViews: {
     all: shelfView("recentlyAdded"),
     recent: shelfView("recentlyRead"),
-    favorites: shelfView("recentlyAdded"),
+    favorites: shelfView("favoriteAtDesc"),
     tags: shelfView("recentlyAdded"),
     // The bin is read newest-deleted-first in spirit, and `recentlyAdded` is
     // the closest order the shelf has; the bin's own order is the backend's

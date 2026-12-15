@@ -2309,6 +2309,12 @@ export type BookSummary_Deserialize = {
   location?: string | null;
   favorite: boolean;
   /**
+   *  Unix seconds when the book was last starred; `None` until then. The
+   *  shelf's 最近收藏 order reads this instead of `updated_at`, which moves
+   *  on every read and metadata edit and would misreport those as stars.
+   */
+  favoriteAt?: number | null;
+  /**
    *  The edition's ISBN, when something actually said so.
    *
    *  Its own column rather than `identifier`: that one holds whatever the
@@ -2365,6 +2371,12 @@ export type BookSummary_Serialize = {
    */
   location: string | null;
   favorite: boolean;
+  /**
+   *  Unix seconds when the book was last starred; `None` until then. The
+   *  shelf's 最近收藏 order reads this instead of `updated_at`, which moves
+   *  on every read and metadata edit and would misreport those as stars.
+   */
+  favoriteAt: number | null;
   /**
    *  The edition's ISBN, when something actually said so.
    *
@@ -3662,6 +3674,8 @@ export type LibrarySort =
   | "recentlyAdded"
   | "recentlyRead"
   | "progressDesc"
+  /**  Most recently starred first; books never starred sort last. */
+  | "favoriteAtDesc"
   | "titleAsc"
   | "authorAsc"
   | "oldestAdded"

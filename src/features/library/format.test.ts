@@ -129,6 +129,7 @@ describe("sortOptions", () => {
       "recentlyAdded",
       "recentlyRead",
       "progressDesc",
+      "favoriteAtDesc",
       "titleAsc",
       "authorAsc",
       "sizeDesc",

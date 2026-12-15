@@ -305,9 +305,13 @@ pub fn import(library: &Library, path: &Path) -> AppResult<CatalogImport> {
             // Not `set_progress`: a restore must not pretend the reader just
             // opened the book and move `last_read_at` to now.
             tx.execute(
-                "UPDATE books SET progress = ?1, favorite = ?2, updated_at = ?3 WHERE id = ?4",
-                params![row.progress, row.favorite, crate::library::now_seconds(), row.id],
+                "UPDATE books SET progress = ?1, updated_at = ?2 WHERE id = ?3",
+                params![row.progress, crate::library::now_seconds(), row.id],
             )?;
+            // The CSV carries the starred state, so route it through the
+            // repository: a restore of an unchanged flag must not relabel
+            // that book as newly starred.
+            repository::set_favorite(tx, &row.id, row.favorite)?;
         }
 
         let restored = befores.len();
@@ -418,6 +422,7 @@ mod tests {
             progress: 0.0,
             location: None,
             favorite: false,
+            favorite_at: None,
             isbn: None,
             published_year: None,
             rating: None,

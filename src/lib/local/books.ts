@@ -120,6 +120,7 @@ async function importOne(file: File, seen: Set<string>): Promise<ImportOutcome> 
       progress: null,
       location: null,
       favorite: false,
+      favoriteAt: null,
       authors: parsed.authors,
       tags: [],
       toc: parsed.toc,
@@ -307,6 +308,9 @@ export async function bookList(query: BookQuery): Promise<BookSummary[]> {
     recentlyAdded: (a, b) => b.addedAt - a.addedAt,
     recentlyRead: (a, b) => (b.lastReadAt ?? 0) - (a.lastReadAt ?? 0),
     progressDesc: (a, b) => (b.progress ?? 0) - (a.progress ?? 0),
+    // A book never starred has no stamp and sinks to the bottom, matching
+    // SQLite's NULL-last DESC on the desktop shelf.
+    favoriteAtDesc: (a, b) => (b.favoriteAt ?? 0) - (a.favoriteAt ?? 0),
     titleAsc: (a, b) => a.title.localeCompare(b.title, "zh"),
     authorAsc: (a, b) =>
       (a.authors[0] ?? "").localeCompare(b.authors[0] ?? "", "zh") ||
@@ -520,7 +524,9 @@ export async function bookEmptyTrash(): Promise<number> {
 }
 
 export async function bookSetFavorite(id: string, favorite: boolean): Promise<void> {
-  await patchBook(id, { favorite });
+  const row = await bookRow(id);
+  if (!row || row.favorite === favorite) return;
+  await patchBook(id, { favorite, favoriteAt: favorite ? now() : null });
 }
 
 export async function bookSetFavoriteMany(ids: string[], favorite: boolean): Promise<void> {

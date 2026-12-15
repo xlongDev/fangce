@@ -671,9 +671,14 @@ fn restore(
         let progress = fields.get("progress").and_then(Value::as_f64).unwrap_or(book.progress);
         let favorite = fields.get("favorite").and_then(Value::as_bool).unwrap_or(book.favorite);
         tx.execute(
-            "UPDATE books SET progress = ?1, favorite = ?2, updated_at = ?3 WHERE id = ?4",
-            params![progress.clamp(0.0, 1.0), favorite, crate::library::now_seconds(), id],
+            "UPDATE books SET progress = ?1, updated_at = ?2 WHERE id = ?3",
+            params![progress.clamp(0.0, 1.0), crate::library::now_seconds(), id],
         )?;
+        // Through the repository so a metadata-only patch does not stamp
+        // 最近收藏; only a real flag change does (see set_favorite_one).
+        if fields.contains_key("favorite") {
+            crate::library::repository::set_favorite(tx, id, favorite)?;
+        }
     }
 
     // The picture this call wrote. Once undo points the row back at the older
