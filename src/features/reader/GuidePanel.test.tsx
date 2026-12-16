@@ -5,7 +5,7 @@ import { MemoryRouter, useLocation } from "react-router-dom";
 
 import { GuidePanel } from "./GuidePanel";
 
-// The hook and the query are the seams: the panel either replays a cached guide
+// The hook and the query are the seams: the panel either reads a cached guide
 // or waits for the reader to ask. Both are cheap to state here.
 const { chat, state, queryClient } = vi.hoisted(() => ({
   chat: {
@@ -17,7 +17,7 @@ const { chat, state, queryClient } = vi.hoisted(() => ({
     cancel: vi.fn(),
   },
   state: {
-    guides: [] as { bookId: string; stale: boolean }[],
+    guide: null as { text: string; stale: boolean } | null,
     spoilerSafe: false,
   },
   queryClient: { invalidateQueries: vi.fn() },
@@ -27,12 +27,11 @@ vi.mock("@/hooks/useAi", () => ({
   useAiConfig: () => ({ data: { spoilerSafe: state.spoilerSafe } }),
 }));
 vi.mock("@tanstack/react-query", () => ({
-  // Keyed, because the panel now renders the guide cards too: one blanket
-  // `data: guides` fed the outline a list of guide rows and React complained
-  // about missing keys. Only the guide-status query answers here; everything
-  // else reads as an empty library.
+  // Keyed, because the panel renders the guide cards too: one blanket `data`
+  // fed the outline a list of guide rows and React complained about missing
+  // keys. Only the single-book guide query answers here.
   useQuery: ({ queryKey }: { queryKey: readonly unknown[] }) =>
-    queryKey[0] === "ai" ? { data: state.guides } : { data: [] },
+    queryKey[0] === "ai" && queryKey[1] === "guide" ? { data: state.guide } : { data: [] },
   useQueryClient: () => queryClient,
 }));
 
@@ -60,7 +59,7 @@ describe("GuidePanel", () => {
     chat.error = null;
     chat.sendDigest.mockClear();
     chat.cancel.mockClear();
-    state.guides = [];
+    state.guide = null;
     state.spoilerSafe = false;
     queryClient.invalidateQueries.mockClear();
   });
@@ -106,17 +105,17 @@ describe("GuidePanel", () => {
     expect(chat.sendDigest).toHaveBeenCalledWith("b1", false);
     await waitFor(() => {
       expect(queryClient.invalidateQueries).toHaveBeenCalledWith({
-        queryKey: ["ai", "guide-status"],
+        queryKey: ["ai", "guide", "b1"],
       });
     });
   });
 
-  it("replays a cached guide on open without asking the model", () => {
-    state.guides = [{ bookId: "b1", stale: false }];
+  it("renders a cached guide on open without a second request", () => {
+    state.guide = { text: "缓存的导读。", stale: false };
     mount();
 
-    expect(chat.sendDigest).toHaveBeenCalledWith("b1");
-    expect(chat.sendDigest).not.toHaveBeenCalledWith("b1", true);
+    expect(screen.getByText("缓存的导读。")).toBeTruthy();
+    expect(chat.sendDigest).not.toHaveBeenCalled();
   });
 
   it("offers to stop a generation that is already in flight", async () => {
@@ -140,7 +139,7 @@ describe("GuidePanel", () => {
 
   it("says the guide is behind without spending tokens to fix it", () => {
     chat.text = "旧导读";
-    state.guides = [{ bookId: "b1", stale: true }];
+    state.guide = { text: "旧导读", stale: true };
     mount();
 
     expect(screen.getByText(/重新生成才跟得上/)).toBeTruthy();

@@ -19,8 +19,9 @@ import { isDesktopRuntime, ipc } from "@/lib/ipc";
  *
  * Opening the drawer only reads a guide that is already cached. With no cache
  * the reader asks for it explicitly — opening a panel is not consent to spend
- * tokens. The backend replays a cache hit as one delta, so the panel still has
- * exactly one code path for the text itself.
+ * tokens. The text and its staleness come back in one row, so a cached guide
+ * is on screen as soon as that query settles: no status round trip first, and
+ * no event replay to wait for.
  */
 export function GuidePanel({
   bookId,
@@ -34,35 +35,36 @@ export function GuidePanel({
   onOpenPanel: (panel: Exclude<Panel, "none">) => void;
 }) {
   const queryClient = useQueryClient();
-  const { text, streaming, error, sendDigest, cancel } = useAiChat();
+  const { text: streamed, streaming, error, sendDigest, cancel } = useAiChat();
   const { data: config } = useAiConfig();
   const spoilerSafe = config?.spoilerSafe ?? false;
   // The cast card follows the character panel's rule; the guide and the
   // timeline stay whole-book views, like the table of contents.
   const maxChapter = spoilerSafe ? chapterIdx : null;
-  const cached = useQuery({
-    queryKey: ["ai", "guide-status"],
-    queryFn: () => ipc.aiGuideStatus(),
+  // One row answers "is there a guide" and "is it still current". The panel
+  // used to ask the shelf for every book's status, then stream this book's text
+  // back through an event — two trips before the first word appeared.
+  const stored = useQuery({
+    queryKey: ["ai", "guide", bookId],
+    queryFn: () => ipc.aiGuideGet(bookId),
     enabled: isDesktopRuntime,
   });
-  const entry = cached.data?.find((item) => item.bookId === bookId);
-  const hasGuide = entry !== undefined;
-  // Still readable — a stale guide is replayed, never regenerated on open. The
+  const entry = stored.data;
+  const hasGuide = entry !== null && entry !== undefined;
+  // Still readable — a stale guide is shown, never regenerated on open. The
   // hint is what tells the reader a rebuild would say something different.
   const guideStale = entry?.stale ?? false;
-  // Outside the desktop shell the status query never runs: there is no cache
-  // to find, so the empty state is the truth from the first frame.
-  const known = !isDesktopRuntime || cached.data !== undefined;
-
-  useEffect(() => {
-    if (!hasGuide || text) return;
-    void sendDigest(bookId);
-  }, [bookId, hasGuide, text, sendDigest]);
+  // Outside the desktop shell the query never runs: there is no cache to
+  // find, so the empty state is the truth from the first frame.
+  const known = !isDesktopRuntime || stored.data !== undefined;
+  // A stream in flight owns the words while it runs; once it settles, the
+  // stored guide takes over (and has already been refreshed by `request`).
+  const text = streamed || entry?.text || "";
 
   const request = useCallback(
     (refresh = false) => {
       void sendDigest(bookId, refresh).then(() => {
-        void queryClient.invalidateQueries({ queryKey: ["ai", "guide-status"] });
+        void queryClient.invalidateQueries({ queryKey: ["ai", "guide", bookId] });
       });
     },
     [bookId, queryClient, sendDigest],

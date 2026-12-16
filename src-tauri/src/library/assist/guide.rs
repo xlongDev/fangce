@@ -73,6 +73,47 @@ pub fn cached(conn: &Connection, book_id: &str) -> AppResult<Option<String>> {
     Ok(text.filter(|text| !text.trim().is_empty()))
 }
 
+/// One cached guide as the panel reads it: the text and whether a rebuild
+/// would say something different.
+#[derive(specta::Type, Debug, PartialEq, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct StoredGuide {
+    pub text: String,
+    /// The book's text, the model or the recipe changed since the guide was
+    /// written. Still readable — the reader paid for it — but worth rebuilding.
+    pub stale: bool,
+}
+
+/// One book's cached guide with its invalidation keys resolved.
+///
+/// The panel used to ask for every book's status first and only then ask for
+/// this one's text — two round trips for a cache hit. One row answers both
+/// questions, so opening the drawer needs a single call.
+pub fn read(conn: &Connection, book_id: &str, model: &str) -> AppResult<Option<StoredGuide>> {
+    let found = conn
+        .query_row(
+            "SELECT bi.payload, bi.chars, bi.model, bi.version, \
+                    COALESCE((SELECT SUM(c.chars) FROM chapters c WHERE c.book_id = bi.book_id), 0) \
+             FROM book_insights bi \
+             WHERE bi.book_id = ?1 AND bi.kind = ?2 AND trim(bi.payload) <> ''",
+            params![book_id, KIND],
+            |row| {
+                Ok((
+                    row.get::<_, String>(0)?,
+                    row.get::<_, i64>(1)?,
+                    row.get::<_, String>(2)?,
+                    row.get::<_, i64>(3)?,
+                    row.get::<_, i64>(4)?,
+                ))
+            },
+        )
+        .optional()?;
+    Ok(found.map(|(text, chars, stored_model, version, now)| StoredGuide {
+        text,
+        stale: chars != now || stored_model != model || version != RECIPE,
+    }))
+}
+
 /// One cached guide, and whether it still describes the book.
 pub struct Entry {
     pub book_id: String,
@@ -538,6 +579,26 @@ mod tests {
         // instead of being served forever.
         store(&conn, "b", "   ", 0, "m").expect("blank");
         assert_eq!(cached(&conn, "b").expect("read"), None);
+    }
+
+    #[test]
+    fn one_row_carries_both_the_text_and_its_staleness() {
+        let conn = seeded();
+        assert_eq!(read(&conn, "b", "m").expect("read"), None);
+
+        add_chapter(&conn, 0, "第一章", "正文正文");
+        store(&conn, "b", "导读正文", 4, "m").expect("store");
+        assert_eq!(
+            read(&conn, "b", "m").expect("read"),
+            Some(StoredGuide { text: "导读正文".into(), stale: false })
+        );
+
+        // A changed model invalidates the answer but must not hide it: the
+        // reader already paid for this text and can still read it.
+        assert_eq!(
+            read(&conn, "b", "other").expect("read"),
+            Some(StoredGuide { text: "导读正文".into(), stale: true })
+        );
     }
 
     #[test]

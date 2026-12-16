@@ -806,6 +806,22 @@ pub fn ai_guide_status(state: State<'_, AppState>) -> AppResult<Vec<GuideStatus>
     })
 }
 
+/// `ai.guide_get` — one book's cached guide, with its staleness.
+///
+/// The reader's panel used to fetch the whole shelf's status and only then
+/// stream this one guide back through an event: two round trips before the
+/// first word appeared. One row carries everything the panel needs, so a cache
+/// hit is a single call and the text renders on the first settled query.
+#[tauri::command]
+#[specta::specta]
+pub fn ai_guide_get(
+    state: State<'_, AppState>,
+    book_id: String,
+) -> AppResult<Option<guide::StoredGuide>> {
+    let model = crate::ai::config(&state.library).map(|config| config.model).unwrap_or_default();
+    state.library.with(|conn| guide::read(conn, &book_id, &model))
+}
+
 /// `ai.timeline` — the book's events, in chapter order.
 ///
 /// Streams like the guide, but the answer is JSON: the caller shows a skeleton

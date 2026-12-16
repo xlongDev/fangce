@@ -107,6 +107,16 @@ export const commands = {
   aiGuideStatus: (options?: InvokeOptions) =>
     __TAURI_INVOKE<GuideStatus[]>("ai_guide_status", undefined, options),
   /**
+   *  `ai.guide_get` — one book's cached guide, with its staleness.
+   *
+   *  The reader's panel used to fetch the whole shelf's status and only then
+   *  stream this one guide back through an event: two round trips before the
+   *  first word appeared. One row carries everything the panel needs, so a cache
+   *  hit is a single call and the text renders on the first settled query.
+   */
+  aiGuideGet: (bookId: string, options?: InvokeOptions) =>
+    __TAURI_INVOKE<StoredGuide | null>("ai_guide_get", { bookId }, options),
+  /**
    *  `ai.timeline` — the book's events, in chapter order.
    *
    *  Streams like the guide, but the answer is JSON: the caller shows a skeleton
@@ -4523,6 +4533,19 @@ export type StorageTopBook = {
   id: string;
   title: string;
   fileSize: number;
+};
+
+/**
+ *  One cached guide as the panel reads it: the text and whether a rebuild
+ *  would say something different.
+ */
+export type StoredGuide = {
+  text: string;
+  /**
+   *  The book's text, the model or the recipe changed since the guide was
+   *  written. Still readable — the reader paid for it — but worth rebuilding.
+   */
+  stale: boolean;
 };
 
 /**  One stored turn. */
