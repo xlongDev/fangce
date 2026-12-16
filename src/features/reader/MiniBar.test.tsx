@@ -279,6 +279,13 @@ describe("MiniBar", () => {
     await user.click(opens()[0]!);
     await user.click(screen.getByRole("button", { name: "收起播放器" }));
     await folded();
+    // The capsule is back on screen before the frame is told about it: the
+    // face change lands in an effect after `onExitComplete`, so `folded()` can
+    // see the pill while the last resize is still queued. Wait for the call
+    // itself — a slow CI stretched that gap until the third one arrived late.
+    await waitFor(() => {
+      expect(mocks.miniBarExpand.mock.calls.length).toBeGreaterThanOrEqual(3);
+    });
 
     // The frame is the backend's to work out — a webview cannot see it — so the
     // only thing said about it is which face is up. The names are the card's
