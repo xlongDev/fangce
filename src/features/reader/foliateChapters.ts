@@ -26,3 +26,27 @@ export function nextChapterSection(
     entryStarts.find((index) => index > from) ?? (entryStarts.length === 0 ? from + 1 : null);
   return target === null || target >= sectionCount ? null : target;
 }
+
+/**
+ * The next TOC chapter's section after `from`, resolving the TOC hrefs through
+ * the book. Shared by the read-aloud roll-over and the next-chapter speech
+ * warm-up so both agree on which section counts as "the next chapter".
+ */
+export function resolveNextChapterSection(
+  tocHrefs: readonly (string | undefined)[],
+  resolve: ((href: string) => { index: number } | null | undefined) | undefined,
+  from: number,
+  sectionCount: number,
+): number | null {
+  const starts = tocHrefs
+    .map((href) => {
+      if (href === undefined || resolve === undefined) return undefined;
+      try {
+        return resolve(href)?.index;
+      } catch {
+        return undefined;
+      }
+    })
+    .filter((index): index is number => typeof index === "number");
+  return nextChapterSection(starts, from, sectionCount);
+}

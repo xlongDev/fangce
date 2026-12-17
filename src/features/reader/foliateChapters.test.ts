@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { nextChapterSection } from "./foliateChapters";
+import { nextChapterSection, resolveNextChapterSection } from "./foliateChapters";
 
 // 《看见》: 23 TOC chapters over 55 spine sections. Chapter bodies sit at
 // 2, 4, 6, 10, 12…; the intervening sections are photo plates with captions
@@ -7,6 +7,9 @@ import { nextChapterSection } from "./foliateChapters";
 const KANJIAN_STARTS = [
   1, 2, 4, 6, 10, 12, 14, 16, 18, 21, 23, 26, 28, 31, 33, 35, 38, 40, 42, 47, 49, 52, 53,
 ];
+
+const resolveChapterHref = (href: string) =>
+  href === "c1.xhtml" ? { index: 1 } : href === "c2.xhtml" ? { index: 6 } : null;
 
 describe("nextChapterSection", () => {
   it("skips plate pages between two chapters", () => {
@@ -32,5 +35,12 @@ describe("nextChapterSection", () => {
 
   it("does not invent a chapter beyond the spine", () => {
     expect(nextChapterSection([], 54, 55)).toBeNull();
+  });
+
+  it("resolves TOC hrefs through the book and tolerates unresolvable entries", () => {
+    const hrefs = ["c1.xhtml", "missing.xhtml", "c2.xhtml", undefined];
+    expect(resolveNextChapterSection(hrefs, resolveChapterHref, 1, 55)).toBe(6);
+    expect(resolveNextChapterSection(hrefs, resolveChapterHref, 6, 55)).toBeNull();
+    expect(resolveNextChapterSection(hrefs, undefined, 1, 55)).toBe(2);
   });
 });

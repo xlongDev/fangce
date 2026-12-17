@@ -11,11 +11,18 @@ type FoliateTocItem = {
   subitems?: FoliateTocItem[];
 };
 
+/** One spine section of the vendored book formats (epub / fb2 / mobi). */
+type FoliateSection = {
+  /** Parses this section's HTML into a detached document without mounting
+   *  it. Read-aloud uses it to warm the next chapter's opening sentences. */
+  createDocument?: () => Promise<Document> | Document;
+};
+
 /** A document foliate can render: sections, TOC, metadata, resources. */
 type FoliateBookDoc = {
   toc?: FoliateTocItem[];
   metadata?: Record<string, unknown>;
-  sections?: unknown[];
+  sections?: FoliateSection[];
   rendition?: { layout?: string; viewport?: Record<string, number> };
   dir?: string;
   /** Present when foliate could map the TOC onto the spine — the condition

@@ -23,7 +23,7 @@ import { pickFoliateHit } from "@/features/search/snippet";
 import { OverlayPortal } from "@/components/glass/overlay";
 import { EASE_OUT } from "@/lib/motion";
 import type { LayoutMode, PageTransition } from "./theme";
-import { nextChapterSection } from "./foliateChapters";
+import { resolveNextChapterSection } from "./foliateChapters";
 import { DEFAULT_MARGIN_X } from "@/stores/reader";
 import { SPEECH_UNIT_MAX_CHARS, speechUnits, unitsFromOffset } from "./speech";
 import type { SpeechUnit, Span } from "./speech";
@@ -250,6 +250,11 @@ export type FoliateHandle = {
    *  resolves the next entry's own section. Returns the section it landed on,
    *  or `null` at the end of the book. */
   goToNextChapter: (from: number) => Promise<number | null>;
+  /** The opening utterances of the next TOC chapter after `from`, parsed from
+   *  a detached section document without mounting or navigating. Read-aloud
+   *  uses it to warm the disk cache before rolling over. Resolves empty at the
+   *  end of the book or when the next section carries no prose. */
+  nextChapterSpeech: (from: number) => Promise<string[]>;
   /** Jumps to a foliate anchor string (a CFI). */
   goToCfi: (cfi: string) => void;
   /** Jumps to a whole-book fraction, the only anchor a bookmark or a chapter
@@ -2262,22 +2267,45 @@ const FoliateBookView = forwardRef<FoliateHandle, Props>(function FoliateBookVie
         // Which TOC entry owns the section just read? Entries are ordered, so
         // the owning one is the last whose href resolves at or before `from`.
         // A book without a usable TOC falls back to the next spine section.
-        const starts = tocRef.current
-          .map((entry) => {
-            try {
-              return view.book.resolveHref?.(entry.href)?.index;
-            } catch {
-              return undefined;
-            }
-          })
-          .filter((index): index is number => typeof index === "number");
-        const target = nextChapterSection(starts, from, renderer.sections.length);
+        const target = resolveNextChapterSection(
+          tocRef.current.map((entry) => entry.href),
+          (href) => view.book.resolveHref?.(href),
+          from,
+          renderer.sections.length,
+        );
         if (target === null) return null;
         rulerDirRef.current = 1;
         // Await the render: `readFrom` that follows needs the target section's
         // document mounted, or it falls through to an empty queue and stops.
         await renderer.goTo({ index: target });
         return target;
+      },
+      nextChapterSpeech: async (from) => {
+        const view = viewRef.current;
+        const renderer = view?.renderer;
+        if (!view || !renderer) return [];
+        const target = resolveNextChapterSection(
+          tocRef.current.map((entry) => entry.href),
+          (href) => view.book.resolveHref?.(href),
+          from,
+          renderer.sections.length,
+        );
+        if (target === null) return [];
+        const section = view.book.sections?.[target];
+        if (!section?.createDocument) return [];
+        // Detached parse: no iframe, no navigation, no layout. The same text
+        // pipeline the mounted section gets keeps the warmed cache key equal
+        // to what playback will ask for (替换引号 / 简繁转换).
+        const doc = await section.createDocument();
+        applySectionText(
+          doc,
+          sectionTextLayers(styleRef.current.quoteReplace, zhLoadedRef.current?.converter ?? null),
+        );
+        const blocks = readBlocks(doc);
+        if (blocks.length === 0) return [];
+        return unitsFrom(blocks, 0, 0)
+          .slice(0, 2)
+          .map((unit) => unit.text);
       },
       goToCfi: (cfi) => {
         const view = viewRef.current;

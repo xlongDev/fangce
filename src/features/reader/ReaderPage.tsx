@@ -23,6 +23,11 @@ import {
   WALLPAPER_PARAGRAPH_PREFIX,
 } from "@/features/reader/chapterText";
 import { useFoliateReading } from "@/features/reader/useFoliateReading";
+import {
+  speechVoiceId,
+  useNextChapterSpeech,
+  warmSpeechTexts,
+} from "@/features/reader/nextChapterSpeech";
 import { useZhConverter } from "@/features/reader/zhConvert";
 import type { ZhConvertMode } from "@/features/reader/zhConvert";
 import { useFoliateStyle } from "@/features/reader/useFoliateStyle";
@@ -1058,6 +1063,75 @@ export function ReaderView({
   // them on every render — which for the position effect means re-applying the
   // pending scroll, i.e. snapping the page back to the top of the chapter.
   const { span: speechSpan, playFromStart, reveal } = readAloud;
+
+  // Warm the next chapter's opening sentences once the voice is near the end
+  // of this one, so the roll-over's first request hits the disk cache instead
+  // of paying a fresh Edge round trip. Only prose chapters can be read ahead:
+  // a foliate section has no text until it mounts, and page formats have no
+  // prose queue at all.
+  const nextChapterIdx = chapterIdx + 1 < chapters.length ? chapterIdx + 1 : null;
+  const zhReady = !zhAvailable || settings.zhConvert === "off" || zhConverter !== null;
+  const prefetchingNext =
+    nextChapterIdx !== null &&
+    !useFoliate &&
+    !chapterIsPage &&
+    zhReady &&
+    readAloud.status === "playing" &&
+    readAloud.unit !== null &&
+    readAloud.units.length > 0 &&
+    readAloud.unit >= readAloud.units.length - 2;
+  const nextChapter = useChapter(bookId, prefetchingNext ? nextChapterIdx : null);
+  const nextSpeechParagraphs = useMemo(() => {
+    const data = nextChapter.data;
+    if (!data) return null;
+    return data.paragraphs.map((paragraph) => {
+      if (paragraph.startsWith(WALLPAPER_PARAGRAPH_PREFIX)) return "";
+      if (
+        zhConverter &&
+        paragraph &&
+        !paragraph.startsWith(IMAGE_PARAGRAPH_PREFIX) &&
+        !paragraph.startsWith(LINK_PARAGRAPH_PREFIX)
+      ) {
+        return zhConverter(paragraph);
+      }
+      return paragraph;
+    });
+  }, [nextChapter.data, zhConverter]);
+  useNextChapterSpeech(
+    prefetchingNext,
+    nextChapterIdx === null ? null : `${bookId}:${nextChapterIdx}`,
+    readAloud.voiceUri,
+    nextSpeechParagraphs,
+  );
+
+  // foliate sections have no text until they mount, so warm the next TOC
+  // chapter through the view's detached-document parser instead. Same trigger
+  // point and disk cache as the prose path above.
+  const foliateWarmed = useRef<string | null>(null);
+  useEffect(() => {
+    if (!useFoliate || readAloud.status !== "playing" || readAloud.unit === null) return;
+    const units = readAloud.units;
+    if (units.length === 0 || readAloud.unit < units.length - 2) return;
+    const voiceId = speechVoiceId(readAloud.voiceUri);
+    const handle = foliateRef.current;
+    const from = handle?.ttsSection() ?? -1;
+    if (voiceId === null || !handle || from < 0) return;
+    const key = `${bookId}:${from}:${voiceId}`;
+    if (foliateWarmed.current === key) return;
+    foliateWarmed.current = key;
+    void handle
+      .nextChapterSpeech(from)
+      .then((texts) => warmSpeechTexts(readAloud.voiceUri, texts))
+      .catch(() => {});
+  }, [
+    useFoliate,
+    bookId,
+    readAloud.status,
+    readAloud.unit,
+    readAloud.units,
+    readAloud.voiceUri,
+    foliateRef,
+  ]);
 
   /**
    * A session left playing belongs to the reader that started it.
