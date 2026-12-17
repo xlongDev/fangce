@@ -193,4 +193,29 @@ describe("Edge engine", () => {
     expect(speak).toHaveBeenCalledTimes(2);
     expect(done).toHaveBeenCalledTimes(1);
   });
+
+  it("resumes after a stop whose suspend lands after a cache-hit start", async () => {
+    const ctx = fakeContext();
+    // A real AudioContext suspends asynchronously; keep `state` at "running"
+    // for a beat so a cached next chapter reaches `live()` before it flips.
+    ctx.suspend = async function () {
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      this.state = "suspended";
+    };
+    vi.stubGlobal("AudioContext", function () {
+      return ctx;
+    });
+    speak.mockImplementation(async () => ({ audio: "x", words: [] }));
+    const ev = events();
+    const engine = createEdgeEngine(ev);
+    engine.play(["第一句。"], 0, { voice: VOICE, rate: 1, onFinish: vi.fn() });
+    await wait(60);
+    // Chapter rollover: play() stops (async suspend) and immediately starts the
+    // cached next chapter.
+    engine.play(["第二句。"], 0, { voice: VOICE, rate: 1, onFinish: vi.fn() });
+    await wait(80);
+    expect(ev.fail).not.toHaveBeenCalled();
+    expect(ctx.state).toBe("running");
+    expect(ev.unit).toHaveBeenLastCalledWith(0);
+  });
 });

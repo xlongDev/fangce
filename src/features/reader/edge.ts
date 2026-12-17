@@ -166,17 +166,6 @@ function bytesOf(base64: string): ArrayBuffer {
 }
 
 /**
- * Waits for a context to actually be live before a source is scheduled.
- *
- * A stop leaves the context suspended to save power, and `resume()` is
- * asynchronous — scheduling a source against a suspend that has not landed yet
- * produces silence with no error, so the wait is not optional.
- */
-async function live(ctx: AudioContext): Promise<void> {
-  if (ctx.state !== "running") await ctx.resume();
-}
-
-/**
  * The scheduler behind one reader.
  *
  * Everything asynchronous is guarded by a generation counter: a stop, a seek or
@@ -204,12 +193,39 @@ export function createEdgeEngine(events: EdgeEvents): EdgeEngine {
   const ready = new Map<number, Ready>();
   const inflight = new Map<number, Promise<void>>();
   let startedAt = 0;
+  /** The suspend a `stop()` started, if it has not landed yet. */
+  let pendingSuspend: Promise<void> | null = null;
 
   /** Built on first play, which is inside the reader's own click: a context
    *  created outside a gesture starts suspended and would play nothing. */
   function audio(): AudioContext {
     context ??= new AudioContext();
     return context;
+  }
+
+  /**
+   * Waits for a context to actually be live before a source is scheduled.
+   *
+   * A stop leaves the context suspended to save power, and `resume()` is
+   * asynchronous — scheduling a source against a suspend that has not landed
+   * yet produces silence with no error. The pending suspend has to be awaited
+   * first: a cache-hit chapter start arrives before `suspend()` has flipped
+   * `state`, so checking `state` alone saw "running" and skipped the resume.
+   */
+  async function live(ctx: AudioContext): Promise<void> {
+    if (pendingSuspend) await pendingSuspend;
+    if (ctx.state !== "running") await ctx.resume();
+  }
+
+  /** Starts a suspend and remembers it until it lands. */
+  function suspend(): void {
+    const ctx = context;
+    if (ctx?.state !== "running") return;
+    const suspending = ctx.suspend().catch(() => {});
+    pendingSuspend = suspending;
+    void suspending.then(() => {
+      if (pendingSuspend === suspending) pendingSuspend = null;
+    });
   }
 
   function stop(): void {
@@ -230,7 +246,7 @@ export function createEdgeEngine(events: EdgeEvents): EdgeEngine {
     inflight.clear();
     texts = [];
     onFinish = undefined;
-    if (context?.state === "running") void context.suspend();
+    suspend();
   }
 
   async function synthesize(index: number, current: number): Promise<void> {
@@ -444,12 +460,12 @@ export function createEdgeEngine(events: EdgeEvents): EdgeEngine {
 
   function pause(): void {
     if (context === null || context.state !== "running") return;
-    void context.suspend();
+    suspend();
     events.status("paused");
   }
 
   function resume(): void {
-    void audio().resume();
+    void live(audio());
     events.status("playing");
   }
 
