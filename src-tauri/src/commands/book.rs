@@ -74,22 +74,37 @@ pub fn book_info(state: State<'_, AppState>, id: String) -> AppResult<Option<Boo
     state.library.with(|conn| crate::library::repository::book_info(conn, &id))
 }
 
-/// Sum of the lengths of every regular file directly inside `dir`.
-///
-/// Both library directories are flat (`{id}.{ext}`), so one level is enough;
-/// an unreadable or vanished entry is skipped rather than failing the whole
+/// Sum of the lengths of every regular file inside `dir`, including
+/// subdirectories (a Markdown book's copied images live in `<id>.assets/`).
+/// An unreadable or vanished entry is skipped rather than failing the whole
 /// report — a stale cover file the OS won't stat is not reason to show nothing.
 fn directory_bytes(dir: &std::path::Path) -> i64 {
-    std::fs::read_dir(dir)
-        .map(|entries| {
-            entries
-                .filter_map(Result::ok)
-                .filter_map(|entry| entry.metadata().ok())
-                .filter(|meta| meta.is_file())
-                .map(|meta| meta.len() as i64)
-                .sum()
-        })
-        .unwrap_or(0)
+    fn walk(dir: &std::path::Path) -> i64 {
+        std::fs::read_dir(dir)
+            .map(|entries| {
+                entries
+                    .filter_map(Result::ok)
+                    .map(|entry| {
+                        let path = entry.path();
+                        entry
+                            .metadata()
+                            .ok()
+                            .map(|meta| {
+                                if meta.is_dir() {
+                                    walk(&path)
+                                } else if meta.is_file() {
+                                    meta.len() as i64
+                                } else {
+                                    0
+                                }
+                            })
+                            .unwrap_or(0)
+                    })
+                    .sum()
+            })
+            .unwrap_or(0)
+    }
+    walk(dir)
 }
 
 /// Size of the covers this app downloaded from a catalogue (Douban / NeoDB),
@@ -193,12 +208,19 @@ pub async fn book_asset(
     path: String,
 ) -> AppResult<tauri::ipc::Response> {
     let library = state.library.clone();
+    // Markdown has no container: its local images were copied next to the
+    // library's book copies, keyed by the relative path the chapter stores.
+    let markdown_assets = state.layout.books_dir.join(format!("{id}.assets"));
     tauri::async_runtime::spawn_blocking(move || {
         if path.split('/').any(|segment| segment == "..") {
             return Err(AppError::Parse("非法的资源路径".into()));
         }
         let (file_path, format) = library.with(|conn| library::repository::source(conn, &id))?;
-        let bytes = crate::document::read_asset(std::path::Path::new(&file_path), format, &path)?;
+        let bytes = if format == crate::document::BookFormat::Markdown {
+            crate::document::plain::read_markdown_asset(&markdown_assets, &path)?
+        } else {
+            crate::document::read_asset(std::path::Path::new(&file_path), format, &path)?
+        };
         Ok(tauri::ipc::Response::new(bytes))
     })
     .await
@@ -655,6 +677,7 @@ pub async fn book_purge(app: AppHandle, state: State<'_, AppState>, id: String) 
     let library = state.library.clone();
     let data_dir = state.layout.data_dir.clone();
     let covers_dir = state.layout.covers_dir.clone();
+    let books_dir = state.layout.books_dir.clone();
     let snapshot_progress = progress_of(app);
     tauri::async_runtime::spawn_blocking(move || {
         library::backup::snapshot_before_delete(&library, &data_dir, &snapshot_progress)?;
@@ -667,6 +690,7 @@ pub async fn book_purge(app: AppHandle, state: State<'_, AppState>, id: String) 
         // The picture kept for a single undo has nothing left to be restored
         // to.
         crate::library::forget_backups(&covers_dir, &id);
+        crate::library::forget_assets(&books_dir, &id);
         Ok(())
     })
     .await
@@ -685,6 +709,7 @@ pub async fn book_purge_many(
     let library = state.library.clone();
     let data_dir = state.layout.data_dir.clone();
     let covers_dir = state.layout.covers_dir.clone();
+    let books_dir = state.layout.books_dir.clone();
     let snapshot_progress = progress_of(app.clone());
     tauri::async_runtime::spawn_blocking(move || {
         library::backup::snapshot_before_delete(&library, &data_dir, &snapshot_progress)?;
@@ -697,6 +722,7 @@ pub async fn book_purge_many(
         })?;
         for id in &ids {
             crate::library::forget_backups(&covers_dir, id);
+            crate::library::forget_assets(&books_dir, id);
         }
         Ok(())
     })
@@ -711,6 +737,7 @@ pub async fn book_empty_trash(app: AppHandle, state: State<'_, AppState>) -> App
     let library = state.library.clone();
     let data_dir = state.layout.data_dir.clone();
     let covers_dir = state.layout.covers_dir.clone();
+    let books_dir = state.layout.books_dir.clone();
     let snapshot_progress = progress_of(app);
     tauri::async_runtime::spawn_blocking(move || {
         library::backup::snapshot_before_delete(&library, &data_dir, &snapshot_progress)?;
@@ -719,6 +746,7 @@ pub async fn book_empty_trash(app: AppHandle, state: State<'_, AppState>) -> App
             .with(|conn| ops::record(conn, ops::Source::Ui, "empty_trash", &ids, "清空回收站"))?;
         for id in &ids {
             crate::library::forget_backups(&covers_dir, id);
+            crate::library::forget_assets(&books_dir, id);
         }
         Ok(ids.len())
     })

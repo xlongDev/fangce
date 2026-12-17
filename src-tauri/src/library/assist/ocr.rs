@@ -137,6 +137,7 @@ mod tests {
             .map(|(page, text)| crate::document::RawChapter {
                 title: Some(format!("第 {} 页", page + 1)),
                 paragraphs: if text.is_empty() { Vec::new() } else { vec![(*text).into()] },
+                styles: Vec::new(),
             })
             .collect();
         library.with_tx(|tx| chapters::insert(tx, book_id, &chapters)).expect("seed chapters");

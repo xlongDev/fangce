@@ -344,7 +344,15 @@ fn import_book(
             library.with(|conn| repository::set_chapters_pending(conn, &id, true))?;
         } else {
             match document::read_chapters(path, format) {
-                Ok(raw) => {
+                Ok(mut raw) => {
+                    if format == BookFormat::Markdown {
+                        let assets_dir = layout.books_dir.join(format!("{id}.assets"));
+                        if let Err(err) =
+                            document::plain::copy_markdown_assets(&mut raw, path, &assets_dir)
+                        {
+                            tracing::warn!(path = %path.display(), error = %err, "复制 Markdown 图片失败");
+                        }
+                    }
                     library.with_tx(|tx| crate::library::chapters::replace(tx, &id, &raw))?
                 }
                 Err(err) => {
@@ -373,7 +381,7 @@ fn import_book(
     // now, `chapters_pending` records that the text is owed, and
     // `chapters::backfill` pays it after the import has answered.
     let deferred = format == BookFormat::Pdf;
-    let chapters = if deferred {
+    let mut chapters = if deferred {
         document::pdf::page_index(metadata.page_count.unwrap_or(0))
     } else {
         // Chapter extraction is best-effort: a book can sit on the shelf even
@@ -383,6 +391,16 @@ fn import_book(
             Vec::new()
         })
     };
+    // Markdown images live next to the source file. Copy the referenced ones
+    // into the book's own asset directory before the source copy loses that
+    // sibling relationship (or before an in-place import leaves the library
+    // directory empty); missing/unsafe images fall back to their alt text.
+    if format == BookFormat::Markdown {
+        let assets_dir = layout.books_dir.join(format!("{id}.assets"));
+        if let Err(err) = document::plain::copy_markdown_assets(&mut chapters, path, &assets_dir) {
+            tracing::warn!(path = %path.display(), error = %err, "复制 Markdown 图片失败");
+        }
+    }
 
     // The default is a copy into the library directory, so deleting or moving
     // the original never breaks the shelf. "Read in place" is the explicit
@@ -608,6 +626,36 @@ mod tests {
         let stored = stored.expect("书籍文件必须存在");
         assert!(stored.starts_with(&harness.layout.books_dir));
         assert_ne!(stored, source, "必须复制而不是原地引用");
+    }
+
+    #[test]
+    fn markdown_local_images_are_copied_into_the_book_asset_directory() {
+        let harness = Harness::new("import-markdown-images");
+        let source_dir = harness.dir.join("notes");
+        fs::create_dir_all(source_dir.join("img")).expect("dir");
+        fs::write(source_dir.join("img/pic.png"), fixture::png_bytes()).expect("write image");
+        let md = source_dir.join("article.md");
+        fs::write(&md, "# 文章\n\n![图](img/pic.png)\n").expect("write md");
+
+        let outcomes = harness.import(std::slice::from_ref(&md));
+        let id = match &outcomes[0] {
+            ImportOutcome::Imported { id, .. } => id.clone(),
+            other => panic!("期望导入成功，实际 {other:?}"),
+        };
+
+        let assets = harness.layout.books_dir.join(format!("{id}.assets"));
+        let body = harness
+            .library
+            .with(|conn| crate::library::chapters::content(conn, &id, 0))
+            .expect("content")
+            .expect("some");
+        assert_eq!(body.paragraphs, ["\u{FFFC}img/pic.png"]);
+        assert_eq!(body.styles[0].kind, "image");
+        assert_eq!(body.styles[0].alt.as_deref(), Some("图"));
+        assert_eq!(
+            crate::document::plain::read_markdown_asset(&assets, "img/pic.png").expect("asset"),
+            fixture::png_bytes()
+        );
     }
 
     #[test]

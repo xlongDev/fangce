@@ -100,15 +100,15 @@
 
 ## 支持的格式
 
-| 格式                    | 扩展名                        | 正文来源                                       | 元数据               | 内嵌图片 |
-| ----------------------- | ----------------------------- | ---------------------------------------------- | -------------------- | -------- |
-| EPUB                    | `.epub`                       | OPF spine 顺序                                 | Dublin Core / OPF    | ✅       |
-| PDF                     | `.pdf`                        | pdf.js 固定版式渲染 + 逐页文本（检索/朗读/AI） | Info 字典 + 书签目录 | ✅       |
-| MOBI / AZW / AZW3 / PRC | `.mobi` `.azw` `.azw3` `.prc` | 单篇 HTML，按标题切章                          | EXTH（含 KF8 回退）  | 封面     |
-| FB2                     | `.fb2` `.fb2.zip`             | `<body>` 的 `<section>`                        | `<title-info>`       | ✅       |
-| CBZ 漫画                | `.cbz`                        | 每页一张图                                     | 文件名               | ✅       |
-| Markdown                | `.md` `.markdown`             | ATX 标题切分                                   | 首个标题             | ❌       |
-| TXT                     | `.txt`                        | `第N章` 标记切分                               | 文件名               | ❌       |
+| 格式                    | 扩展名                        | 正文来源                                       | 元数据                         | 内嵌图片             |
+| ----------------------- | ----------------------------- | ---------------------------------------------- | ------------------------------ | -------------------- |
+| EPUB                    | `.epub`                       | OPF spine 顺序                                 | Dublin Core / OPF              | ✅                   |
+| PDF                     | `.pdf`                        | pdf.js 固定版式渲染 + 逐页文本（检索/朗读/AI） | Info 字典 + 书签目录           | ✅                   |
+| MOBI / AZW / AZW3 / PRC | `.mobi` `.azw` `.azw3` `.prc` | 单篇 HTML，按标题切章                          | EXTH（含 KF8 回退）            | 封面                 |
+| FB2                     | `.fb2` `.fb2.zip`             | `<body>` 的 `<section>`                        | `<title-info>`                 | ✅                   |
+| CBZ 漫画                | `.cbz`                        | 每页一张图                                     | 文件名                         | ✅                   |
+| Markdown                | `.md` `.markdown`             | 一级标题（`#`）切分，格式在纯文本上渲染        | Frontmatter `title` / 首个标题 | 本地相对路径（桌面） |
+| TXT                     | `.txt`                        | `第N章` 标记切分                               | 文件名                         | ❌                   |
 
 EPUB 与四种 Kindle 容器（MOBI / AZW / AZW3 / PRC）走 vendored [foliate-js](./THIRD-PARTY-NOTICES.md) 渲染，其余由 Rust 纯文本管线处理，两侧共用同一份章节语料。PDF 按固定版式渲染（每一页所见即所得），封面取第 1 页，提取出的逐页文本供检索、朗读与 AI 使用。
 

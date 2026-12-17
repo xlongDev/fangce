@@ -1943,8 +1943,12 @@ mod tests {
         assert_eq!(books_needing_chapters(&conn, None).expect("query"), ["b1", "b2"]);
 
         let tx = conn.unchecked_transaction().expect("tx");
-        chapters::insert(&tx, "b1", &[RawChapter { title: None, paragraphs: vec!["正文".into()] }])
-            .expect("insert chapters");
+        chapters::insert(
+            &tx,
+            "b1",
+            &[RawChapter { title: None, paragraphs: vec!["正文".into()], styles: Vec::new() }],
+        )
+        .expect("insert chapters");
         tx.commit().expect("commit");
 
         assert_eq!(books_needing_chapters(&conn, None).expect("query"), ["b2"]);
@@ -1961,8 +1965,12 @@ mod tests {
         add(&conn, "b1", "规范", &[], "h1");
         add(&conn, "b2", "Dune", &[], "h2");
         let tx = conn.unchecked_transaction().expect("tx");
-        chapters::insert(&tx, "b1", &[RawChapter { title: None, paragraphs: Vec::new() }])
-            .expect("insert chapters");
+        chapters::insert(
+            &tx,
+            "b1",
+            &[RawChapter { title: None, paragraphs: Vec::new(), styles: Vec::new() }],
+        )
+        .expect("insert chapters");
         tx.commit().expect("commit");
 
         assert_eq!(books_needing_chapters(&conn, None).expect("query"), ["b2"]);

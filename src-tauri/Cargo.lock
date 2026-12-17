@@ -1363,6 +1363,7 @@ dependencies = [
  "block2",
  "chrono",
  "core-foundation-sys",
+ "encoding_rs",
  "flate2",
  "futures-util",
  "jieba-rs",

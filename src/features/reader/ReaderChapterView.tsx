@@ -1,4 +1,5 @@
-import { lazy, Suspense, type CSSProperties, type RefObject } from "react";
+import { lazy, Suspense, type CSSProperties, type ReactNode, type RefObject } from "react";
+import { openUrl } from "@tauri-apps/plugin-opener";
 
 import { ChapterImage } from "@/features/reader/ChapterImage";
 import type {
@@ -14,9 +15,11 @@ import type { TtsWashStyle } from "@/features/reader/ttsWash";
 import { washCss } from "@/features/reader/ttsWash";
 import type { PdfSearchMark } from "@/features/reader/pdfTextSelection";
 import { cn } from "@/lib/cn";
+import { isDesktopRuntime } from "@/lib/ipc";
 import { useAccentHex } from "@/hooks/useTheme";
 import { useReaderSettings } from "@/stores/reader";
-import type { Annotation, AnnotationStyle, BookFormat, BookImage } from "@/types/ipc";
+import { showToast } from "@/stores/toasts";
+import type { Annotation, AnnotationStyle, BookFormat, BookImage, InlineSpan } from "@/types/ipc";
 
 /** pdf.js is ~1 MB; it only ever ships inside its own lazy chunk, loaded the
     first time a PDF book is opened. */
@@ -39,6 +42,8 @@ export interface Segment {
   tts?: boolean;
   color: string | null;
   style: string | null;
+  /** The segment cut at its inline Markdown span boundaries. */
+  runs: { key: string; text: string; marks: InlineSpan[] }[];
 }
 
 /** A rendered paragraph: prose, an in-book image, or an in-book link. */
@@ -46,8 +51,87 @@ export interface RenderedParagraph {
   idx: number;
   key: string;
   imagePath: string | null;
+  imageAlt: string | null;
   link: { idx: number; text: string } | null;
+  kind: string;
+  marker: string | null;
   segments: Segment[];
+}
+
+/** Opens a Markdown link outside the reader. Only http(s)/mailto reach here
+ *  (the parser drops every other scheme). */
+function openExternal(href: string) {
+  if (isDesktopRuntime) {
+    void openUrl(href).catch((err: unknown) => {
+      showToast("error", `打不开这个链接：${err instanceof Error ? err.message : String(err)}`);
+    });
+  } else {
+    window.open(href, "_blank", "noopener,noreferrer");
+  }
+}
+
+/** Wraps one run of text in its inline Markdown marks (outermost first). */
+function renderMarks(
+  text: string,
+  marks: readonly InlineSpan[],
+  key: string,
+  allowLinks = true,
+): ReactNode {
+  let node: ReactNode = text;
+  for (let i = marks.length - 1; i >= 0; i -= 1) {
+    const mark = marks[i]!;
+    const markKey = `${key}-${i}`;
+    switch (mark.kind) {
+      case "strong":
+        node = (
+          <strong key={markKey} className="font-semibold">
+            {node}
+          </strong>
+        );
+        break;
+      case "em":
+        node = <em key={markKey}>{node}</em>;
+        break;
+      case "strike":
+        node = <s key={markKey}>{node}</s>;
+        break;
+      case "code":
+        node = (
+          <code key={markKey} className="prose-inline-code">
+            {node}
+          </code>
+        );
+        break;
+      case "link":
+        if (mark.href) {
+          const href = mark.href;
+          // A highlighted passage is already wrapped in the annotation's own
+          // anchor; nesting a second one is invalid HTML and steals the click
+          // from editing the highlight.
+          node = allowLinks ? (
+            <a
+              key={markKey}
+              href={href}
+              className="prose-link"
+              onClick={(event) => {
+                event.preventDefault();
+                // A drag that ends on a link is a selection, not a click.
+                if (window.getSelection()?.toString().trim()) return;
+                openExternal(href);
+              }}
+            >
+              {node}
+            </a>
+          ) : (
+            <span key={markKey} className="prose-link">
+              {node}
+            </span>
+          );
+        }
+        break;
+    }
+  }
+  return node;
 }
 
 /**
@@ -371,43 +455,73 @@ export function ReaderChapterView({
       {prose.pending ? (
         <p className="text-sm opacity-60">正在加载章节…</p>
       ) : (
-        prose.paragraphs.map(({ idx, key, imagePath, link, segments }) =>
-          link !== null ? (
-            <p key={key} data-para-idx={idx} className="my-6">
-              <button
-                type="button"
-                onClick={() => prose.onGoTo(link.idx)}
-                className="focus-visible:focus-ring cursor-pointer underline decoration-dotted underline-offset-4 transition-opacity hover:opacity-70"
-                style={{ color: "var(--accent)" }}
-              >
-                {link.text}
-              </button>
-            </p>
-          ) : imagePath !== null ? (
-            <p key={key} data-para-idx={idx} className="image-para my-6 text-center">
-              <ChapterImage
-                bookId={bookId}
-                path={imagePath}
-                onOpen={() => {
-                  const imageNo = images.findIndex(
-                    (image) => image.chapterIdx === chapterIdx && image.path === imagePath,
-                  );
-                  if (imageNo >= 0) onOpenImage(imageNo);
-                }}
-              />
-            </p>
-          ) : (
+        prose.paragraphs.map((paragraph, paragraphIndex) => {
+          const { idx, key, imagePath, imageAlt, link, segments, kind, marker } = paragraph;
+          if (link !== null) {
+            return (
+              <p key={key} data-para-idx={idx} className="my-6">
+                <button
+                  type="button"
+                  onClick={() => prose.onGoTo(link.idx)}
+                  className="focus-visible:focus-ring cursor-pointer underline decoration-dotted underline-offset-4 transition-opacity hover:opacity-70"
+                  style={{ color: "var(--accent)" }}
+                >
+                  {link.text}
+                </button>
+              </p>
+            );
+          }
+          if (imagePath !== null) {
+            return (
+              <p key={key} data-para-idx={idx} className="image-para my-6 text-center">
+                <ChapterImage
+                  bookId={bookId}
+                  path={imagePath}
+                  alt={imageAlt ?? ""}
+                  onOpen={() => {
+                    const imageNo = images.findIndex(
+                      (image) => image.chapterIdx === chapterIdx && image.path === imagePath,
+                    );
+                    if (imageNo >= 0) onOpenImage(imageNo);
+                  }}
+                />
+              </p>
+            );
+          }
+          const nextKind = prose.paragraphs[paragraphIndex + 1]?.kind;
+          const isHeading = /^h[2-6]$/.test(kind);
+          const blockStyle: CSSProperties = {
+            ...(kind === "p"
+              ? {
+                  marginBottom: `${prose.gap}em`,
+                  textIndent: prose.indent ? "2em" : undefined,
+                }
+              : {}),
+            ...(kind === "code" && nextKind !== "code" ? { marginBottom: `${prose.gap}em` } : {}),
+            // Column layouts measure against real heights; dropping
+            // off-screen content corrupts the page boundaries.
+            ...(paged ? {} : { contentVisibility: "auto", containIntrinsicSize: "auto 3em" }),
+          };
+          const renderRuns = (runs: (typeof segments)[number]["runs"], allowLinks = true) =>
+            runs.map((run) => (
+              <span key={run.key} className="contents">
+                {renderMarks(run.text, run.marks, run.key, allowLinks)}
+              </span>
+            ));
+          return (
             <p
               key={key}
               data-para-idx={idx}
-              className="text-justify text-pretty"
-              style={{
-                marginBottom: `${prose.gap}em`,
-                textIndent: prose.indent ? "2em" : undefined,
-                // Column layouts measure against real heights; dropping
-                // off-screen content corrupts the page boundaries.
-                ...(paged ? {} : { contentVisibility: "auto", containIntrinsicSize: "auto 3em" }),
-              }}
+              data-marker={marker ?? undefined}
+              className={cn(
+                kind === "p" && "text-justify text-pretty",
+                isHeading && `prose-heading prose-${kind}`,
+                kind === "quote" && "prose-quote",
+                kind === "code" && "prose-code",
+                kind === "list" && "prose-list",
+                kind === "table" && "prose-table",
+              )}
+              style={blockStyle}
             >
               {segments.map((segment) =>
                 segment.tts ? (
@@ -423,7 +537,7 @@ export function ReaderChapterView({
                     className="text-inherit"
                     style={prose.ttsWash}
                   >
-                    {segment.text}
+                    {renderRuns(segment.runs)}
                   </mark>
                 ) : segment.highlighted ? (
                   segment.annotationId ? (
@@ -454,7 +568,7 @@ export function ReaderChapterView({
                         className="text-inherit"
                         style={prose.ink(segment.color, segment.style as AnnotationStyle | null)}
                       >
-                        {segment.text}
+                        {renderRuns(segment.runs, false)}
                       </mark>
                     </a>
                   ) : searchMark ? (
@@ -464,20 +578,22 @@ export function ReaderChapterView({
                       className={searchMarkCss ? undefined : "search-hit"}
                       style={searchMarkCss ?? undefined}
                     >
-                      {segment.text}
+                      {renderRuns(segment.runs)}
                     </mark>
                   ) : (
                     <span key={segment.key} data-search-hit>
-                      {segment.text}
+                      {renderRuns(segment.runs)}
                     </span>
                   )
                 ) : (
-                  segment.text
+                  <span key={segment.key} className="contents">
+                    {renderRuns(segment.runs)}
+                  </span>
                 ),
               )}
             </p>
-          ),
-        )
+          );
+        })
       )}
     </article>
   );

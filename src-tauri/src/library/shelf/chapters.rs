@@ -10,7 +10,7 @@ use rusqlite::{Connection, Transaction, params};
 use serde::Serialize;
 
 use crate::db::Library;
-use crate::document::{self, RawChapter};
+use crate::document::{self, BookFormat, ParagraphStyle, RawChapter};
 use crate::error::AppResult;
 use crate::library::repository;
 
@@ -31,6 +31,10 @@ pub struct ChapterContent {
     pub idx: usize,
     pub title: String,
     pub paragraphs: Vec<String>,
+    /// Block/inline formatting aligned with `paragraphs`. Empty for formats
+    /// with no styles of their own and for rows stored before styles existed.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub styles: Vec<ParagraphStyle>,
 }
 
 /// One in-book image: the chapter it sits in and its archive entry path.
@@ -52,9 +56,15 @@ pub fn insert(tx: &Transaction<'_>, book_id: &str, chapters: &[RawChapter]) -> A
             .unwrap_or_else(|| crate::document::untitled_section(index + 1));
         let content = chapter.paragraphs.join("\n");
         let chars = content.chars().count();
+        let styles = if chapter.styles.is_empty() {
+            None
+        } else {
+            Some(serde_json::to_string(&chapter.styles)?)
+        };
         tx.execute(
-            "INSERT INTO chapters (book_id, idx, title, content, chars) VALUES (?1, ?2, ?3, ?4, ?5)",
-            params![book_id, index as i64, title, content, chars as i64],
+            "INSERT INTO chapters (book_id, idx, title, content, chars, styles) \
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+            params![book_id, index as i64, title, content, chars as i64, styles],
         )?;
     }
     Ok(())
@@ -92,16 +102,22 @@ pub fn list(conn: &Connection, book_id: &str) -> AppResult<Vec<ChapterMeta>> {
 /// The body of one chapter, split back into paragraphs, or `None` when the
 /// book or chapter does not exist.
 pub fn content(conn: &Connection, book_id: &str, idx: usize) -> AppResult<Option<ChapterContent>> {
-    let found: Option<(String, String)> = conn
+    let found: Option<(String, String, Option<String>)> = conn
         .query_row(
-            "SELECT title, content FROM chapters WHERE book_id = ?1 AND idx = ?2",
+            "SELECT title, content, styles FROM chapters WHERE book_id = ?1 AND idx = ?2",
             params![book_id, idx as i64],
-            |row| Ok((row.get(0)?, row.get(1)?)),
+            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
         )
         .ok();
-    let Some((title, content)) = found else { return Ok(None) };
+    let Some((title, content, styles)) = found else { return Ok(None) };
     let paragraphs = content.split('\n').map(str::to_string).collect();
-    Ok(Some(ChapterContent { idx, title, paragraphs }))
+    // A malformed style blob must never stop the text from being read; the
+    // chapter simply falls back to plain paragraphs.
+    let styles = styles
+        .as_deref()
+        .and_then(|raw| serde_json::from_str::<Vec<ParagraphStyle>>(raw).ok())
+        .unwrap_or_default();
+    Ok(Some(ChapterContent { idx, title, paragraphs, styles }))
 }
 
 /// Every image in a book, in reading order: one row per image marker line.
@@ -209,11 +225,19 @@ pub fn content_ready(
 /// the extraction would put the whole reader behind a multi-second decode on
 /// a freshly imported PDF — the very delay the deferral was meant to spare.
 pub fn ensure(library: &Library, book_id: &str) -> AppResult<Vec<ChapterMeta>> {
+    let (path, format) = library.with(|conn| repository::source(conn, book_id))?;
+    // Markdown books imported before the parser stopped splitting on every
+    // heading are marked pending by migration 36. The TOC is the first thing
+    // the reader opens, so the repair happens here — before the list is
+    // returned — instead of waiting for a background import pass that may
+    // never run again. `backfill` is a no-op for books not marked pending.
+    if format == BookFormat::Markdown {
+        backfill(library, book_id)?;
+    }
     if library.with(|conn| count(conn, book_id))? > 0 {
         return library.with(|conn| list(conn, book_id));
     }
 
-    let (path, format) = library.with(|conn| repository::source(conn, book_id))?;
     let raw = document::read_chapters(Path::new(&path), format)?;
 
     library.with_tx(|tx| {
@@ -285,8 +309,12 @@ mod tests {
 
     fn chapters() -> Vec<RawChapter> {
         vec![
-            RawChapter { title: Some("甲".into()), paragraphs: vec!["一".into(), "二".into()] },
-            RawChapter { title: None, paragraphs: vec!["三".into()] },
+            RawChapter {
+                title: Some("甲".into()),
+                paragraphs: vec!["一".into(), "二".into()],
+                styles: Vec::new(),
+            },
+            RawChapter { title: None, paragraphs: vec!["三".into()], styles: Vec::new() },
         ]
     }
 
@@ -358,9 +386,21 @@ mod tests {
             })
             .expect("insert book");
         let stale = vec![
-            RawChapter { title: Some("第 1 节".into()), paragraphs: vec!["封面".into()] },
-            RawChapter { title: Some("第 2 节".into()), paragraphs: vec!["CIP".into()] },
-            RawChapter { title: Some("第 3 节".into()), paragraphs: vec!["正文".into()] },
+            RawChapter {
+                title: Some("第 1 节".into()),
+                paragraphs: vec!["封面".into()],
+                styles: Vec::new(),
+            },
+            RawChapter {
+                title: Some("第 2 节".into()),
+                paragraphs: vec!["CIP".into()],
+                styles: Vec::new(),
+            },
+            RawChapter {
+                title: Some("第 3 节".into()),
+                paragraphs: vec!["正文".into()],
+                styles: Vec::new(),
+            },
         ];
         library
             .with_tx(|tx| {
@@ -408,6 +448,63 @@ mod tests {
     }
 
     #[test]
+    fn ensure_heals_pending_markdown_chapters() {
+        // Migration 36 marks Markdown books pending because the old parser
+        // split on every heading. Opening the TOC must re-extract them before
+        // returning the list, so the reader never sees the stale 17-chapter
+        // index (and its blank heading-only chapters) one more time.
+        let dir = fixture::temp_dir("markdown-reparse");
+        let source = dir.join("article.md");
+        std::fs::write(&source, "# **一篇长文**\n\n开场白\n\n## 小节\n\n正文\n").expect("write");
+        let layout = crate::db::Layout::create(dir.join("data")).expect("layout");
+        let library = Library::open(&layout.data_dir).expect("open");
+        library
+            .with(|conn| {
+                conn.execute(
+                    "INSERT INTO books (id, title, sort_title, format, content_hash, file_path, \
+                     file_size, added_at, updated_at, chapters_pending) \
+                     VALUES ('b', 'T', 't', 'markdown', 'h', ?1, 1, 1, 1, 1)",
+                    params![source.to_string_lossy().to_string()],
+                )?;
+                Ok(())
+            })
+            .expect("insert book");
+        let stale = vec![
+            RawChapter {
+                title: Some("第 1 节".into()),
+                paragraphs: vec!["开场白".into()],
+                styles: Vec::new(),
+            },
+            RawChapter {
+                title: Some("**一篇长文**".into()),
+                paragraphs: vec![],
+                styles: Vec::new(),
+            },
+            RawChapter {
+                title: Some("**小节**".into()),
+                paragraphs: vec!["正文".into()],
+                styles: Vec::new(),
+            },
+        ];
+        library.with_tx(|tx| insert(tx, "b", &stale)).expect("seed stale");
+
+        let meta = ensure(&library, "b").expect("ensure");
+        assert_eq!(meta.len(), 1, "旧的多标题切分要换成整篇一章");
+        assert_eq!(meta[0].title, "一篇长文");
+        let body = content_ready(&library, "b", 0).expect("body").expect("some");
+        assert_eq!(body.paragraphs, ["开场白", "小节", "正文"]);
+        assert_eq!(
+            body.styles.iter().map(|style| style.kind.as_str()).collect::<Vec<_>>(),
+            ["p", "h2", "p"],
+            "重建后的 Markdown 要带上块级样式"
+        );
+        let pending = library.with(|conn| repository::chapters_pending(conn, "b")).expect("flag");
+        assert!(!pending, "重建完成后要清掉 pending，避免每次开目录都重算");
+
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
     fn replace_swaps_stale_chapters_for_a_fresh_extraction() {
         let mut conn = seed();
         let tx = conn.transaction().expect("tx");
@@ -417,6 +514,7 @@ mod tests {
         let fresh = vec![RawChapter {
             title: Some("新".into()),
             paragraphs: vec!["\u{FFFC}images/p.png".into()],
+            styles: Vec::new(),
         }];
         let tx = conn.transaction().expect("tx");
         replace(&tx, "b", &fresh).expect("replace");
@@ -430,6 +528,35 @@ mod tests {
     }
 
     #[test]
+    fn styles_round_trip_through_the_database() {
+        use crate::document::InlineSpan;
+
+        let mut conn = seed();
+        let styles = vec![ParagraphStyle {
+            kind: "list".into(),
+            marker: Some("•".into()),
+            alt: None,
+            spans: vec![InlineSpan { start: 0, end: 2, kind: "strong".into(), href: None }],
+        }];
+        let tx = conn.transaction().expect("tx");
+        insert(
+            &tx,
+            "b",
+            &[RawChapter {
+                title: Some("甲".into()),
+                paragraphs: vec!["重点".into()],
+                styles: styles.clone(),
+            }],
+        )
+        .expect("insert");
+        tx.commit().expect("commit");
+
+        let body = content(&conn, "b", 0).expect("content").expect("some");
+        assert_eq!(body.paragraphs, ["重点"]);
+        assert_eq!(body.styles, styles);
+    }
+
+    #[test]
     fn images_lists_every_marker_line_in_reading_order() {
         let mut conn = seed();
         let tx = conn.transaction().expect("tx");
@@ -440,9 +567,12 @@ mod tests {
                 RawChapter {
                     title: Some("甲".into()),
                     paragraphs: vec!["一".into(), "\u{FFFC}a.png".into()],
+                    styles: Vec::new(),
                 },
                 RawChapter {
-                    title: None, paragraphs: vec!["\u{FFFC}b/b.jpg".into(), "二".into()]
+                    title: None,
+                    paragraphs: vec!["\u{FFFC}b/b.jpg".into(), "二".into()],
+                    styles: Vec::new(),
                 },
             ],
         )

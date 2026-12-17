@@ -183,6 +183,18 @@ pub fn forget_backups(covers_dir: &Path, id: &str) {
     }
 }
 
+/// Removes the asset directory a Markdown book's local images were copied to
+/// (`<books_dir>/<id>.assets/`). Called when a book is purged for good; trash
+/// keeps it so a restore still has its pictures.
+pub fn forget_assets(books_dir: &Path, id: &str) {
+    let dir = books_dir.join(format!("{id}.assets"));
+    if let Err(err) = std::fs::remove_dir_all(&dir)
+        && err.kind() != std::io::ErrorKind::NotFound
+    {
+        tracing::warn!(path = %dir.display(), error = %err, "清理书籍资源目录失败");
+    }
+}
+
 /// Absolute URL for a generated character portrait.
 ///
 /// The name is slugged here as well as on the way in, so the URL a command hands
@@ -384,6 +396,18 @@ mod tests {
     fn articles_are_only_stripped_at_the_start() {
         assert_eq!(sort_key("The Rust Book"), "rust book");
         assert_eq!(sort_key("Anatomy of a Book"), "anatomy of a book");
+    }
+
+    #[test]
+    fn forget_assets_removes_the_book_asset_directory() {
+        let dir = crate::document::fixture::temp_dir("forget-assets");
+        let assets = dir.join("b.assets");
+        std::fs::create_dir_all(assets.join("nested")).expect("dir");
+        std::fs::write(assets.join("nested/a.png"), b"x").expect("write");
+        forget_assets(&dir, "b");
+        assert!(!assets.exists(), "彻底删除要把 Markdown 图片目录一起清掉");
+        forget_assets(&dir, "b");
+        std::fs::remove_dir_all(&dir).ok();
     }
 
     #[test]

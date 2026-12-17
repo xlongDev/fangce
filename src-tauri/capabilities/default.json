@@ -25,7 +25,10 @@
       "allow": [
         { "url": "https://github.com/xlongDev/fangce*" },
         { "url": "https://*.wikipedia.org/wiki/*" },
-        { "url": "https://book.douban.com/*" }
+        { "url": "https://book.douban.com/*" },
+        { "url": "https://*" },
+        { "url": "http://*" },
+        { "url": "mailto:*" }
       ]
     }
   ]

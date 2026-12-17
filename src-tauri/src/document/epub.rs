@@ -713,6 +713,7 @@ pub fn read_toc_chapters(path: &Path) -> AppResult<Option<Vec<RawChapter>>> {
                 current.title.clone()
             }),
             paragraphs,
+            styles: Vec::new(),
         });
     }
 

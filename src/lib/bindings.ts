@@ -1189,7 +1189,7 @@ export const commands = {
    *  its extraction run here on first read, and that decodes the whole document.
    */
   readerChapter: (bookId: string, idx: number, options?: InvokeOptions) =>
-    __TAURI_INVOKE<ChapterContent>("reader_chapter", { bookId, idx }, options),
+    __TAURI_INVOKE<ChapterContent_Serialize>("reader_chapter", { bookId, idx }, options),
   /**
    *  `reader.setProgress` — records a 0..1 reading position.
    *
@@ -2718,10 +2718,30 @@ export type Change =
   | { decision: "unchanged"; title: string; progress: number | null };
 
 /**  A single chapter's body, returned by the reader. */
-export type ChapterContent = {
+export type ChapterContent = ChapterContent_Serialize | ChapterContent_Deserialize;
+
+/**  A single chapter's body, returned by the reader. */
+export type ChapterContent_Deserialize = {
   idx: number;
   title: string;
   paragraphs: string[];
+  /**
+   *  Block/inline formatting aligned with `paragraphs`. Empty for formats
+   *  with no styles of their own and for rows stored before styles existed.
+   */
+  styles?: ParagraphStyle_Deserialize[];
+};
+
+/**  A single chapter's body, returned by the reader. */
+export type ChapterContent_Serialize = {
+  idx: number;
+  title: string;
+  paragraphs: string[];
+  /**
+   *  Block/inline formatting aligned with `paragraphs`. Empty for formats
+   *  with no styles of their own and for rows stored before styles existed.
+   */
+  styles?: ParagraphStyle_Serialize[];
 };
 
 /**  One chapter row, ready to hand to the frontend without its body. */
@@ -3549,6 +3569,38 @@ export type ImportProgress = {
 };
 
 /**
+ *  One inline formatting run inside a paragraph, as UTF-16 offsets (the same
+ *  units JavaScript `String#slice` and annotation offsets use).
+ */
+export type InlineSpan = InlineSpan_Serialize | InlineSpan_Deserialize;
+
+/**
+ *  One inline formatting run inside a paragraph, as UTF-16 offsets (the same
+ *  units JavaScript `String#slice` and annotation offsets use).
+ */
+export type InlineSpan_Deserialize = {
+  start: number;
+  end: number;
+  /**  `strong`, `em`, `code`, `strike` or `link`. */
+  kind: string;
+  /**  Target of a `link` span; only http(s) and mailto survive parsing. */
+  href?: string | null;
+};
+
+/**
+ *  One inline formatting run inside a paragraph, as UTF-16 offsets (the same
+ *  units JavaScript `String#slice` and annotation offsets use).
+ */
+export type InlineSpan_Serialize = {
+  start: number;
+  end: number;
+  /**  `strong`, `em`, `code`, `strike` or `link`. */
+  kind: string;
+  /**  Target of a `link` span; only http(s) and mailto survive parsing. */
+  href?: string;
+};
+
+/**
  *  One row per input id, in input order. `message` is already display text —
  *  the same string a single send would have put in its toast.
  */
@@ -4088,6 +4140,39 @@ export type Outcome = {
   duplicates: number;
   books: BookOutcome[];
   unknownTitles: string[];
+};
+
+/**  Block kind of one prose paragraph, plus its inline formatting spans. */
+export type ParagraphStyle = ParagraphStyle_Serialize | ParagraphStyle_Deserialize;
+
+/**  Block kind of one prose paragraph, plus its inline formatting spans. */
+export type ParagraphStyle_Deserialize = {
+  /**  `p`, `h2`..`h6`, `quote`, `code`, `list`, `table` or `image`. */
+  kind: string;
+  /**  Marker drawn before a list item (`•`, `1.`, `☐`, `☑`) via CSS. */
+  marker?: string | null;
+  /**
+   *  Alt text of a Markdown image, kept for accessibility and as the
+   *  fallback when the referenced file cannot be read.
+   */
+  alt?: string | null;
+  /**  Inline formatting spans, UTF-16 offsets into the paragraph's text. */
+  spans?: InlineSpan_Deserialize[];
+};
+
+/**  Block kind of one prose paragraph, plus its inline formatting spans. */
+export type ParagraphStyle_Serialize = {
+  /**  `p`, `h2`..`h6`, `quote`, `code`, `list`, `table` or `image`. */
+  kind: string;
+  /**  Marker drawn before a list item (`•`, `1.`, `☐`, `☑`) via CSS. */
+  marker?: string;
+  /**
+   *  Alt text of a Markdown image, kept for accessibility and as the
+   *  fallback when the referenced file cannot be read.
+   */
+  alt?: string;
+  /**  Inline formatting spans, UTF-16 offsets into the paragraph's text. */
+  spans?: InlineSpan_Serialize[];
 };
 
 /**

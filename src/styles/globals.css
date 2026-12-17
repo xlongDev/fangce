@@ -1261,6 +1261,91 @@ html[data-input="pointer"] :focus-within {
   text-justify: inter-ideograph;
 }
 
+/* Markdown block kinds painted over plain paragraphs. List markers live in a
+   pseudo-element (not a text node) so the paragraph's text stays identical to
+   the stored text that annotations and read-aloud address by offset. Colours
+   mix from `currentColor` so they follow the reading surface, wallpaper and
+   night page without a second palette. */
+.prose-reader .prose-heading {
+  text-indent: 0;
+  text-align: left;
+  font-weight: 600;
+  line-height: 1.4;
+}
+.prose-reader .prose-h2 {
+  font-size: 1.35em;
+  margin: 1.25em 0 0.45em;
+}
+.prose-reader .prose-h3 {
+  font-size: 1.2em;
+  margin: 1.05em 0 0.35em;
+}
+.prose-reader .prose-h4,
+.prose-reader .prose-h5,
+.prose-reader .prose-h6 {
+  font-size: 1.08em;
+  margin: 0.9em 0 0.3em;
+}
+.prose-reader > .prose-heading:first-child {
+  margin-top: 0;
+}
+.prose-reader .prose-quote {
+  text-indent: 0;
+  text-align: left;
+  padding-left: 0.9em;
+  border-left: 2px solid color-mix(in srgb, currentColor 22%, transparent);
+  color: color-mix(in srgb, currentColor 76%, transparent);
+  margin-bottom: 0.6em;
+}
+.prose-reader .prose-code {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 0.88em;
+  line-height: 1.6;
+  white-space: pre-wrap;
+  text-indent: 0;
+  text-align: left;
+  padding: 0.1em 0.6em;
+  background: color-mix(in srgb, currentColor 6%, transparent);
+  margin: 0;
+}
+.prose-reader .prose-list {
+  text-align: left;
+  padding-left: 1.5em;
+  text-indent: -1.5em;
+  margin-bottom: 0.35em;
+}
+.prose-reader .prose-list::before {
+  content: attr(data-marker);
+  display: inline-block;
+  width: 1.5em;
+  text-indent: 0;
+  color: color-mix(in srgb, currentColor 65%, transparent);
+}
+.prose-reader .prose-table {
+  text-indent: 0;
+  text-align: left;
+  font-size: 0.92em;
+  font-variant-numeric: tabular-nums;
+  color: color-mix(in srgb, currentColor 86%, transparent);
+  margin-bottom: 0.3em;
+}
+.prose-reader .prose-inline-code {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 0.9em;
+  padding: 0.05em 0.3em;
+  border-radius: 3px;
+  background: color-mix(in srgb, currentColor 7%, transparent);
+}
+.prose-reader .prose-link {
+  color: var(--accent);
+  text-decoration: underline;
+  text-decoration-style: dotted;
+  text-underline-offset: 3px;
+}
+.prose-reader .prose-link:hover {
+  opacity: 0.75;
+}
+
 /* Paged layouts slice tall images across page columns. Cap each image to one
    page box: the measured scroller height (`--page-h`, injected by the reader's
    ResizeObserver) minus the article padding (`--page-block`) and the image

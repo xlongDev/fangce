@@ -113,6 +113,7 @@ describe("useProseReading", () => {
         tts: undefined,
         color: null,
         style: null,
+        runs: [{ key: "0-0-0-0", text: "你", marks: [] }],
       },
       {
         key: "0-0-1",
@@ -122,6 +123,7 @@ describe("useProseReading", () => {
         tts: undefined,
         color: "#ff0000",
         style: "underline",
+        runs: [{ key: "0-0-1-0", text: "好世", marks: [] }],
       },
       {
         key: "0-0-2",
@@ -131,6 +133,7 @@ describe("useProseReading", () => {
         tts: undefined,
         color: null,
         style: null,
+        runs: [{ key: "0-0-2-0", text: "界", marks: [] }],
       },
     ]);
     // Keys are chapter-scoped, so a matched paragraph in another chapter never
@@ -149,6 +152,40 @@ describe("useProseReading", () => {
     const segments = result.current.renderedParagraphs[0]!.segments;
     expect(segments.some((segment) => segment.highlighted)).toBe(false);
     expect(segments.every((segment) => segment.color === null)).toBe(true);
+  });
+
+  it("carries Markdown block kinds and cuts inline spans into runs", () => {
+    const data = chapter(["这是 重点 与 斜体"]);
+    data.styles = [
+      {
+        kind: "p",
+        spans: [
+          { start: 3, end: 5, kind: "strong" },
+          { start: 8, end: 10, kind: "em" },
+        ],
+      },
+    ];
+    const { result } = renderHook(() => useProseReading(options({ displayChapterData: data })));
+
+    const paragraph = result.current.renderedParagraphs[0]!;
+    expect(paragraph.kind).toBe("p");
+    const runs = paragraph.segments.flatMap((segment) => segment.runs);
+    expect(runs.map((run) => run.text).join("")).toBe("这是 重点 与 斜体");
+    expect(runs.find((run) => run.text === "重点")?.marks.map((mark) => mark.kind)).toEqual([
+      "strong",
+    ]);
+    expect(runs.find((run) => run.text === "斜体")?.marks.map((mark) => mark.kind)).toEqual(["em"]);
+  });
+
+  it("keeps a list marker off the text so offsets stay on the stored paragraph", () => {
+    const data = chapter(["第一项"]);
+    data.styles = [{ kind: "list", marker: "•" }];
+    const { result } = renderHook(() => useProseReading(options({ displayChapterData: data })));
+
+    const paragraph = result.current.renderedParagraphs[0]!;
+    expect(paragraph.kind).toBe("list");
+    expect(paragraph.marker).toBe("•");
+    expect(paragraph.segments.map((segment) => segment.text)).toEqual(["第一项"]);
   });
 
   it("washes the search query's occurrences into the flow", () => {

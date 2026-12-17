@@ -851,16 +851,23 @@ export function ReaderView({
   const zhConverter = useZhConverter(zhAvailable ? settings.zhConvert : "off");
   const displayChapterData = useMemo(() => {
     if (!chapterData || !zhConverter) return chapterData;
-    return {
-      ...chapterData,
-      paragraphs: chapterData.paragraphs.map((paragraph) =>
-        paragraph &&
-        !paragraph.startsWith(IMAGE_PARAGRAPH_PREFIX) &&
-        !paragraph.startsWith(LINK_PARAGRAPH_PREFIX)
-          ? zhConverter(paragraph)
-          : paragraph,
-      ),
-    };
+    const paragraphs = chapterData.paragraphs.map((paragraph) =>
+      paragraph &&
+      !paragraph.startsWith(IMAGE_PARAGRAPH_PREFIX) &&
+      !paragraph.startsWith(LINK_PARAGRAPH_PREFIX)
+        ? zhConverter(paragraph)
+        : paragraph,
+    );
+    // 简繁转换 can change a phrase's length; a style span measured on the
+    // original text would then paint the wrong characters. Keep the block
+    // kind and marker, drop the inline spans for that paragraph.
+    const styles = chapterData.styles?.map((style, index) => {
+      const before = chapterData.paragraphs[index] ?? "";
+      const after = paragraphs[index] ?? "";
+      if (after.length === before.length || !style.spans?.length) return style;
+      return { kind: style.kind, ...(style.marker ? { marker: style.marker } : {}) };
+    });
+    return { ...chapterData, paragraphs, ...(styles ? { styles } : {}) };
   }, [chapterData, zhConverter]);
   /**
    * The page indicator, and the tally its whole-book unit is built from.
@@ -1398,6 +1405,57 @@ export function ReaderView({
     timer: 0,
     drag: null as CurlTurn | null,
   });
+
+  /** 滚动排版 across chapters: overscroll past a chapter's end (or top) turns
+   *  the chapter. Kept in a ref so a chapter switch does not re-arm the same
+   *  trackpad gesture — inertia would otherwise skip several short chapters. */
+  const scrollTurn = useRef({ acc: 0, at: 0, fired: false });
+
+  // In scroll layout the wheel scrolls the chapter natively; once the flow is
+  // at its end and the reader keeps scrolling, carry into the neighbouring
+  // chapter (and land at the end of the previous one when going back). Prose
+  // only: foliate owns its own scrollport and the PDF scroll view already
+  // renders every page in one flow.
+  useEffect(() => {
+    if (layoutMode !== "scroll" || useFoliate || isPdf) return;
+    const el = scrollRef.current;
+    if (!el) return;
+    const state = scrollTurn.current;
+    const onWheel = (event: WheelEvent) => {
+      if (event.ctrlKey) return;
+      const now = performance.now();
+      if (now - state.at > GESTURE_GAP) {
+        state.acc = 0;
+        state.fired = false;
+      }
+      state.at = now;
+      if (state.fired) return;
+      const max = el.scrollHeight - el.clientHeight;
+      const atTop = el.scrollTop <= 1;
+      const atBottom = el.scrollTop >= max - 1;
+      if (event.deltaY > 0 && atBottom) {
+        state.acc += event.deltaY;
+        if (state.acc >= WHEEL_START_PX) {
+          state.fired = true;
+          if (chapterIdx < chapters.length - 1) goTo(chapterIdx + 1);
+        }
+      } else if (event.deltaY < 0 && atTop) {
+        state.acc += event.deltaY;
+        if (state.acc <= -WHEEL_START_PX) {
+          state.fired = true;
+          if (chapterIdx > 0) {
+            goTo(chapterIdx - 1);
+            // Land at the end of the previous chapter, not its top.
+            pendingScroll.current = 1;
+          }
+        }
+      } else {
+        state.acc = 0;
+      }
+    };
+    el.addEventListener("wheel", onWheel, { passive: true });
+    return () => el.removeEventListener("wheel", onWheel);
+  }, [layoutMode, useFoliate, isPdf, chapterIdx, chapters.length, goTo]);
 
   // In paged modes the wheel flips whole pages instead of nudging pixels:
   // free pixel scrolling always ends between two columns. A zoomed PDF pans

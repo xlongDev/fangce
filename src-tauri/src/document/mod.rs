@@ -169,6 +169,43 @@ pub struct RawChapter {
     pub title: Option<String>,
     /// Plain-text paragraphs, one per entry, already whitespace-normalised.
     pub paragraphs: Vec<String>,
+    /// Block and inline formatting for Markdown paragraphs, aligned with
+    /// `paragraphs` (empty for formats that have no formatting of their own).
+    /// Text stays plain so annotations, search, read-aloud and AI never see
+    /// markup; the reader only paints these styles over it.
+    pub styles: Vec<ParagraphStyle>,
+}
+
+/// Block kind of one prose paragraph, plus its inline formatting spans.
+#[derive(specta::Type, Serialize, Deserialize, Clone, Debug, PartialEq, Eq, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct ParagraphStyle {
+    /// `p`, `h2`..`h6`, `quote`, `code`, `list`, `table` or `image`.
+    pub kind: String,
+    /// Marker drawn before a list item (`•`, `1.`, `☐`, `☑`) via CSS.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub marker: Option<String>,
+    /// Alt text of a Markdown image, kept for accessibility and as the
+    /// fallback when the referenced file cannot be read.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub alt: Option<String>,
+    /// Inline formatting spans, UTF-16 offsets into the paragraph's text.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub spans: Vec<InlineSpan>,
+}
+
+/// One inline formatting run inside a paragraph, as UTF-16 offsets (the same
+/// units JavaScript `String#slice` and annotation offsets use).
+#[derive(specta::Type, Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct InlineSpan {
+    pub start: usize,
+    pub end: usize,
+    /// `strong`, `em`, `code`, `strike` or `link`.
+    pub kind: String,
+    /// Target of a `link` span; only http(s) and mailto survive parsing.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub href: Option<String>,
 }
 
 /// Everything the library stores about a book before it is ever opened.
@@ -267,7 +304,7 @@ pub fn read_asset(path: &Path, format: BookFormat, asset: &str) -> AppResult<Vec
 }
 
 /// Refuse to buffer more than this for a single in-book asset.
-const MAX_ASSET_BYTES: u64 = 20 * 1024 * 1024;
+pub(crate) const MAX_ASSET_BYTES: u64 = 20 * 1024 * 1024;
 
 /// Reads one entry out of a ZIP-backed book, capped at `MAX_ASSET_BYTES`.
 pub fn read_zip_entry(path: &Path, entry: &str, limit: u64) -> AppResult<Vec<u8>> {
@@ -339,7 +376,7 @@ pub fn resolve_href(base_dir: &str, href: &str) -> String {
 ///
 /// File names in the archive are raw bytes, while hrefs arrive escaped
 /// (`%20`, `%E5%9B%BE.png`), so the escape sequences are folded back to bytes.
-fn percent_decode(raw: &str) -> String {
+pub(crate) fn percent_decode(raw: &str) -> String {
     let bytes = raw.as_bytes();
     let mut out = Vec::with_capacity(bytes.len());
     let mut i = 0;

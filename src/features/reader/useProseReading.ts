@@ -10,7 +10,7 @@ import { highlightSegments } from "@/features/reader/selection";
 import { resolveFont, type ReadingSurface } from "@/features/reader/theme";
 import { HIGHLIGHT_COLORS, LINE_HEIGHTS } from "@/stores/reader";
 import { inkWash } from "@/features/reader/selection";
-import type { Annotation, AnnotationStyle, ChapterContent } from "@/types/ipc";
+import type { Annotation, AnnotationStyle, ChapterContent, InlineSpan } from "@/types/ipc";
 import type { WashSpan } from "@/features/reader/speech";
 
 /** One inline run of a prose paragraph, cut where a marker begins or ends. */
@@ -29,6 +29,16 @@ export interface ProseSegment {
    *  wire string, narrowed to `AnnotationStyle` only at the point of use
    *  (see `ReaderChapterView`'s `ink`). */
   style: string | null;
+  /** The segment cut at its inline Markdown span boundaries (outermost mark
+   *  first). Plain prose is one run with no marks. */
+  runs: ProseRun[];
+}
+
+/** One run of text carrying the same inline Markdown marks. */
+export interface ProseRun {
+  key: string;
+  text: string;
+  marks: InlineSpan[];
 }
 
 /** One prose paragraph as the flow draws it. */
@@ -37,10 +47,59 @@ export interface ProseParagraph {
   key: string;
   /** An image marker renders as the referenced picture; it has no text. */
   imagePath: string | null;
+  /** Alt text for a Markdown image, from its style block. */
+  imageAlt: string | null;
   /** A link marker renders as a tappable entry that jumps to the target
    *  chapter (in-book tables of contents). */
   link: { idx: number; text: string } | null;
+  /** Markdown block kind: `p`, `h2`..`h6`, `quote`, `code`, `list` or `table`. */
+  kind: string;
+  /** List marker (`•`, `1.`, `☐`, `☑`) painted via CSS, or `null`. */
+  marker: string | null;
   segments: ProseSegment[];
+}
+
+const MARK_ORDER: Record<string, number> = { link: 0, strong: 1, em: 2, strike: 3, code: 4 };
+
+/** Cuts one highlight segment into runs at the paragraph's inline span edges. */
+function runsForSegment(
+  text: string,
+  start: number,
+  spans: readonly InlineSpan[],
+  key: string,
+): ProseRun[] {
+  const end = start + text.length;
+  const overlapping = spans
+    .map((span) => ({
+      ...span,
+      start: Math.max(span.start, start),
+      end: Math.min(span.end, end),
+    }))
+    .filter((span) => span.start < span.end);
+  if (overlapping.length === 0) return [{ key: `${key}-0`, text, marks: [] }];
+  const cuts = new Set<number>([start, end]);
+  for (const span of overlapping) {
+    cuts.add(span.start);
+    cuts.add(span.end);
+  }
+  const points = [...cuts].toSorted((a, b) => a - b);
+  const runs: ProseRun[] = [];
+  for (let i = 0; i < points.length - 1; i += 1) {
+    const from = points[i]!;
+    const to = points[i + 1]!;
+    if (to <= from) continue;
+    const mid = (from + to) / 2;
+    const marks = overlapping
+      .filter((span) => span.start <= mid && span.end > mid)
+      .toSorted(
+        (a, b) =>
+          a.start - b.start ||
+          b.end - a.end ||
+          (MARK_ORDER[a.kind] ?? 9) - (MARK_ORDER[b.kind] ?? 9),
+      );
+    runs.push({ key: `${key}-${i}`, text: text.slice(from - start, to - start), marks });
+  }
+  return runs;
 }
 
 export interface ProseReadingOptions {
@@ -171,11 +230,17 @@ export function useProseReading({
       const link = paragraph.startsWith(LINK_PARAGRAPH_PREFIX)
         ? parseLinkParagraph(paragraph)
         : null;
+      const style = displayChapterData?.styles?.[idx];
+      const spans = style?.spans ?? [];
+      let offset = 0;
       return {
         idx,
         key: `${chapterIdx}-${idx}`,
         imagePath,
+        imageAlt: style?.alt ?? null,
         link,
+        kind: style?.kind ?? "p",
+        marker: style?.marker ?? null,
         segments: highlightSegments(
           paragraphs,
           idx,
@@ -188,14 +253,18 @@ export function useProseReading({
           const owned = segment.annotationId
             ? annotations?.find((a) => a.id === segment.annotationId)
             : undefined;
+          const segmentKey = `${chapterIdx}-${idx}-${position}`;
+          const start = offset;
+          offset += segment.text.length;
           return {
-            key: `${chapterIdx}-${idx}-${position}`,
+            key: segmentKey,
             text: segment.text,
             highlighted: segment.highlighted,
             annotationId: segment.annotationId,
             tts: segment.tts,
             color: owned?.color ?? null,
             style: owned?.style ?? null,
+            runs: runsForSegment(segment.text, start, spans, segmentKey),
           };
         }),
       };

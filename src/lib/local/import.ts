@@ -15,6 +15,7 @@
 import { makeBook } from "foliate-js/view.js";
 
 import { chapterFromBlocks, countChars, textBlocks } from "@/lib/local/blocks";
+import { parseMarkdown } from "@/lib/local/markdown";
 import { authorNames } from "@/lib/local/rows";
 import type { BookFormat, ChapterContent, ChapterMeta } from "@/lib/bindings";
 import type { BookImage } from "@/types/ipc";
@@ -302,7 +303,28 @@ export async function readBook(file: File): Promise<ParsedBook> {
   if (!format) throw new Error(`不支持的格式：${file.name}`);
   const stem = file.name.replace(/\.[^.]+$/, "");
 
-  if (format === "txt" || format === "markdown") {
+  if (format === "markdown") {
+    const parsed = parseMarkdown(decodeText(await file.arrayBuffer()), stem);
+    return {
+      format,
+      title: parsed.title,
+      subtitle: null,
+      description: parsed.chapters[0]?.paragraphs[0]?.slice(0, 200) ?? null,
+      language: null,
+      publisher: null,
+      authors: [],
+      cover: null,
+      toc: parsed.chapters.map((chapter) => ({
+        idx: chapter.idx,
+        title: chapter.title,
+        chars: countChars(chapter.paragraphs),
+      })),
+      chapters: parsed.chapters,
+      images: [],
+    };
+  }
+
+  if (format === "txt") {
     const chapters = splitChapters(decodeText(await file.arrayBuffer()), stem);
     return {
       format,

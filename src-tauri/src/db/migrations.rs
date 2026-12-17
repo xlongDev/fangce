@@ -872,6 +872,36 @@ ALTER TABLE book_insights ADD COLUMN version INTEGER NOT NULL DEFAULT 1;
 ALTER TABLE books ADD COLUMN favorite_at INTEGER;
 "#,
     },
+    Migration {
+        version: 36,
+        name: "markdown_chapter_reparse",
+        // Markdown books imported before the parser stopped splitting on every
+        // ATX heading (`##`, `###` included) hold one tiny chapter per heading,
+        // heading-only blank chapters and raw `**` markers. Re-extraction is
+        // derived data: mark the books pending (the TOC backfills them, see
+        // `chapters::ensure`) and drop the caches anchored to the old chapter
+        // index. Annotations are the reader's own and are left alone.
+        sql: r#"
+UPDATE books SET chapters_pending = 1 WHERE format = 'markdown';
+DELETE FROM chapter_summaries WHERE book_id IN (SELECT id FROM books WHERE format = 'markdown');
+DELETE FROM chunks WHERE book_id IN (SELECT id FROM books WHERE format = 'markdown');
+"#,
+    },
+    Migration {
+        version: 37,
+        name: "chapter_styles",
+        // Markdown formatting (block kinds and inline spans) rides alongside
+        // the plain paragraph text so the reader can paint headings, lists,
+        // quotes, code, tables and emphasis without changing offsets. Old
+        // Markdown rows are marked pending once more so they pick up styles
+        // and the marker-free list text.
+        sql: r#"
+ALTER TABLE chapters ADD COLUMN styles TEXT;
+UPDATE books SET chapters_pending = 1 WHERE format = 'markdown';
+DELETE FROM chapter_summaries WHERE book_id IN (SELECT id FROM books WHERE format = 'markdown');
+DELETE FROM chunks WHERE book_id IN (SELECT id FROM books WHERE format = 'markdown');
+"#,
+    },
 ];
 
 /// Applies every pending migration and returns the resulting schema version.

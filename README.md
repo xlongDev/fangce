@@ -100,15 +100,15 @@ Three trade-offs that run through the whole project:
 
 ## Supported formats
 
-| Format                  | Extensions                    | Body source                                                       | Metadata                      | Embedded images |
-| ----------------------- | ----------------------------- | ----------------------------------------------------------------- | ----------------------------- | --------------- |
-| EPUB                    | `.epub`                       | OPF spine order                                                   | Dublin Core / OPF             | ✅              |
-| PDF                     | `.pdf`                        | pdf.js fixed-layout rendering + per-page text (search / TTS / AI) | Info dictionary + bookmarks   | ✅              |
-| MOBI / AZW / AZW3 / PRC | `.mobi` `.azw` `.azw3` `.prc` | Single HTML document, split on headings                           | EXTH (including KF8 fallback) | Cover           |
-| FB2                     | `.fb2` `.fb2.zip`             | `<section>` under `<body>`                                        | `<title-info>`                | ✅              |
-| CBZ comics              | `.cbz`                        | One image per page                                                | File name                     | ✅              |
-| Markdown                | `.md` `.markdown`             | ATX heading split                                                 | First heading                 | ❌              |
-| TXT                     | `.txt`                        | Split on `chapter N` markers                                      | File name                     | ❌              |
+| Format                  | Extensions                    | Body source                                                        | Metadata                            | Embedded images          |
+| ----------------------- | ----------------------------- | ------------------------------------------------------------------ | ----------------------------------- | ------------------------ |
+| EPUB                    | `.epub`                       | OPF spine order                                                    | Dublin Core / OPF                   | ✅                       |
+| PDF                     | `.pdf`                        | pdf.js fixed-layout rendering + per-page text (search / TTS / AI)  | Info dictionary + bookmarks         | ✅                       |
+| MOBI / AZW / AZW3 / PRC | `.mobi` `.azw` `.azw3` `.prc` | Single HTML document, split on headings                            | EXTH (including KF8 fallback)       | Cover                    |
+| FB2                     | `.fb2` `.fb2.zip`             | `<section>` under `<body>`                                         | `<title-info>`                      | ✅                       |
+| CBZ comics              | `.cbz`                        | One image per page                                                 | File name                           | ✅                       |
+| Markdown                | `.md` `.markdown`             | Level-one (`#`) heading split; formatting rendered over plain text | Frontmatter `title` / first heading | Local relative (desktop) |
+| TXT                     | `.txt`                        | Split on `chapter N` markers                                       | File name                           | ❌                       |
 
 EPUB and the four Kindle containers (MOBI / AZW / AZW3 / PRC) render through vendored [foliate-js](./THIRD-PARTY-NOTICES.md); the rest go through Rust's plain-text pipeline, and both sides share the same chapter corpus. PDF uses fixed-layout rendering (every page is what you see), takes its cover from page 1, and feeds the extracted per-page text to search, read-aloud and AI.
 

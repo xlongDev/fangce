@@ -1081,6 +1081,7 @@ mod tests {
             idx: index,
             title: format!("第{index}章"),
             paragraphs: paragraphs.iter().map(|text| text.to_string()).collect(),
+            styles: Vec::new(),
         }
     }
 

@@ -12,11 +12,14 @@ import { assetMime } from "@/features/reader/assets";
 export function ChapterImage({
   bookId,
   path,
+  alt = "",
   onOpen,
   plate = false,
 }: {
   bookId: string;
   path: string;
+  /** Alt text carried by a Markdown image; also shown if the asset is missing. */
+  alt?: string;
   onOpen: (src: string) => void;
   /** Full-bleed wallpaper form for part-title pages: covers the page box. */
   plate?: boolean;
@@ -50,7 +53,10 @@ export function ChapterImage({
   }, [bookId, path]);
 
   if (!src) {
-    return failed ? <span className="text-sm opacity-50">图片加载失败:{path}</span> : null;
+    if (!failed) return null;
+    return (
+      <span className="text-sm opacity-60">{alt.trim() !== "" ? alt : `图片加载失败:${path}`}</span>
+    );
   }
   return (
     <button
@@ -64,7 +70,7 @@ export function ChapterImage({
     >
       <img
         src={src}
-        alt=""
+        alt={alt}
         className={
           plate
             ? "h-full w-full object-cover"
