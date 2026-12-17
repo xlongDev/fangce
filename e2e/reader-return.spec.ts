@@ -1,4 +1,4 @@
-import { expect, test } from "@playwright/test";
+import { expect, test, type Page } from "@playwright/test";
 
 /**
  * Where 返回 leads, and what the shelf remembers on the way.
@@ -22,6 +22,44 @@ const COVER = "button:has([data-book-cover])";
 
 /** The two words inside the direction toggle's slot. */
 const WORDS = "button[aria-label^='当前'] span > span";
+
+/** Record what a cover flight decided, on the commit that decided it — a CSS
+ *  transition is not something to sample on a 5Hz runner. Keeps the aim next
+ *  to the target cover's rect so a test can ask whether they agree. */
+async function recordFlight(page: Page) {
+  await page.evaluate(() => {
+    const w = window as unknown as {
+      flightPhases?: string[];
+      flightAim?: { landing: number; cover: number | null };
+    };
+    w.flightPhases = [];
+    const record = () => {
+      const flight = document.querySelector("[data-cover-flight]");
+      const phase = flight?.getAttribute("data-flight-phase");
+      const seen = w.flightPhases ?? [];
+      if (phase && seen[seen.length - 1] !== phase) seen.push(phase);
+      if (phase === "landing" && !w.flightAim) {
+        const target = document.querySelector('[data-note-cover="demo-2"]');
+        w.flightAim = {
+          landing: Number(flight!.getAttribute("data-flight-landing-y")),
+          cover: target ? target.getBoundingClientRect().top : null,
+        };
+      }
+    };
+    const observer = new MutationObserver(record);
+    observer.observe(document.body, {
+      childList: true,
+      subtree: true,
+      attributes: true,
+      attributeFilter: ["data-flight-phase", "data-flight-landing-y"],
+    });
+    record();
+  });
+}
+
+async function flightPhases(page: Page) {
+  return page.evaluate(() => (window as unknown as { flightPhases?: string[] }).flightPhases ?? []);
+}
 
 test("the shelf comes back in the order it was left in", async ({ page }) => {
   await page.setViewportSize(VIEWPORT);
@@ -139,7 +177,9 @@ test("leaving the reader goes back to the shelf it was opened from", async ({ pa
   await expect(page.getByRole("heading", { name: "最近" })).toBeVisible();
 });
 
-test("a book opened from 笔记 goes back to 笔记, and the button says so", async ({ page }) => {
+test("a book opened from 笔记 returns with its cover landing on the 笔记 thumbnail", async ({
+  page,
+}) => {
   await page.setViewportSize(VIEWPORT);
   await page.goto("/?demo=1");
   await expect(page.locator("[data-shelf-scroller]")).toBeVisible();
@@ -161,9 +201,105 @@ test("a book opened from 笔记 goes back to 笔记, and the button says so", as
 
   const back = page.getByRole("button", { name: "返回笔记" });
   await expect(back).toBeVisible();
+  // The flight is a CSS transition; sampling it after the fact misses it on a
+  // slow runner. Record its phases as the app writes them instead.
+  await page.evaluate(() => {
+    const w = window as unknown as { flightPhases?: string[]; flightObserver?: MutationObserver };
+    w.flightPhases = [];
+    const record = () => {
+      const phase = document
+        .querySelector("[data-cover-flight]")
+        ?.getAttribute("data-flight-phase");
+      const seen = w.flightPhases ?? [];
+      if (phase && seen[seen.length - 1] !== phase) seen.push(phase);
+    };
+    const observer = new MutationObserver(record);
+    observer.observe(document.body, {
+      childList: true,
+      subtree: true,
+      attributes: true,
+      attributeFilter: ["data-flight-phase"],
+    });
+    record();
+    w.flightObserver = observer;
+  });
+
   await back.click();
   await expect(page.locator("[data-notes-page]")).toBeVisible();
+  await expect
+    .poll(
+      () =>
+        page.evaluate(() => (window as unknown as { flightPhases?: string[] }).flightPhases ?? []),
+      { timeout: 2_000 },
+    )
+    .toContain("landing");
+  // A dissolved flight means the notes cover never claimed it.
+  const phases = await page.evaluate(
+    () => (window as unknown as { flightPhases?: string[] }).flightPhases ?? [],
+  );
+  expect(phases).not.toContain("dissolving");
   await expect(page.locator("[data-notes-page]").getByLabel("搜索标注")).toHaveValue("身体");
+});
+
+test("the cover lands on a book scrolled out of sight on 笔记", async ({ page }) => {
+  // A short pane puts the second book's cover below the fold. The notes page
+  // remounts on return; without remembering where it was opened the list comes
+  // back at scrollTop 0, the flight has no landing and dissolves upward.
+  await page.setViewportSize({ width: 1280, height: 480 });
+  await page.goto("/?demo=1");
+  await page.getByRole("link", { name: "笔记", exact: true }).click();
+  const notes = page.locator("[data-notes-page]");
+  await expect(notes).toBeVisible();
+
+  const scroller = page.locator("[data-notes-scroller]");
+  const cover = page.locator('[data-note-cover="demo-2"]');
+  await expect(cover).toBeAttached();
+  const before = await page.evaluate(() => {
+    const pane = document.querySelector("[data-notes-scroller]")!.getBoundingClientRect();
+    const box = document.querySelector('[data-note-cover="demo-2"]')!.getBoundingClientRect();
+    return { paneTop: pane.top, paneBottom: pane.bottom, coverTop: box.top };
+  });
+  expect(before.coverTop, "the target starts below the fold").toBeGreaterThan(before.paneBottom);
+
+  // Scroll it into view the way a reader would, then open the book from there.
+  await scroller.evaluate((el) => {
+    const pane = el.getBoundingClientRect();
+    const box = document.querySelector('[data-note-cover="demo-2"]')!.getBoundingClientRect();
+    el.scrollTop += box.top - pane.top - 24;
+  });
+  const clickedScroll = await scroller.evaluate((el) => el.scrollTop);
+  await cover.click();
+  await expect(page.locator("[data-reader-title]")).toBeVisible();
+
+  await recordFlight(page);
+
+  await page.getByRole("button", { name: "返回笔记" }).click();
+  await expect(notes).toBeVisible();
+  await expect.poll(() => flightPhases(page), { timeout: 2_000 }).toContain("landing");
+  const phases = await flightPhases(page);
+  expect(phases).not.toContain("dissolving");
+
+  // Back to the exact place it was opened from, not a re-centred approximation
+  // of where the book ended up. The shelf already keeps its offset this way.
+  await expect
+    .poll(async () => Math.abs((await scroller.evaluate((el) => el.scrollTop)) - clickedScroll))
+    .toBeLessThanOrEqual(1);
+
+  // The book itself was brought back, not just any cover on the page. Both
+  // numbers are viewport coordinates written at the same commit.
+  const aim = await page.evaluate(
+    () =>
+      (window as unknown as { flightAim?: { landing: number; cover: number | null } }).flightAim,
+  );
+  expect(aim?.cover).not.toBeNull();
+  expect(aim!.landing).toBeCloseTo(aim!.cover!, 0);
+  const after = await page.evaluate(() => {
+    const pane = document.querySelector("[data-notes-scroller]")!.getBoundingClientRect();
+    const box = document.querySelector('[data-note-cover="demo-2"]')!.getBoundingClientRect();
+    return { paneTop: pane.top, paneBottom: pane.bottom, coverTop: box.top };
+  });
+  expect(after.coverTop, "the cover is on screen after returning").toBeGreaterThan(after.paneTop);
+  expect(after.coverTop, "the cover is on screen after returning").toBeLessThan(after.paneBottom);
 });
 
 /**

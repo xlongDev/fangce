@@ -58,7 +58,14 @@ export function useLandingBox(
     const tick = () => {
       if (disposed) return;
       const element = ref.current;
-      if (element && !useBookHandoff.getState().launched) {
+      // The shelf stays mounted under every route; while it is hidden it is
+      // `aria-hidden`, and its tiles must not compete with the page that really
+      // is on screen for the same flight.
+      if (
+        element &&
+        !element.closest('[aria-hidden="true"]') &&
+        !useBookHandoff.getState().launched
+      ) {
         const box = rectOf(element);
         if (!visible || visible(box)) {
           // Whole pixels: a page settling by fractions of a pixel has not moved,

@@ -43,6 +43,7 @@ import {
 } from "@/hooks/useAnnotations";
 import { GlassButton } from "@/components/glass/button";
 import { GlassDialog, OverlayPortal } from "@/components/glass/overlay";
+import { useLandingBox } from "@/hooks/useLandingBox";
 import { AiSpeechText } from "@/components/common/AiSpeechText";
 import { PageHeader } from "@/components/layout/PageHeader";
 import { NoteCell } from "@/features/reader/AnnotationNote";
@@ -56,6 +57,7 @@ import { AiSpeechButton } from "@/components/common/AiSpeechButton";
 import { EmptyState } from "@/components/common/EmptyState";
 import { QueryError } from "@/components/common/QueryError";
 import { authorLine } from "@/features/library/format";
+import { useBookHandoff, type CoverBox } from "@/stores/book-handoff";
 import {
   exportPayload,
   filterNotes,
@@ -85,6 +87,16 @@ import type { BookQuery } from "@/types/ipc";
 /** Recent-first, which is the order the page groups in: the book you were last
  *  in is the one whose notes you are most likely looking for. */
 const SHELF_QUERY: BookQuery = { filter: "all", sort: "recentlyRead" };
+
+/**
+ * Where the notes list was when a book was opened.
+ *
+ * Module scope like the shelf's own offset: the router is a memory router, the
+ * page unmounts for the whole reading session, and this should not survive a
+ * reload. One number rather than one per view — the view (search + filter)
+ * lives in settings and cannot change while the page is unmounted.
+ */
+let notesScroll = 0;
 
 // `satisfies` so the two cannot drift: a value added here that the store does
 // not know about is a compile error, not a filter that silently resets.
@@ -140,6 +152,30 @@ export function NotesPage() {
    *  the window (see the placement effect below). */
   const pageRef = useRef<HTMLDivElement>(null);
   const batchBarRef = useRef<HTMLDivElement>(null);
+  const scrollerRef = useRef<HTMLDivElement>(null);
+  /** The return flight already placed the list. A flight ends with `id -> null`
+   *  and the notes list can settle again while it is in the air; without this
+   *  the scroller would jump a second time on the next list update. */
+  const restoredFor = useRef<string | null>(null);
+  const handoffId = useBookHandoff((s) => s.id);
+
+  // The cover has to be inside *this page's* scroller, not merely the window:
+  // the header and the toolbar above it take a fixed slice of the viewport, and
+  // the pane is what actually clips a section that was scrolled past. Window
+  // coordinates accepted a cover hiding behind the toolbar as a landing pad.
+  const coverOnScreen = useCallback((box: Omit<CoverBox, "radius">) => {
+    const pane = scrollerRef.current?.getBoundingClientRect();
+    if (!pane) return false;
+    return box.y + box.h > pane.top && box.y < pane.bottom;
+  }, []);
+
+  /** Remembered on every scroll and again on the click that opens a book:
+   *  the outgoing page stays mounted for its route-exit animation, so a write
+   *  in the unmount cleanup lands after the next page has already restored. */
+  const rememberScroll = useCallback(() => {
+    const scroller = scrollerRef.current;
+    if (scroller) notesScroll = scroller.scrollTop;
+  }, []);
 
   const removeMany = useDeleteAnnotations();
   const exportSelection = useExportNotesSelection();
@@ -152,6 +188,74 @@ export function NotesPage() {
     () => filterNotes(everything, { query, onlyNoted: filter === "noted" }),
     [everything, query, filter],
   );
+
+  /**
+   * Put the list back before the flight looks for its landing box.
+   *
+   * Primary answer is the exact offset the reader was opened from: the reader
+   * came from a cover that was on screen, so returning to the same viewport
+   * puts that cover back where it was — no re-centring, no jump. The shelf has
+   * done this for its own scroller all along.
+   *
+   * The offset is only a *position*, though, and this list is derived from a
+   * 最近阅读 query plus the annotations table. A write while reading (a
+   * highlight deleted, a books query invalidated and re-sorted by lastReadAt)
+   * can move sections under the same offset. So after restoring it we still
+   * look up the book the handoff is about: if its cover is no longer on screen,
+   * bring that book into view instead. Normal trips never take the fallback;
+   * it is there so a changed list cannot land a cover on a different book.
+   *
+   * Before paint, and from the parent: the child registers its landing box in
+   * a microtask after the commit, so the box it reads is the one in this new
+   * position, not the one scrolled away a frame later.
+   */
+  useLayoutEffect(() => {
+    if (handoffId === null) return;
+    const handoff = useBookHandoff.getState();
+    if (
+      handoff.id !== handoffId ||
+      handoff.side !== "reader" ||
+      restoredFor.current === handoffId
+    ) {
+      return;
+    }
+    const scroller = scrollerRef.current;
+    if (!scroller || shown.length === 0) return;
+    restoredFor.current = handoffId;
+    scroller.scrollTop = notesScroll;
+
+    const target = [...scroller.querySelectorAll<HTMLElement>("[data-note-cover]")].find(
+      (element) => element.dataset.noteCover === handoffId,
+    );
+    if (!target) return;
+    const pane = scroller.getBoundingClientRect();
+    const cover = target.getBoundingClientRect();
+    const margin = 12;
+    if (cover.top >= pane.top + margin && cover.bottom <= pane.bottom - margin) return;
+    scroller.scrollTop += cover.top + cover.height / 2 - (pane.top + pane.height / 2);
+  }, [handoffId, shown]);
+
+  /** A real scroll gesture during the flight ends it, as on the shelf: the
+   *  cover is aimed at one slot and a scroller moving under it would leave it
+   *  jumping to the tile's new position when the handoff ends. `wheel` and
+   *  `pointerdown` end it; `scroll` only remembers, because the restore above
+   *  scrolls too and would cancel every flight home at birth. */
+  useEffect(() => {
+    const scroller = scrollerRef.current;
+    if (!scroller) return;
+    const drop = () => {
+      const handoff = useBookHandoff.getState();
+      if (handoff.id !== null && handoff.side === "reader") handoff.end();
+    };
+    scroller.addEventListener("scroll", rememberScroll, { passive: true });
+    scroller.addEventListener("wheel", drop, { passive: true });
+    scroller.addEventListener("pointerdown", drop);
+    return () => {
+      scroller.removeEventListener("scroll", rememberScroll);
+      scroller.removeEventListener("wheel", drop);
+      scroller.removeEventListener("pointerdown", drop);
+    };
+  }, [rememberScroll]);
 
   /**
    * What the selection actually covers: the checked rows that are still on
@@ -190,9 +294,18 @@ export function NotesPage() {
 
   const open = useCallback(
     (entry: NoteEntry) => {
+      rememberScroll();
       navigate(`/reader?book=${entry.book.id}&annotation=${entry.annotation.id}`);
     },
-    [navigate],
+    [navigate, rememberScroll],
+  );
+
+  const openBook = useCallback(
+    (bookId: string) => {
+      rememberScroll();
+      navigate(`/reader?book=${bookId}`);
+    },
+    [navigate, rememberScroll],
   );
 
   const exitManaging = useCallback(() => {
@@ -314,7 +427,7 @@ export function NotesPage() {
             onExport={() => setExporting("shown")}
           />
 
-          <div className="min-h-0 flex-1 overflow-y-auto">
+          <div ref={scrollerRef} data-notes-scroller className="min-h-0 flex-1 overflow-y-auto">
             {readError ? (
               <QueryError
                 error={readError}
@@ -345,6 +458,8 @@ export function NotesPage() {
                     selected={selected}
                     onToggleSelect={toggleSelect}
                     onAiDraft={(id) => setDraftIds([id])}
+                    coverOnScreen={coverOnScreen}
+                    onOpenBook={openBook}
                   />
                 ))}
               </div>
@@ -639,6 +754,8 @@ function BookSection({
   selected,
   onToggleSelect,
   onAiDraft,
+  coverOnScreen,
+  onOpenBook,
 }: {
   group: BookNotes;
   onOpen: (entry: NoteEntry) => void;
@@ -646,10 +763,18 @@ function BookSection({
   selected: ReadonlySet<string>;
   onToggleSelect: (id: string) => void;
   onAiDraft: (id: string) => void;
+  coverOnScreen: (box: Omit<CoverBox, "radius">) => boolean;
+  onOpenBook: (bookId: string) => void;
 }) {
   const { book, entries } = group;
-  const navigate = useNavigate();
-  const openBook = () => navigate(`/reader?book=${book.id}`);
+  const openBook = () => onOpenBook(book.id);
+  // The cover a reader flies home to. Only the matching section claims the
+  // flight, and it hides its own thumbnail until the flight has landed.
+  const coverRef = useRef<HTMLButtonElement>(null);
+  const flying = useBookHandoff((s) => s.id === book.id);
+  useLandingBox(book.id, coverRef, "shelf", coverOnScreen);
+  // The page uses this to find the section for the book the reader just left,
+  // before the flight starts looking for a landing box.
   const recap = useAiChat();
   const saved = useSavedRecap(book.id);
   const saveRecap = useSaveRecap();
@@ -687,12 +812,17 @@ function BookSection({
             highlight — the rows own the deeper link. Disabled in manage mode,
             where nothing opens. */}
         <button
+          ref={coverRef}
+          data-note-cover={book.id}
           type="button"
           aria-label={`在书中打开《${displayTitle(book.title)}》`}
           title="在书中打开"
           disabled={managing}
           onClick={openBook}
-          className="border-hairline focus-visible:focus-ring h-9 w-[27px] shrink-0 cursor-pointer overflow-hidden rounded-[3px] disabled:pointer-events-none"
+          className={cn(
+            "border-hairline focus-visible:focus-ring h-9 w-[27px] shrink-0 cursor-pointer overflow-hidden rounded-[3px] disabled:pointer-events-none",
+            flying && "opacity-0",
+          )}
         >
           {book.coverUrl ? (
             <img src={book.coverUrl} alt="" className="h-full w-full object-cover" />

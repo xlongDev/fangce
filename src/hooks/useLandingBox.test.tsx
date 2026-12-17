@@ -118,6 +118,20 @@ describe("useLandingBox", () => {
     expect(land).not.toHaveBeenCalled();
   });
 
+  it("stays off a pad in a hidden layer", async () => {
+    const land = vi.fn<(id: string, to: CoverBox) => void>();
+    flightInTheAir(land);
+    const { container } = render(
+      <div aria-hidden="true">
+        <Probe />
+      </div>,
+    );
+    rects(container, () => 100);
+
+    await new Promise((resolve) => setTimeout(resolve, 150));
+    expect(land).not.toHaveBeenCalled();
+  });
+
   it("reads the destination without waiting for a frame", async () => {
     const land = vi.fn<(id: string, to: CoverBox) => void>();
     flightInTheAir(land);

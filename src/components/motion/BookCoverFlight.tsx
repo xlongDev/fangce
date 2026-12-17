@@ -16,6 +16,10 @@ import { useBookHandoff, type CoverBox } from "@/stores/book-handoff";
  *
  * It renders in the overlay host, so `fixed` means the window.
  */
+/** A route with a cover the reader's thumbnail can land on. 笔记 keeps one per
+ *  book section; the rest are the shelf views. */
+const hasCoverLanding = (path: string) => path === "/notes" || SHELF_VIEWS.has(path);
+
 export function BookCoverFlight({ pathname }: { pathname: string }) {
   const m = useMotion();
   const id = useBookHandoff((s) => s.id);
@@ -28,13 +32,15 @@ export function BookCoverFlight({ pathname }: { pathname: string }) {
   // The handoff is begun in the click handler, *before* navigation; counting the
   // 200ms from there meant a slow first commit spent all of it before the far
   // end had even mounted, so the cover dissolved and no flight was ever seen.
-  const arrived = side === "reader" ? SHELF_VIEWS.has(pathname) : pathname === "/reader";
+  const arrived = side === "reader" ? hasCoverLanding(pathname) : pathname === "/reader";
 
-  // Nobody is going to fly this one: reduced motion, or a handoff that never
-  // got an origin. Both ends hide their own cover for as long as `id` matches
-  // theirs, so a handoff left set this way would keep a cover hidden for the
-  // rest of the session — it is cleared rather than left waiting for a landing.
-  const grounded = m.reduce || from === null;
+  // Nobody is going to fly this one: reduced motion, a handoff that never got
+  // an origin, or a return to a page with no cover to land on (搜索/设置…).
+  // Both ends hide their own cover while `id` matches, so a handoff left set
+  // would keep a cover hidden for the rest of the session — clear it instead
+  // of waiting for a landing.
+  const noLandingAhead = side === "reader" && pathname !== "/reader" && !hasCoverLanding(pathname);
+  const grounded = m.reduce || from === null || noLandingAhead;
   useEffect(() => {
     if (grounded && id !== null) end();
   }, [grounded, id, end]);
