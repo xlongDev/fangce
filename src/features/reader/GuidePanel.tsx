@@ -237,7 +237,7 @@ function Waiting({ onCancel }: { onCancel: () => void }) {
         <div className="space-y-2.5">
           <div className="skeleton h-3 w-[38%] rounded-full" />
           <div className="space-y-2.5 pt-1.5">
-            {[96, 88, 94, 64].map((width) => (
+            {[96, 88, 94].map((width) => (
               <div
                 key={width}
                 className="skeleton h-2.5 rounded-full"
@@ -245,6 +245,11 @@ function Waiting({ onCancel }: { onCancel: () => void }) {
               />
             ))}
           </div>
+          {/* The answer arrives as markdown, with another heading after the
+              first paragraph. Keeping that second break in the placeholder is
+              what stops the layout jumping when the words land. */}
+          <div className="skeleton mt-4 h-2.5 w-[55%] rounded-full" />
+          <div className="skeleton h-2.5 w-[64%] rounded-full" />
         </div>
       </div>
       <div className="flex items-center gap-2 text-[12px] leading-snug">
@@ -257,7 +262,7 @@ function Waiting({ onCancel }: { onCancel: () => void }) {
         <button
           type="button"
           onClick={onCancel}
-          className="text-text-3 hover:text-text-1 focus-visible:focus-ring press ml-auto shrink-0 rounded px-1 py-0.5"
+          className="text-text-2 hover:text-text-1 focus-visible:focus-ring press ml-auto shrink-0 rounded-md px-1.5 py-0.5 font-medium transition-colors"
         >
           取消生成
         </button>

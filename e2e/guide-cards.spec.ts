@@ -26,7 +26,7 @@ test("the guide's cards say what is missing and open the panel that owns it", as
   // No chapters to summarise and no graph in the web build: both cards state
   // that rather than rendering an empty list.
   await expect(drawer.getByText("这本书还没有可摘要的章节。")).toBeVisible();
-  await expect(drawer.getByText(/还没有抽取知识图谱/)).toBeVisible();
+  await expect(drawer.getByText(/知识图谱构建完成后展示角色卡与人物关系/)).toBeVisible();
 
   // The timeline is the one card with a body in the demo, because it is the one
   // card a browser cannot generate. Its details start folded: a full

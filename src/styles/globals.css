@@ -91,6 +91,9 @@
   --hairline: rgba(255, 255, 255, 0.1);
   --hairline-strong: rgba(255, 255, 255, 0.18);
   --highlight: rgba(255, 255, 255, 0.16);
+  /* The travelling band on a loading tile. `--highlight` is an edge highlight,
+     not a sweep colour: reusing it turns the sweep white-on-white in light. */
+  --skeleton-sheen: rgba(255, 255, 255, 0.16);
   --text-1: rgba(255, 255, 255, 0.92);
   --text-2: rgba(255, 255, 255, 0.64);
   --text-3: rgba(255, 255, 255, 0.52);
@@ -163,6 +166,19 @@
     var(--spectrum-5),
     var(--spectrum-6)
   );
+  /* The rail is taller than it is wide: a horizontal ramp on a 2.5px column
+     collapses to two colours, which is why it used to read blue-green while
+     every other carrier showed all six. The same stops standing upright keep
+     the spectrum a single language instead of one hue pair per orientation. */
+  --spectrum-rail: linear-gradient(
+    180deg,
+    var(--spectrum-1),
+    var(--spectrum-2),
+    var(--spectrum-3),
+    var(--spectrum-4),
+    var(--spectrum-5),
+    var(--spectrum-6)
+  );
 }
 
 /* -- light ----------------------------------------------------------
@@ -192,6 +208,10 @@
   --hairline: rgba(16, 20, 28, 0.1);
   --hairline-strong: rgba(16, 20, 28, 0.2);
   --highlight: rgba(255, 255, 255, 0.9);
+  /* On a near-white tile a white sweep has nothing to lighten: use a cool tint
+     instead, dark enough to read as movement against #fcfdfe but quiet enough
+     to stay a placeholder rather than a second progress bar. */
+  --skeleton-sheen: rgba(120, 132, 155, 0.2);
   --text-1: rgba(11, 13, 17, 0.9);
   --text-2: rgba(11, 13, 17, 0.7);
   --text-3: rgba(11, 13, 17, 0.62);
@@ -838,12 +858,20 @@ button {
   );
 }
 
-@keyframes spectrum-run {
+/* The comet is a soft window onto the rail's own spectrum, not a second
+   compressed copy: translating a gradient box made its hues disagree with the
+   track's at the same height. A moving mask also feathers both ends of the
+   window, so the brighter band arrives and leaves as a glow instead of a hard
+   seam. `mask-position` animates in both engines; a blur on the clipped node
+   would be cut straight back to an edge — see the halo note above. */
+@keyframes spectrum-window {
   from {
-    transform: translateY(-100%);
+    -webkit-mask-position: 0 -110%;
+    mask-position: 0 -110%;
   }
   to {
-    transform: translateY(200%);
+    -webkit-mask-position: 0 110%;
+    mask-position: 0 110%;
   }
 }
 
@@ -959,40 +987,42 @@ button {
   border-radius: 2px;
   overflow: hidden;
   pointer-events: none;
+  /* One soft fade for both children. Previously each gradient carried its own
+     transparent ends, which forced a bespoke hue list in every carrier; the
+     mask lets the ramp stay the only place the six stops are spelled out. */
+  -webkit-mask-image: linear-gradient(180deg, transparent, #000 10%, #000 90%, transparent);
+  mask-image: linear-gradient(180deg, transparent, #000 10%, #000 90%, transparent);
 
   /* The track. The comet alone was the whole rail at first, and on a long
      answer it meant the indicator existed only wherever the comet happened to
      be — for most of a 500px column there was nothing to see, which reads as
      "this has no indicator at all". The track keeps the line present; the
-     comet is what makes it alive. */
+     comet is what makes it alive. Both wear the same six-hue ramp as the rim,
+     the halo and the field line, so a guide being written cannot be mistaken
+     for a different kind of work. */
   &::before {
     content: "";
     position: absolute;
     inset: 0;
     border-radius: inherit;
-    background: linear-gradient(
-      180deg,
-      transparent,
-      var(--spectrum-3) 28%,
-      var(--spectrum-5) 72%,
-      transparent
-    );
+    background: var(--spectrum-rail);
     opacity: var(--spectrum-rail-track, 0.38);
   }
 
   &::after {
     content: "";
     position: absolute;
-    inset: 0 0 auto 0;
-    height: 52%;
-    background: linear-gradient(
-      180deg,
-      transparent,
-      var(--spectrum-3) 28%,
-      var(--spectrum-5) 68%,
-      transparent
-    );
-    animation: spectrum-run 2.6s cubic-bezier(0.4, 0, 0.6, 1) infinite;
+    inset: 0;
+    background: var(--spectrum-rail);
+    -webkit-mask-image: linear-gradient(180deg, transparent, #000 25%, #000 75%, transparent);
+    mask-image: linear-gradient(180deg, transparent, #000 25%, #000 75%, transparent);
+    -webkit-mask-size: 100% 52%;
+    mask-size: 100% 52%;
+    -webkit-mask-repeat: no-repeat;
+    mask-repeat: no-repeat;
+    -webkit-mask-position: 0 -110%;
+    mask-position: 0 -110%;
+    animation: spectrum-window 2.6s cubic-bezier(0.4, 0, 0.6, 1) infinite;
   }
 }
 
@@ -1005,10 +1035,12 @@ button {
   }
 
   /* The comet stops travelling and the whole rail takes its place: one still
-     line, breathing, so the block is still marked as working. */
+     line, breathing, so the block is still marked as working. It keeps the
+     full ramp too — reduced motion changes the tempo, never the palette. */
   .ai-rail::after {
-    height: 100%;
-    background: linear-gradient(180deg, transparent, var(--spectrum-4), transparent);
+    -webkit-mask-image: none;
+    mask-image: none;
+    background: var(--spectrum-rail);
     animation: spectrum-breathe 2.4s ease-in-out infinite;
   }
 
@@ -1174,12 +1206,7 @@ html[data-input="pointer"] :focus-within {
   content: "";
   position: absolute;
   inset: 0;
-  background-image: linear-gradient(
-    90deg,
-    transparent,
-    color-mix(in srgb, var(--highlight) 70%, transparent),
-    transparent
-  );
+  background-image: linear-gradient(90deg, transparent, var(--skeleton-sheen), transparent);
   animation: skeleton-sweep 1.4s var(--ease-in-out) infinite;
 }
 

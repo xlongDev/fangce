@@ -108,3 +108,71 @@ test("reduced motion stops the rim but keeps the rail breathing", async ({ page 
   expect(state.rim).toBe("none");
   expect(state.rail).toBe("spectrum-breathe");
 });
+
+test("the comet travels as a soft window over that same spectrum", async ({ page }) => {
+  await mountProbe(page);
+  const read = () =>
+    page.evaluate((selector) => {
+      const style = getComputedStyle(document.querySelector(`${selector} .ai-rail`)!, "::after");
+      return { image: style.maskImage, position: style.maskPosition };
+    }, PROBE);
+
+  const before = await read();
+  expect(before.image).toContain("linear-gradient");
+  expect(before.position).toMatch(/%/);
+  await expect.poll(() => read().then((value) => value.position)).not.toBe(before.position);
+});
+
+test("the loading sweep keeps a visible tint on light paper", async ({ page }) => {
+  await mountProbe(page);
+  const sheen = async (theme: "dark" | "light") => {
+    await page.evaluate(
+      (value) => document.documentElement.setAttribute("data-theme", value),
+      theme,
+    );
+    return page.evaluate(() =>
+      getComputedStyle(document.documentElement).getPropertyValue("--skeleton-sheen").trim(),
+    );
+  };
+
+  const dark = await sheen("dark");
+  const light = await sheen("light");
+  expect(dark).not.toBe(light);
+  // A white sweep over a near-white tile is the bug this token replaces.
+  expect(light).not.toMatch(/255[,\s]+255[,\s]+255/);
+});
+
+test("the rail reads the same six stops as every other 霞 carrier", async ({ page }) => {
+  await mountProbe(page);
+
+  // Compare computed gradients, not source text: each engine serializes
+  // `linear-gradient` differently, but both resolve `var()` the same way for
+  // the rail and for an explicitly built reference on the same page.
+  const read = () =>
+    page.evaluate((selector) => {
+      const rail = document.querySelector(`${selector} .ai-rail`)!;
+      const reference = document.createElement("div");
+      reference.style.backgroundImage =
+        "linear-gradient(180deg, var(--spectrum-1), var(--spectrum-2), var(--spectrum-3), var(--spectrum-4), var(--spectrum-5), var(--spectrum-6))";
+      document.body.append(reference);
+      const expected = getComputedStyle(reference).backgroundImage;
+      reference.remove();
+      return {
+        track: getComputedStyle(rail, "::before").backgroundImage,
+        comet: getComputedStyle(rail, "::after").backgroundImage,
+        expected,
+      };
+    }, PROBE);
+
+  const dark = await read();
+  expect(dark.track).toBe(dark.expected);
+  expect(dark.comet).toBe(dark.expected);
+
+  await page.evaluate(() => document.documentElement.setAttribute("data-theme", "light"));
+  const light = await read();
+  expect(light.track).toBe(light.expected);
+  expect(light.comet).toBe(light.expected);
+  // Light paper darkens the same six stops; the rail has to follow the tokens,
+  // not keep the dark palette baked into its gradient.
+  expect(light.track).not.toBe(dark.track);
+});

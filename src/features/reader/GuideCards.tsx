@@ -75,9 +75,7 @@ function OutlineCard({ bookId, onOpenPanel }: { bookId: string; onOpenPanel: Ope
       ) : rows.length === 0 ? (
         <p className="text-text-3 text-[12px] leading-relaxed">这本书还没有可摘要的章节。</p>
       ) : ready === 0 ? (
-        <p className="text-text-3 text-[12px] leading-relaxed">
-          还没有章节摘要，补齐之后这里就是大纲。
-        </p>
+        <p className="text-text-3 text-[12px] leading-relaxed">章节摘要完成后生成全书大纲。</p>
       ) : (
         <ul className="space-y-1.5">
           {rows.slice(0, OUTLINE_PREVIEW).map((row) => (
@@ -178,7 +176,7 @@ function TimelineCard({ bookId }: { bookId: string }) {
         <p className="text-danger text-[11.5px] leading-relaxed">{error}</p>
       ) : events.length === 0 ? (
         <p className="text-text-3 text-[12px] leading-relaxed">
-          从各章开头抽事件，按章节顺序排列。书里没写日期就不编日期。
+          按章节顺序梳理事件，日期仅取自原文。
         </p>
       ) : (
         // 8px between events, 2px between an event and its chapter: at 4px the
@@ -268,7 +266,7 @@ function CastCard({
     >
       {!built ? (
         <p className="text-text-3 text-[12px] leading-relaxed">
-          还没有抽取知识图谱，角色卡和人物关系都在那之后。
+          知识图谱构建完成后展示角色卡与人物关系。
         </p>
       ) : people.length === 0 ? (
         <p className="text-text-3 text-[12px] leading-relaxed">图谱里还没有人物。</p>

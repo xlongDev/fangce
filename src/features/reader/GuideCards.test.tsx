@@ -119,7 +119,7 @@ describe("GuideCards", () => {
     summaries.data = blank;
     mount();
 
-    expect(screen.getByText("还没有章节摘要，补齐之后这里就是大纲。")).toBeTruthy();
+    expect(screen.getByText("章节摘要完成后生成全书大纲。")).toBeTruthy();
   });
 
   it("lists the cast by mentions and skips the places", () => {
@@ -163,14 +163,14 @@ describe("GuideCards", () => {
     summaries.data = rows();
     const open = mount();
 
-    expect(screen.getByText(/还没有抽取知识图谱/)).toBeTruthy();
+    expect(screen.getByText(/知识图谱构建完成后展示角色卡与人物关系/)).toBeTruthy();
     await user.click(screen.getByRole("button", { name: /去抽取/ }));
     expect(open).toHaveBeenCalledWith("graph");
   });
 
   it("states the rule before it spends a call: no dates are invented", () => {
     mount();
-    expect(screen.getByText(/书里没写日期就不编日期/)).toBeTruthy();
+    expect(screen.getByText(/日期仅取自原文/)).toBeTruthy();
   });
 
   it("counts the events and shows the chapter each one came from", () => {
