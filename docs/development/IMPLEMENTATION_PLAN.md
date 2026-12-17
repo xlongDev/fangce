@@ -838,6 +838,23 @@ toast，人不在屏幕前就错过完成。现在成功同样留在右下角直
 容器改 `max-w-[min(92vw,380px)]` + `items-end`（原先 `w-[...]` 让短消息右边空一大截，
 多条并存时 `items-end` 防止彼此拉伸到最长那条）；实测短 121 / 中 264 / 长 380px。
 
+### 朗读与有声书导出性能优化（2026-12-15）
+
+**有声书导出**
+
+- 句级合批：同音色连续短句拼到 ≤900 字发一次 Edge 请求（`tts_export::chunks`，空格 join）；整块 `EmptyAudio` 才拆回逐句并保留邻句；`fingerprint` 仍按句哈希，旧 manifest 可续用；`commands/tts.rs::cached_chunk` 用逐句缓存拼回 chunk（`concat_clips` 逐条剥 ID3）。
+- 并发：全书 chunk 扁平化成一条有序流，`buffer_unordered(MAX_IN_FLIGHT_CHUNKS)` + `BTreeMap` 按序号重排，音频/进度/章节写盘/错误仍按阅读顺序；缓存章节与章节提交不进窗口。窗口定为 **8**：6/8/10 基准均 0 次 429，但真机长导出 10 路出现 reset 风暴（3 分钟 54 次 `Connection reset by peer`，13 次连败两次触发 10s 冷却），8 路仅 2 次且立即重连恢复。每章写盘仅 0.4–7.1ms，不是瓶颈。
+- 连接：`tts.rs::edge_tls_config()` 共享一份 rustls `ClientConfig`（native roots），每句仍新建 socket 但可复用 TLS 会话并省去每次重读系统根证书；connect 均值 1.14s → 0.83s。自定义语音共用 `tts.rs::custom_client()` 连接池。
+- 实测（《暮色将尽》19 章 / 109 chunk / 全新缓存，网络有波动）：`buffered` 8 路 wall 50.2s、有效并发 6.32（队头阻塞浪费 21% 槽位）；改乱序重排后 8 路 wall 41.4s、有效并发 7.73（利用率 97%）；10 路 32.8s 但真机不可用。
+
+**阅读时在线朗读**
+
+- `edge.ts`：`AHEAD` 2→3；`start()` 开头即 `warm()`（play/seek 时当前句与后 3 句并行，最多 4 路）；`ensure(index, current, critical)` 区分关键与预取，预取失败不终止会话、轮到播放时重试；`Ready.stretched` 按 tempo 缓存，解码后按当前倍速预拉伸，播放路径不再同步跑 WSOLA。
+- 超长句兜底：`speechUnits(sources, maxChars)` + `SPEECH_UNIT_MAX_CHARS = 900`，阅读器正文与 foliate 路径传入，无标点超长句切段；AI 朗读不传上限，保留自己的标点优先 `cutLong`。
+- 跨章预热：`useNextChapterSpeech` 在正文朗读接近章末（最后 2 个单元）时预取下一章前 2 个朗读单元写入磁盘缓存，切章首句命中缓存；`FoliateHandle.nextChapterSpeech` 用 `sections[target].createDocument()` 离线解析下一 TOC 章（epub/fb2/mobi 均支持），经 `applySectionText` 对齐替换引号/简繁后取前 2 句，`ReaderPage` 在 foliate 朗读接近节末时同样预热。fixed-layout/无文本节跳过，预取失败静默忽略。
+- 基线（《绝对笑喷之弃业医生日志》第 6 章前 25 句，真实 `tts::speak`）：avg latency 1.76s、avg audio 9.10s、`latency > audio` 0/25 → 常规正文无短句欠载；真机验收首句后无 loading 闪烁、无句间卡顿。
+- 决策：**朗读合批（chunk 级 IPC + sentenceBoundary 切片调度）暂不做**，成本高且当前无实测痛点；仅当出现对话极短句书或弱网欠载时再评估，先试按句长自适应加大 AHEAD / 缓存预暖。
+
 ## 1. 路线图
 
 顺序与迭代要求 §14 一致（书库 → 元数据 → MCP → 插件 → Calibre → AI 工作流），但**每阶段内部按「先数据安全、再能力」排**。
