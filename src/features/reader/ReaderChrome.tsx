@@ -65,6 +65,10 @@ export type Panel =
  */
 export const CHROME_BTN = "bg-(--glass-btn) border-hairline-strong shadow-glass";
 
+/** Numeric readouts share one size in the 32px chrome circles: the PDF zoom
+ *  percentage reads at the same weight and width as the TTS rate beside it. */
+const CHROME_READOUT = "text-[9px] font-semibold tabular-nums";
+
 /** The controls a reader carries, independent of where they are mounted. */
 export interface ReaderToolButtonsProps {
   /** PDF pages are fixed bitmaps: the steppers zoom the page, not the text. */
@@ -313,9 +317,7 @@ export function ReaderToolButtons({
             className={CHROME_BTN}
             onClick={() => onZoom(1)}
           >
-            <span className="text-[11px] font-semibold tabular-nums">
-              {Math.round(pdfZoom * 100)}%
-            </span>
+            <span className={CHROME_READOUT}>{Math.round(pdfZoom * 100)}%</span>
           </GlassIconButton>
           <GlassIconButton
             label="放大页面"
@@ -667,7 +669,7 @@ export function ReaderFooterControls({
           now breathes the same. `tabular-nums` stays: the label changes under the
           reader's finger and must not jitter. */}
       <GlassIconButton label="倍速" size="sm" className={CHROME_BTN} onClick={onTogglePlayer}>
-        <span className="text-[9px] font-semibold tabular-nums">{speechRate}×</span>
+        <span className={CHROME_READOUT}>{speechRate}×</span>
       </GlassIconButton>
       {/* Speed reading, third next to listening and scrolling: it is the same
           job — taking in the chapter without moving your hands — done by the
