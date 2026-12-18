@@ -329,6 +329,9 @@ describe("shipped defaults", () => {
     // a default changed in one place and not the other shows up here.
     expect(DEFAULT_READER_SETTINGS.layoutMode).toBe("single");
     expect(DEFAULT_READER_SETTINGS.pdfNight).toBe("follow");
+    // Inside the night axis, the default protects photographs but lets white
+    // document rasters follow the paper — the four rounds of fixes stay on.
+    expect(DEFAULT_READER_SETTINGS.pdfImageNight).toBe("photo");
     // And `follow` on a day page is 原色 — the promise the setting makes is
     // only true if the predicate agrees with it.
     expect(pageIsNight(DEFAULT_READER_SETTINGS.pdfNight, false)).toBe(false);

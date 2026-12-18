@@ -144,7 +144,7 @@ describe("rasterKeyOf", () => {
     dpr: 2,
     nightFg: null,
     nightBg: null,
-    invertImages: false,
+    imageNight: "photo" as const,
   };
 
   it("is stable for the same inputs", () => {
@@ -154,8 +154,7 @@ describe("rasterKeyOf", () => {
   it("changes for every input a raster's pixels depend on", () => {
     // The store's whole correctness argument: a prefetched bitmap is only
     // served if the key still describes what would be rendered now. One field
-    // missing here is a page served at the wrong size, in the wrong colours,
-    // or with the wrong images inverted.
+    // missing here is a page served at the wrong size or in the wrong colours.
     const mutations = {
       bookId: "b2",
       pageNumber: 4,
@@ -166,7 +165,7 @@ describe("rasterKeyOf", () => {
       dpr: 1,
       nightFg: "#e8e2d4",
       nightBg: "#14100c",
-      invertImages: true,
+      imageNight: "keep" as const,
     };
     for (const [field, value] of Object.entries(mutations)) {
       expect(rasterKeyOf({ ...base, [field]: value }), field).not.toBe(rasterKeyOf(base));

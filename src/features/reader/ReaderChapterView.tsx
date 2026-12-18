@@ -17,7 +17,7 @@ import type { PdfSearchMark } from "@/features/reader/pdfTextSelection";
 import { cn } from "@/lib/cn";
 import { isDesktopRuntime } from "@/lib/ipc";
 import { useAccentHex } from "@/hooks/useTheme";
-import { useReaderSettings } from "@/stores/reader";
+import { useReaderSettings, type PdfImageNight } from "@/stores/reader";
 import { showToast } from "@/stores/toasts";
 import type { Annotation, AnnotationStyle, BookFormat, BookImage, InlineSpan } from "@/types/ipc";
 
@@ -184,7 +184,8 @@ export function ReaderChapterView({
     zoom: number;
     animated: boolean;
     night: { fg: string; bg: string } | null;
-    invertImages: boolean;
+    /** Recorded-raster policy inside that night axis. */
+    imageNight: PdfImageNight;
     annotationsByPage: Map<number, Annotation[]>;
     /** The read-aloud wash for the page the voice is on. */
     wash: { text: string; from: number; to: number } | null;
@@ -302,7 +303,7 @@ export function ReaderChapterView({
               animated={pdf.animated}
               nightFg={pdf.night?.fg ?? null}
               nightBg={pdf.night?.bg ?? null}
-              invertImages={pdf.invertImages}
+              imageNight={pdf.imageNight}
               annotations={pdf.annotationsByPage.get(chapterIdx)}
               ttsWash={pdf.wash}
               searchMarks={pdf.searchMarks}
@@ -330,7 +331,7 @@ export function ReaderChapterView({
                 animated={pdf.animated}
                 nightFg={pdf.night?.fg ?? null}
                 nightBg={pdf.night?.bg ?? null}
-                invertImages={pdf.invertImages}
+                imageNight={pdf.imageNight}
                 annotations={pdf.annotationsByPage.get(chapterIdx + 1)}
                 onSelection={(range, rect, bottom) =>
                   pdf.onSelection(range, rect, chapterIdx + 2, bottom)
@@ -354,7 +355,7 @@ export function ReaderChapterView({
           animated={pdf.animated}
           nightFg={pdf.night?.fg ?? null}
           nightBg={pdf.night?.bg ?? null}
-          invertImages={pdf.invertImages}
+          imageNight={pdf.imageNight}
           annotationsByPage={pdf.annotationsByPage}
           ttsPage={chapterIdx}
           ttsWash={pdf.wash}

@@ -10,6 +10,8 @@
  * high zoom on an outsized page.
  */
 
+import type { PdfImageNight } from "@/stores/reader";
+
 /** Device pixels one canvas may hold. WebKit hands back a blank canvas past
  *  roughly 16.7 Mpx (4096²), so the ratio yields before reaching it. */
 const MAX_CANVAS_PIXELS = 16_777_216;
@@ -93,8 +95,8 @@ export interface PageRaster {
 
 /**
  * Everything a raster's pixels depend on. Two renders agree only if all of
- * this agrees, so a key that leaves one out serves a page at the wrong size,
- * in the wrong colours, or with the wrong images inverted.
+ * this agrees, so a key that leaves one out serves a page at the wrong size
+ * or in the wrong colours.
  *
  * The wrapper's measured box is in here rather than the derived scale: the
  * box is known synchronously, before `getPage` resolves, and the scale is a
@@ -110,7 +112,7 @@ export function rasterKeyOf(parts: {
   dpr: number;
   nightFg: string | null | undefined;
   nightBg: string | null | undefined;
-  invertImages: boolean;
+  imageNight: PdfImageNight;
 }): string {
   return [
     parts.bookId,
@@ -121,7 +123,10 @@ export function rasterKeyOf(parts: {
     parts.dpr,
     parts.nightFg ?? "",
     parts.nightBg ?? "",
-    parts.invertImages ? 1 : 0,
+    // A mode change rerenders the same page with different pixels; without
+    // this the prefetch serves the previous mode's bitmap and the setting
+    // appears to do nothing.
+    parts.imageNight,
   ].join("|");
 }
 

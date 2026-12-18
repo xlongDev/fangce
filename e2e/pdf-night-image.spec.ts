@@ -1,21 +1,23 @@
 import { expect, test, type Page } from "@playwright/test";
 
 /**
- * Night mode has to invert a PDF's images without deleting them.
+ * Night mode keeps photographs in their published colours while re-inking
+ * the page around them.
  *
- * The demo PDF's page 1 carries a saturated orange block, which makes the two
- * failure modes visible in one pixel:
+ * The demo PDF's page 1 carries a saturated orange raster block, so one
+ * pixel tells the two failure modes apart:
  *
- *  - not inverted at all — the pixel keeps its chroma and glares on dark paper;
- *  - inverted but misplaced — the block reads as bare paper, which is what a
- *    wrong `drawImage` arity looks like from the outside (pdf.js always emits
- *    the eight-number form, and reading it as the four-number one sizes the
- *    copy from the *source* rect: a bitmap with few pixels stretched wide
- *    collapses to a dot and the page looks blank).
+ *  - a dark paper with the image also re-inked (P0, before photo protection),
+ *    which turns a colour photograph into a negative; and
+ *  - an image dropped or displaced by a bad copy, which reads as bare paper.
+ *
+ * pdf.js records image rectangles on the page; the night pass snapshots the
+ * small ones and pastes them back after re-inking. A raster covering the page
+ * is treated as a scan and re-inked with it — see pdf-night-ink.spec.ts.
  */
 
-/** Centre of the orange block, and a corner that is always bare paper. Both as
- *  fractions of the page box, so the numbers survive a change of zoom. */
+/** Centre of the orange block, and a corner that is always bare paper. Both
+ *  as fractions of the page box, so the numbers survive a change of zoom. */
 const IMAGE = { fx: 100 / 420, fy: 465 / 595 };
 const PAPER = { fx: 0.02, fy: 0.02 };
 
@@ -35,8 +37,9 @@ const readPixel = (page: Page, fx: number, fy: number): Promise<Rgb> =>
 
 const brightness = ([r, g, b]: Rgb) => (r + g + b) / 3;
 const chroma = ([r, g, b]: Rgb) => Math.max(r, g, b) - Math.min(r, g, b);
+const distance = (a: Rgb, b: Rgb) => Math.max(...a.map((v, i) => Math.abs(v - b[i]!))) as number;
 
-test("inverts the demo PDF's image without erasing the page", async ({ page }) => {
+test("night mode keeps the demo PDF's image in its published colours", async ({ page }) => {
   await page.setViewportSize({ width: 1280, height: 820 });
   await page.goto("/?demo=1&pdf=1");
   await page.getByRole("button", { name: "PDF 样书" }).first().click();
@@ -47,35 +50,39 @@ test("inverts the demo PDF's image without erasing the page", async ({ page }) =
   );
 
   const before = await readPixel(page, IMAGE.fx, IMAGE.fy);
+  const paperBefore = await readPixel(page, PAPER.fx, PAPER.fy);
   // Sanity on the fixture: the block is there and it is saturated.
   expect(chroma(before)).toBeGreaterThan(40);
+  expect(brightness(paperBefore)).toBeGreaterThan(200);
 
   await page.getByRole("button", { name: "阅读设置" }).first().click();
-  // 图片反色 is a sub-row that only exists where a picture is actually being
-  // re-mapped: with the axis on 跟随主题 in the day there is nothing to invert,
-  // so the panel does not offer it. Pin 夜间反色 first — the state under test.
   await page.getByRole("button", { name: "夜间反色", exact: true }).click();
-  await page.getByRole("button", { name: "图片反色", exact: true }).click();
   await page.keyboard.press("Escape");
 
-  // Polled rather than waited on: the re-render keeps the old bitmap on screen
-  // until the new one lands, so the pixel itself is the only signal that the
-  // reader is looking at the inverted page.
+  // Polled rather than waited on: the reader keeps the old bitmap on screen
+  // until the new one lands, so the paper itself is the only signal that the
+  // reader is looking at the night page.
   await expect
-    .poll(async () => chroma(await readPixel(page, IMAGE.fx, IMAGE.fy)) < chroma(before) / 3, {
-      timeout: 15_000,
-    })
+    .poll(
+      async () =>
+        brightness(await readPixel(page, PAPER.fx, PAPER.fy)) < brightness(paperBefore) / 2,
+      {
+        timeout: 15_000,
+      },
+    )
     .toBe(true);
 
   const after = await readPixel(page, IMAGE.fx, IMAGE.fy);
   const paper = await readPixel(page, PAPER.fx, PAPER.fy);
-  // The point of the whole exercise: the block came out grey *and stayed
-  // visible*. A copy that landed in the wrong place leaves bare paper here,
-  // which is exactly what a misread `drawImage` arity looks like.
-  expect(brightness(after) - brightness(paper)).toBeGreaterThan(12);
+  // The point of the whole exercise: the photograph is byte-for-byte the
+  // colour it was published in, not inverted with the paper under it. A
+  // misplaced copy would leave bare paper here instead.
+  expect(distance(after, before)).toBeLessThan(8);
+  expect(chroma(after)).toBeGreaterThan(40);
+  expect(brightness(after) - brightness(paper)).toBeGreaterThan(40);
 
-  // And the page around it is still drawn: a render that aborted part-way, or
-  // a copy that painted over everything, would leave no ink behind.
+  // And the page around it is still drawn: an aborted render would leave no
+  // light pixels at all.
   const ink = await page.evaluate(() => {
     const canvas = document.querySelector('[data-pdf-page="1"] canvas') as HTMLCanvasElement;
     const ctx = canvas.getContext("2d")!;

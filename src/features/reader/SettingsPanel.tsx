@@ -29,6 +29,7 @@ import {
   PAGE_NUMBER_POSITIONS,
   PAGE_NUMBER_SCOPES,
   PAGE_THEMES,
+  PDF_IMAGE_NIGHTS,
   PDF_NIGHTS,
   isPresetRulerColor,
   pageIsNight,
@@ -90,6 +91,10 @@ export function SettingsPanel({
   // choice rather than the app theme. Pinning the page to 夜间 therefore
   // edits the night paper, even in a light shell.
   const pageNight = pageIsNight(settings.pageTheme, appTheme === "dark");
+  // The PDF axis is independent of the page palette: a PDF pinned to 夜间 is
+  // re-inked even on a light surface, and 原色 leaves every pixel alone. The
+  // image row below exists only while that axis is actually dark.
+  const pdfNightOn = pageIsNight(settings.pdfNight, appTheme === "dark");
   const surfaceField = pageNight ? "nightSurface" : "surface";
   const activeSurface = pageNight ? settings.nightSurface : settings.surface;
   // Inverting a book's pictures is a night-page decision, and a surface is
@@ -634,30 +639,40 @@ export function SettingsPanel({
             {/* A PDF is a document: 跟随主题 (the default) gives it the colours
               it was published with in the day and the night palette at night,
               and 原色 / 夜间反色 pin either. Independent of the paper surface —
-              pinning 夜间 darkens a light page too. The second row asks about a
-              *picture*, so it only appears where a picture is being re-mapped:
-              跟随主题 in the day renders nothing to invert, and the row would be
-              a switch with no effect. */}
+              pinning 夜间 darkens a light page too. At night the page is
+              re-inked but small photographs keep their published colours: a
+              scan covering the page is re-inked with it, since its text is
+              part of that image and would otherwise stay black on dark paper. */}
             <div className="mt-2 flex flex-wrap gap-1.5">
               <Chips
                 options={PDF_NIGHTS}
                 value={settings.pdfNight}
                 onChange={(key) => update({ pdfNight: key })}
               />
-              {pageIsNight(settings.pdfNight, pageNight) && (
-                <Chips
-                  options={[
-                    { key: false, label: "图片保色" },
-                    { key: true, label: "图片反色" },
-                  ]}
-                  value={settings.pdfInvertImages}
-                  onChange={(value) => update({ pdfInvertImages: value })}
-                />
-              )}
             </div>
             <p className="text-text-3 mt-2 w-full text-[11px] leading-relaxed">
-              跟随主题：白天保持文件原色，切到夜间才反色。PDF 是文档，不因为外壳变暗就被重新上墨。
+              跟随主题：白天保持文件原色，夜间文字与纸底重新上墨，小图片保留原色；整页扫描图随纸底一起变暗。PDF
+              是文档，不因为外壳变暗就被重新上墨。
             </p>
+            {pdfNightOn && (
+              <div className="mt-3 w-full">
+                <p className="text-text-2 mb-1.5 text-[12px]">夜间图片</p>
+                <div className="flex flex-wrap gap-1.5">
+                  <Chips
+                    options={PDF_IMAGE_NIGHTS}
+                    value={settings.pdfImageNight}
+                    onChange={(key) => update({ pdfImageNight: key })}
+                  />
+                </div>
+                <p className="text-text-3 mt-2 w-full text-[11px] leading-relaxed">
+                  {settings.pdfImageNight === "photo"
+                    ? "照片保色：人像、彩色插图保持出版时的颜色，白底标题、气泡、线稿随夜间反色。"
+                    : settings.pdfImageNight === "keep"
+                      ? "全部保色：所有位图保持原样，包括整页扫描；白底标题、气泡、线稿在夜间会变回白底黑字方块。"
+                      : "全部反色：整页连同照片一起上墨，人像会变负片；适合扫描版或纯文字 PDF。"}
+                </p>
+              </div>
+            )}
           </div>
         </Group>
       </Section>

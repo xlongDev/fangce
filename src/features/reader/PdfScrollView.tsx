@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 
 import { cn } from "@/lib/cn";
 import { loadPageAspect } from "@/lib/pdf";
+import type { PdfImageNight } from "@/stores/reader";
 import type { Annotation } from "@/types/ipc";
 
 import { PdfPageView } from "./PdfPageView";
@@ -27,7 +28,7 @@ export function PdfScrollView({
   animated = false,
   nightFg,
   nightBg,
-  invertImages,
+  imageNight = "photo",
   annotationsByPage,
   ttsPage,
   ttsWash,
@@ -50,7 +51,8 @@ export function PdfScrollView({
   /** Night axis, forwarded to every page; null renders the document's own colours. */
   nightFg?: string | null;
   nightBg?: string | null;
-  invertImages?: boolean;
+  /** Which recorded rasters survive the night pass on every page. */
+  imageNight?: PdfImageNight;
   /** Saved annotations grouped by 0-based page. */
   annotationsByPage?: Map<number, Annotation[]>;
   /** The 0-based page the read-aloud voice is on, and its wash (sentence
@@ -156,7 +158,7 @@ export function PdfScrollView({
                 animated={animated}
                 nightFg={nightFg}
                 nightBg={nightBg}
-                invertImages={invertImages}
+                imageNight={imageNight}
                 annotations={annotationsByPage?.get(index)}
                 ttsWash={ttsPage === index ? ttsWash : null}
                 searchMarks={searchMarksByPage?.get(index)}

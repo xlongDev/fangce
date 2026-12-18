@@ -296,8 +296,9 @@ interface ReaderState {
   pdfFill: boolean;
   /**
    * PDF only: which axis the page renders on — 原色, the colours the file was
-   * published with, or the night palette (text and vectors re-mapped, and
-   * optionally the pictures with them).
+   * published with, or the night palette (the page re-inked while small
+   * photographs keep their colours; a scan covering the page is re-inked
+   * with it, its text living inside the image).
    *
    * Three states rather than a boolean, and the default is `follow`: a PDF is
    * a *document*, and a document is not supposed to be re-inked because the
@@ -309,12 +310,16 @@ interface ReaderState {
    * its own colours and 夜间 darkens it, and either can be pinned.
    */
   pdfNight: PdfNight;
+  /**
+   * PDF only, inside the night axis: which recorded rasters keep the colours
+   * they were published with. `photo` (the default) protects photographs and
+   * lets white-backed document rasters follow the night paper; `keep` restores
+   * every raster verbatim (white blocks included); `ink` re-inks the whole page
+   * with no restoration at all.
+   */
+  pdfImageNight: PdfImageNight;
   /** PDF only: gutter between the two pages of a spread, in px (0 = seamless). */
   pdfGap: number;
-  /** PDF only: invert images along with the text. Off keeps photographs in
-   *  their real colours; on rescues scanned books, whose pages are one bright
-   *  bitmap each and would otherwise glare on a dark surface. */
-  pdfInvertImages: boolean;
   /** Books (EPUB / Kindle / comics) on a night page: invert their pictures
    *  too. Off by default — the injected palette already darkens the paper,
    *  and an inverted photograph is a defect rather than a feature. On is for
@@ -418,6 +423,22 @@ export const PDF_NIGHTS: { key: PdfNight; label: string }[] = [
   { key: "follow", label: "跟随主题" },
   { key: "day", label: "原色" },
   { key: "night", label: "夜间反色" },
+];
+
+/**
+ * PDF only: what happens to a recorded raster while the page is re-inked.
+ * `photo` is the shipped answer and protects people, not paper; `keep` is the
+ * deterministic "leave every picture alone" the reader can ask for, at the
+ * price of white document blocks; `ink` is for scanned pages whose text lives
+ * inside the bitmap.
+ */
+export type PdfImageNight = "photo" | "keep" | "ink";
+
+/** Chip labels for the PDF 夜间图片 row, in display order. */
+export const PDF_IMAGE_NIGHTS: { key: PdfImageNight; label: string }[] = [
+  { key: "photo", label: "照片保色" },
+  { key: "keep", label: "全部保色" },
+  { key: "ink", label: "全部反色" },
 ];
 
 /** The same three keys as a lookup, for the migration: what it accepts is
@@ -630,8 +651,8 @@ export const DEFAULT_READER_SETTINGS = {
   pageTheme: null,
   pdfFill: true,
   pdfNight: "follow",
+  pdfImageNight: "photo",
   pdfGap: 0,
-  pdfInvertImages: false,
   invertBookImages: false,
   searchMark: true,
   searchMarkStyle: "outline",

@@ -3,6 +3,7 @@ import type { PDFDocumentProxy, PDFPageProxy } from "pdfjs-dist";
 
 import { cn } from "@/lib/cn";
 import { loadDoc } from "@/lib/pdf";
+import type { PdfImageNight } from "@/stores/reader";
 import { useScanPages } from "@/stores/scanPages";
 import type { Annotation } from "@/types/ipc";
 
@@ -15,7 +16,7 @@ import {
   rasterKeyOf,
   takeRaster,
 } from "./pdfCanvas";
-import { installNightContext } from "./pdfNightContext";
+import { imageRectsForMode, pageColorMatrix, remapBitmap } from "./pdfNightFilter";
 import {
   clearPageHighlights,
   clearPageSearchHits,
@@ -81,7 +82,7 @@ export function PdfPageView({
   animated = false,
   nightFg,
   nightBg,
-  invertImages = false,
+  imageNight = "photo",
   annotations = EMPTY,
   ttsWash = null,
   searchMarks = EMPTY_MARKS,
@@ -103,10 +104,10 @@ export function PdfPageView({
    *  colours. Plain strings, never an object: an object here would give the
    *  render effect a new dependency identity every render. */
   nightFg?: string | null;
-  /** Dark end of the night axis. Doubles as the canvas ground colour. */
+  /** Dark end of the night axis. */
   nightBg?: string | null;
-  /** Invert images too, for scanned PDFs that are one bright bitmap per page. */
-  invertImages?: boolean;
+  /** What to do with recorded rasters while re-inking the page. */
+  imageNight?: PdfImageNight;
   /** This page's saved annotations; painted onto the text layer. */
   annotations?: Annotation[];
   /** Read-aloud wash: the sentence being spoken plus the span inside it to
@@ -193,7 +194,7 @@ export function PdfPageView({
         dpr,
         nightFg,
         nightBg,
-        invertImages,
+        imageNight,
       });
 
     /** Paints a finished bitmap into the visible canvas and sizes the box it
@@ -255,36 +256,39 @@ export function PdfPageView({
       const bitmap = document.createElement("canvas");
       bitmap.width = Math.floor(viewport.width);
       bitmap.height = Math.floor(viewport.height);
-      // The night wrapper goes on the raster's own canvas, never the visible
-      // one: pdf.js v6 discards a handed-in `canvasContext` as soon as
-      // `canvas` is set and calls `getContext("2d")` on that element itself,
-      // so the element is the only hook that survives into the render.
-      // Installing it before the context is fetched means both routes hand
-      // pdf.js the wrapped one. Still per-canvas, so the shelf's cover
-      // renderer in lib/pdf.ts keeps the document's real colours.
-      const restore =
-        nightFg && nightBg ? installNightContext(bitmap, nightFg, nightBg, invertImages) : null;
-      const context = bitmap.getContext("2d");
-      if (!context) {
-        restore?.();
-        return null;
-      }
+      const context = bitmap.getContext("2d", { alpha: false });
+      if (!context) return null;
       // Whatever this slot was rendering is superseded the moment a new one
       // starts — two renders of the same page only make each other slower.
       slot.task?.cancel();
-      // `background` is the paper the page is painted on; without it pdf.js
-      // defaults to white and the whole page glares.
+      // pdf.js paints its own white paper. The night axis is applied to the
+      // finished bitmap, so photographs, vector text, the turn snapshot and
+      // the WebGL curl all read the same colours. Handing pdf.js a dark
+      // `background` instead would make the matrix treat it as dark ink and
+      // turn the paper light again.
+      // `recordImages` gives us the raster images' boxes in normalised page
+      // coordinates. pdf.js caches them on the page after the first render,
+      // so later renders of the same page (zoom, theme flip) still see them
+      // even though the task itself no longer reports them. On the dark axis
+      // those boxes are the photographs we put back after re-inking;
+      // video masks are never recorded here, so they keep following the ink.
+      // `imageNight` decides which of those boxes are restored at all.
       const task = page.render({
         canvas: bitmap,
         canvasContext: context,
         viewport,
-        ...(nightBg ? { background: nightBg } : {}),
+        recordImages: true,
       });
       slot.task = task;
       try {
         await task.promise;
+        const matrix = nightFg && nightBg ? pageColorMatrix(nightFg, nightBg) : null;
+        if (matrix) {
+          const coords = task.imageCoordinates ?? page.imageCoordinates;
+          const rects = imageRectsForMode(imageNight, coords, bitmap.width, bitmap.height);
+          remapBitmap(bitmap, matrix, rects, imageNight);
+        }
       } finally {
-        restore?.();
         if (slot.task === task) slot.task = null;
       }
       // The page at zoom 1. `blit` scales it by the zoom for the box it is
@@ -334,7 +338,7 @@ export function PdfPageView({
       // a turn — or a zoom, or a theme flip — keeps it on screen until the new
       // bitmap is ready; announcing a load would blank the page the reader is
       // looking at, which is the flash this exists to avoid.
-      const signature = `${pageNumber}|${fit}|${nightFg}|${nightBg}|${invertImages}`;
+      const signature = `${pageNumber}|${fit}|${nightFg}|${nightBg}|${imageNight}`;
       if (paintedRef.current === "") setState("loading");
       setTextReady(false);
       // Cleared until this render lands, so the attribute always describes the
@@ -482,7 +486,7 @@ export function PdfPageView({
         washPainted.current = false;
       }
     };
-  }, [bookId, pageNumber, prefetchPage, fit, nightFg, nightBg, invertImages, report]);
+  }, [bookId, pageNumber, prefetchPage, fit, nightFg, nightBg, imageNight, report]);
 
   // Paint this page's saved annotations onto its text layer whenever either
   // side changes. `annotations` must arrive reference-stable (the parent
@@ -575,13 +579,16 @@ export function PdfPageView({
   const shown = base ? displaySize(base, zoom) : null;
 
   return (
-    <div ref={wrapRef} data-pdf-page={pageNumber} className="relative h-full w-full">
+    <div ref={wrapRef} data-pdf-page={pageNumber} className="relative flex h-full w-full">
       {/* Canvas and text layer share one centred box so the layer always sits
-          exactly on the page, whatever the wrapper's width. The layer scales
+          exactly on the page, whatever the wrapper's size. `m-auto` centres both
+          axes when the fitted page is smaller than the slot; when zoom makes it
+          larger the auto margins collapse to zero, so the top stays reachable
+          instead of overflowing above the scroll container. The layer scales
           with `zoom` via transform: rebuilding it per pinch frame would
           thrash, and a transformed layer stays selectable and hittable. */}
       <div
-        className="relative mx-auto"
+        className="relative m-auto"
         style={shown ? { width: `${shown.w}px`, height: `${shown.h}px` } : undefined}
       >
         <canvas

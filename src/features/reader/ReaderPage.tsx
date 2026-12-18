@@ -336,8 +336,8 @@ export function ReaderView({
     pageIndicatorAutoHide,
     pdfFill,
     pdfNight: pdfNightAxis,
+    pdfImageNight,
     pdfGap,
-    pdfInvertImages,
     invertBookImages,
   } = settings;
   const speechRate = settings.speechRate;
@@ -2659,7 +2659,7 @@ export function ReaderView({
               zoom: pdfZoom,
               animated: pdfZoomAnimated,
               night: pdfNight,
-              invertImages: pdfInvertImages,
+              imageNight: pdfImageNight,
               annotationsByPage,
               wash: readAloud.pdfWash,
               searchMarks: pdfSearchMarksByPage.get(chapterIdx) ?? NO_PDF_MARKS,
