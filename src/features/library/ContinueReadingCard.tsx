@@ -2,6 +2,8 @@ import { useRef } from "react";
 import { motion } from "motion/react";
 import { BookOpen, CaretRight, Sun } from "@phosphor-icons/react";
 
+import { cn } from "@/lib/cn";
+import { useLandingBox } from "@/hooks/useLandingBox";
 import { useMotion } from "@/lib/motion";
 import { displayTitle } from "@/lib/title";
 import { boxOf, useBookHandoff } from "@/stores/book-handoff";
@@ -20,11 +22,17 @@ export function ContinueReadingCard({
   onOpen,
 }: {
   book: BookSummary | undefined;
-  onOpen: (book: BookSummary) => void;
+  onOpen: (book: BookSummary, origin?: "tile" | "continue") => void;
 }) {
   const m = useMotion();
   const beginHandoff = useBookHandoff((s) => s.begin);
   const coverRef = useRef<HTMLSpanElement>(null);
+  // The cover that flew out of here is the one that flies back: the grid also
+  // has a tile for this book, but the flight belongs to the card that was
+  // clicked. Hide ours while that flight owns the book, then show it again the
+  // moment the flight hands over, as the tile and the reader header do.
+  const flying = useBookHandoff((s) => s.id === book?.id && s.origin === "continue");
+  useLandingBox(book?.id ?? "", coverRef, "shelf", undefined, "continue");
 
   if (!book) {
     return (
@@ -52,9 +60,10 @@ export function ContinueReadingCard({
             coverUrl: book.coverUrl ?? null,
             from: boxOf(cover),
             side: "shelf",
+            origin: "continue",
           });
         }
-        onOpen(book);
+        onOpen(book, "continue");
       }}
       whileTap={m.reduce ? undefined : { scale: 0.995 }}
       transition={m.tap}
@@ -78,7 +87,11 @@ export function ContinueReadingCard({
           rounder corner here is a cover that changes shape on the way in. */}
       <span
         ref={coverRef}
-        className="relative z-10 block h-16 w-12 shrink-0 overflow-hidden rounded-[6px] transition-[translate,box-shadow] duration-350 ease-[cubic-bezier(0.33,1,0.68,1)] group-hover:-translate-y-1 group-hover:shadow-[var(--shadow-cover-lift)] motion-reduce:transition-none motion-reduce:group-hover:translate-y-0"
+        data-continue-cover
+        className={cn(
+          "relative z-10 block h-16 w-12 shrink-0 overflow-hidden rounded-[6px] transition-[translate,box-shadow] duration-350 ease-[cubic-bezier(0.33,1,0.68,1)] group-hover:-translate-y-1 group-hover:shadow-[var(--shadow-cover-lift)] motion-reduce:transition-none motion-reduce:group-hover:translate-y-0",
+          flying && "opacity-0",
+        )}
       >
         {book.coverUrl ? (
           <img

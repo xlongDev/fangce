@@ -1,5 +1,17 @@
 import { create } from "zustand";
 
+/**
+ * Which cover on the shelf started the flight.
+ *
+ * The shelf shows the same book twice: the 续读 card above the grid and its
+ * tile in the grid. Both register as landing pads on the way back, so the
+ * flight has to remember which one it left from — otherwise the two pads race
+ * to write `to` and the cover can land on a card the reader never touched.
+ * `null` means the flight came from elsewhere (笔记, a command), where no
+ * particular shelf cover owns it.
+ */
+export type CoverOrigin = "tile" | "continue" | null;
+
 /** A viewport-space box, the space a `fixed` overlay lives in. */
 export interface CoverBox {
   x: number;
@@ -53,6 +65,10 @@ interface Handoff {
    * — without it they both track and write a box every frame.
    */
   side: "shelf" | "reader" | null;
+  /** Which shelf cover the journey started from, carried across the reader. */
+  origin: CoverOrigin;
+  /** Incremented on every `begin`, so each trip gets a fresh `Flight`. */
+  seq: number;
   /** Where it left from — the shelf tile the reader clicked. */
   from: CoverBox | null;
   /** Where it should land — registered by the far end's cover. */
@@ -67,6 +83,7 @@ interface Handoff {
     coverUrl: string | null;
     from: CoverBox;
     side: "shelf" | "reader";
+    origin?: CoverOrigin;
   }) => void;
   land: (id: string, to: CoverBox) => void;
   markLaunched: () => void;
@@ -96,10 +113,22 @@ export const useBookHandoff = create<Handoff>((set) => ({
   from: null,
   to: null,
   side: null,
+  origin: null,
+  seq: 0,
   launched: false,
-  begin: ({ id, coverUrl, from, side }) =>
-    set({ id, coverUrl, from, side, to: null, launched: false }),
+  begin: ({ id, coverUrl, from, side, origin = null }) =>
+    set((state) => ({
+      id,
+      coverUrl,
+      from,
+      side,
+      origin,
+      to: null,
+      seq: state.seq + 1,
+      launched: false,
+    })),
   land: (id, to) => set((state) => (state.id === id ? { ...state, to } : state)),
   markLaunched: () => set((state) => (state.launched ? state : { ...state, launched: true })),
-  end: () => set((state) => (state.id === null ? state : { id: null, to: null, side: null })),
+  end: () =>
+    set((state) => (state.id === null ? state : { id: null, to: null, side: null, origin: null })),
 }));

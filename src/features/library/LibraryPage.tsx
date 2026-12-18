@@ -214,10 +214,14 @@ export function LibraryPage({ filter }: { filter: LibraryFilter }) {
    *  this cannot be reached from the grid — it is the guard for the one path
    *  that could: a card that was already mounted when the shelf changed. */
   const openBook = useCallback(
-    (target: BookSummary) => {
+    (target: BookSummary, origin?: "tile" | "continue") => {
       if (trashed) return;
       remember();
-      navigate(`/reader?book=${target.id}`);
+      // The way home is carried on the navigation, not on the flight store:
+      // that store is cleared when the flight into the reader ends, long
+      // before the reader is left. Two covers can show this book (the tile and
+      // the 续读 card) and only the one clicked gets to claim the return.
+      navigate(`/reader?book=${target.id}`, { state: { coverOrigin: origin ?? null } });
     },
     [navigate, remember, trashed],
   );

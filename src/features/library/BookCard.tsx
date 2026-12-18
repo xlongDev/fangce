@@ -42,7 +42,7 @@ interface BookCardProps {
    * books carry labels at all (see `LibraryPage`).
    */
   reserveTags?: boolean;
-  onOpen: (book: BookSummary) => void;
+  onOpen: (book: BookSummary, origin?: "tile" | "continue") => void;
   onToggleFavorite: (book: BookSummary) => void;
   onAskDelete: (book: BookSummary) => void;
   onAskExport: (book: BookSummary) => void;
@@ -167,9 +167,10 @@ export function BookCard({
         coverUrl: book.coverUrl ?? null,
         from: boxOf(cover),
         side: "shelf",
+        origin: "tile",
       });
     }
-    onOpen(book);
+    onOpen(book, "tile");
   };
 
   /**
@@ -242,7 +243,7 @@ export function BookCard({
   // Tracked rather than taken once: the shelf is still rising out of its own
   // entrance when the flight arrives, and a box captured then is ten pixels
   // below where the tile settles — the cover would hop into place at the end.
-  useLandingBox(book.id, coverRef, "shelf", onShelf);
+  useLandingBox(book.id, coverRef, "shelf", onShelf, "tile");
 
   return (
     // layout: shared-layout FLIP, so resorting or filtering the shelf glides

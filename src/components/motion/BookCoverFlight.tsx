@@ -27,6 +27,7 @@ export function BookCoverFlight({ pathname }: { pathname: string }) {
   const coverUrl = useBookHandoff((s) => s.coverUrl);
   const from = useBookHandoff((s) => s.from);
   const to = useBookHandoff((s) => s.to);
+  const seq = useBookHandoff((s) => s.seq);
   const end = useBookHandoff((s) => s.end);
   // Which route has to be on screen before the flight's patience clock starts.
   // The handoff is begun in the click handler, *before* navigation; counting the
@@ -47,10 +48,22 @@ export function BookCoverFlight({ pathname }: { pathname: string }) {
 
   if (grounded || id === null) return null;
 
-  // A fresh mount per flight, keyed by book: the launcher inside has to start
-  // from "not launched" every time, and this component itself stays mounted
-  // for the life of the app.
-  return <Flight key={id} coverUrl={coverUrl} from={from} to={to} onDone={end} arrived={arrived} />;
+  // A fresh mount per flight: the launcher inside has to start from "not
+  // launched" every time, and this component itself stays mounted for the life
+  // of the app. The book alone is not enough of a key — a quick return can
+  // begin the homeward flight before the inward one has ended, reusing both
+  // the id and the mounted `Flight` with its `launched` state already true.
+  return (
+    <Flight
+      key={seq}
+      coverUrl={coverUrl}
+      from={from}
+      to={to}
+      onDone={end}
+      arrived={arrived}
+      side={side}
+    />
+  );
 }
 
 /**
@@ -87,12 +100,14 @@ function Flight({
   to,
   onDone,
   arrived,
+  side,
 }: {
   coverUrl: string | null;
   from: CoverBox;
   to: CoverBox | null;
   onDone: () => void;
   arrived: boolean;
+  side: "shelf" | "reader" | null;
 }) {
   /**
    * The frame this layer starts moving is the last frame the pad may aim at it.
@@ -221,6 +236,7 @@ function Flight({
   return (
     <div
       data-cover-flight
+      data-flight-side={side}
       // Which of the three states this flight is in, and the only one of them
       // an observer can see: this layer mounts *before* it has anywhere to
       // land, so "the element exists" is not "the flight has left". Written on

@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 import { useRef } from "react";
 import { render } from "@testing-library/react";
 
-import { useBookHandoff, type CoverBox } from "@/stores/book-handoff";
+import { useBookHandoff, type CoverBox, type CoverOrigin } from "@/stores/book-handoff";
 import { useLandingBox } from "./useLandingBox";
 
 /**
@@ -15,9 +15,15 @@ import { useLandingBox } from "./useLandingBox";
  * the transition's clock on every frame, which is the cover chasing a scrolled
  * tile up out of the shelf. The line between the two is `launched`.
  */
-function Probe({ visible }: { visible?: (box: Omit<CoverBox, "radius">) => boolean }) {
+function Probe({
+  visible,
+  origin,
+}: {
+  visible?: (box: Omit<CoverBox, "radius">) => boolean;
+  origin?: Exclude<CoverOrigin, null>;
+}) {
   const ref = useRef<HTMLDivElement>(null);
-  useLandingBox("b1", ref, "shelf", visible);
+  useLandingBox("b1", ref, "shelf", visible, origin);
   return <div ref={ref} data-probe />;
 }
 
@@ -50,6 +56,7 @@ function flightInTheAir(land: (id: string, to: CoverBox) => void) {
     from: null,
     to: null,
     side: "reader",
+    origin: null,
     launched: false,
     land,
   });
@@ -116,6 +123,27 @@ describe("useLandingBox", () => {
 
     await new Promise((resolve) => setTimeout(resolve, 150));
     expect(land).not.toHaveBeenCalled();
+  });
+
+  it("leaves a flight from the 续读 card to the card, not the grid tile", async () => {
+    const land = vi.fn<(id: string, to: CoverBox) => void>();
+    flightInTheAir(land);
+    useBookHandoff.setState({ origin: "continue" });
+    const { container } = render(<Probe origin="tile" />);
+    rects(container, () => 100);
+
+    await new Promise((resolve) => setTimeout(resolve, 150));
+    expect(land, "the shelf tile must not steal another cover's flight").not.toHaveBeenCalled();
+  });
+
+  it("claims a flight from the 续读 card on the card itself", async () => {
+    const land = vi.fn<(id: string, to: CoverBox) => void>();
+    flightInTheAir(land);
+    useBookHandoff.setState({ origin: "continue" });
+    const { container } = render(<Probe origin="continue" />);
+    rects(container, () => 100);
+
+    await vi.waitFor(() => expect(land).toHaveBeenCalled());
   });
 
   it("stays off a pad in a hidden layer", async () => {

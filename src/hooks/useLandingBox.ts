@@ -1,6 +1,6 @@
 import { useEffect, type RefObject } from "react";
 
-import { rectOf, useBookHandoff, type CoverBox } from "@/stores/book-handoff";
+import { rectOf, useBookHandoff, type CoverBox, type CoverOrigin } from "@/stores/book-handoff";
 
 /**
  * Keeps a flight's aim on the destination until the flight leaves.
@@ -43,11 +43,22 @@ export function useLandingBox(
   ref: RefObject<HTMLElement | null>,
   side: "shelf" | "reader",
   visible?: (box: Omit<CoverBox, "radius">) => boolean,
+  origin?: Exclude<CoverOrigin, null>,
 ) {
   const land = useBookHandoff((s) => s.land);
   // Only the receiving end reports: the end a flight is leaving from is not a
   // landing pad, and two writers would aim the same transition at two places.
-  const landing = useBookHandoff((s) => s.id === id && s.side !== side);
+  // The shelf has two covers for one book (续读 card and grid tile); `origin`
+  // lets only the one the reader was opened from claim the flight home. A
+  // flight from elsewhere (`null`) has no cover to prefer, so any pad may take
+  // it — that is how 笔记 and the command palette keep their flights.
+  const wanted = origin ?? null;
+  const landing = useBookHandoff(
+    (s) =>
+      s.id === id &&
+      s.side !== side &&
+      (side !== "shelf" || s.origin === null || s.origin === wanted),
+  );
   const launched = useBookHandoff((s) => s.launched);
 
   useEffect(() => {

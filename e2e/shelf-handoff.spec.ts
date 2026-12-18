@@ -376,3 +376,82 @@ test("scrolling the shelf mid-flight hands the cover straight back", async ({ pa
   // own cover has finished fading back up.
   await expect(page.locator("[data-book-cover]").first()).toHaveCSS("opacity", "1");
 });
+
+/**
+ * The 续读 card is also a cover that can open a book — and, unlike a tile, it
+ * sits above the grid where it is always on screen. It used to start the flight
+ * but never register a landing: returning from the reader left `to` empty, so
+ * the cover lifted and dissolved over the page header instead of coming home.
+ */
+test("a book opened from 继续阅读 flies back to that card's cover", async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 480 });
+  await page.goto("/?demo=1");
+
+  const cover = page.locator("[data-continue-cover]");
+  await expect(cover).toBeVisible();
+
+  // Read the decision on the commit that makes it. A sampled rect of a flying
+  // cover needs frames, and a slow runner gives one every 200ms.
+  await page.evaluate(() => {
+    const w = window as unknown as {
+      phases?: string[];
+      aim?: { x: number; y: number; cardX: number; cardY: number };
+    };
+    w.phases = [];
+    w.aim = undefined;
+    const record = () => {
+      const flight = document.querySelector("[data-cover-flight]");
+      // The inward flight is also in the air here: a quick turn-back overlaps
+      // the two, and only the homeward one lands on the 续读 card.
+      if (flight?.getAttribute("data-flight-side") !== "reader") return;
+      const phase = flight.getAttribute("data-flight-phase");
+      if (!phase) return;
+      const seen = w.phases!;
+      if (seen[seen.length - 1] !== phase) seen.push(phase);
+      if (phase === "landing" && !w.aim) {
+        const card = document.querySelector("[data-continue-cover]")!.getBoundingClientRect();
+        w.aim = {
+          x: Number(flight!.getAttribute("data-flight-landing-x")),
+          y: Number(flight!.getAttribute("data-flight-landing-y")),
+          cardX: card.left,
+          cardY: card.top,
+        };
+      }
+    };
+    new MutationObserver(record).observe(document.body, {
+      childList: true,
+      subtree: true,
+      attributes: true,
+      attributeFilter: ["data-flight-phase", "data-flight-landing-x", "data-flight-landing-y"],
+    });
+    record();
+  });
+
+  await cover.click();
+  await expect(page.locator("[data-reader-title]")).toBeVisible();
+  // Turn straight back, before the inward flight has finished: it used to
+  // reuse the same mounted `Flight` and flip straight to its dissolve state.
+  await page.getByRole("button", { name: "返回书库" }).first().click();
+  await expect(page.locator("[data-shelf-scroller]")).toBeVisible();
+
+  await expect
+    .poll(() => page.evaluate(() => (window as unknown as { phases?: string[] }).phases ?? []), {
+      timeout: 2_000,
+    })
+    .toContain("landing");
+  const phases = await page.evaluate(
+    () => (window as unknown as { phases?: string[] }).phases ?? [],
+  );
+  expect(phases, "a dissolve is the bug this test catches").not.toContain("dissolving");
+
+  const aim = await page.evaluate(
+    () =>
+      (window as unknown as { aim?: { x: number; y: number; cardX: number; cardY: number } }).aim,
+  );
+  expect(aim, "a landing was aimed").toBeDefined();
+  // The card's cover, not the grid tile for the same book: a tile that happens
+  // to be on screen used to write `to` instead, sending the cover elsewhere.
+  expect(Math.abs(aim!.x - aim!.cardX), "aimed at the card, x").toBeLessThan(4);
+  expect(Math.abs(aim!.y - aim!.cardY), "aimed at the card, y").toBeLessThan(4);
+  await expect(cover).toHaveCSS("opacity", "1");
+});

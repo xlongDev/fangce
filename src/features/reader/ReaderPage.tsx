@@ -10,7 +10,7 @@ import {
   type CSSProperties,
 } from "react";
 import { createPortal } from "react-dom";
-import { useSearchParams } from "react-router-dom";
+import { useLocation, useSearchParams } from "react-router-dom";
 import { CaretLeft, CaretRight } from "@phosphor-icons/react";
 import { AnimatePresence, useReducedMotion } from "motion/react";
 
@@ -2271,9 +2271,23 @@ export function ReaderView({
   // the handoff instead of running it, so the shelf tile is never left blank.
   const coverBoxRef = useRef<HTMLSpanElement>(null);
   const beginHandoff = useBookHandoff((s) => s.begin);
+  const location = useLocation();
+  const coverOrigin = (location.state as { coverOrigin?: "tile" | "continue" } | null)?.coverOrigin;
   const leaveReader = () => {
     const cover = reduce ? null : coverBoxRef.current;
-    if (cover) beginHandoff({ id: bookId, coverUrl, from: boxOf(cover), side: "reader" });
+    if (cover) {
+      // Carried on the navigation, not on the flight store: that store is
+      // cleared when the inward flight lands, long before the reader is left.
+      // The cover lands back on the card it left from, not the shelf's other
+      // tile for the same book.
+      beginHandoff({
+        id: bookId,
+        coverUrl,
+        from: boxOf(cover),
+        side: "reader",
+        origin: coverOrigin ?? null,
+      });
+    }
     onBack();
   };
   // foliate sections replace the imported chapter list while reading, but only
