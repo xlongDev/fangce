@@ -256,6 +256,11 @@ export function cancelPdfTurn(host: HTMLElement | null): void {
  * `host` is the reading viewport, but the overlay is clipped to the book's own
  * box: one page in 单页, the pair's union in 双页. The sheet turns inside that
  * box, not across the reader's margins.
+ *
+ * `pagesPerTurn` is the step the reader actually takes. A one-page turn in a
+ * spread only swaps its outer canvas; a whole-spread turn swaps both. The
+ * snapshot covers the whole box either way — it hides whichever canvas is
+ * about to change — but the travel and the live Push must match the step.
  */
 export function snapshotPdfTurn(
   host: HTMLElement | null,
@@ -263,6 +268,7 @@ export function snapshotPdfTurn(
   mode: PageTransition,
   /** `null` while the motion preference is undetermined; treated as motion. */
   reduced: boolean | null,
+  pagesPerTurn: 1 | 2,
 ): CurlTurn | null {
   if (!host || reduced || mode === "none") return null;
   // A held arrow key turns faster than the animation lasts, and two overlays
@@ -325,21 +331,22 @@ export function snapshotPdfTurn(
   };
   if (sheetBox.w < 1 || sheetBox.h < 1) return null;
 
-  // A spread turns one page, not both: the outer sheet crosses the spine and
-  // becomes the next spread's inner page. The snapshot still covers the whole
-  // book box, so the inner page changing underneath stays hidden; the travel
-  // is one page's *pitch* — its width plus the gutter to its neighbour. Using
-  // the bare width lands the outgoing sheet one gutter short of where the live
-  // page rests, so the frame the snapshot is dropped snaps sideways by that
-  // gutter: a visible flash on the backward turn, where the two slices show
-  // different pages. Without this, two sheets also meet at the spine and the
-  // turn reads as two pages shoving past each other.
+  // The travel is the step's own width. A one-page turn in a spread moves the
+  // outer sheet onto the inner page's seat: one page's *pitch* — its width plus
+  // the gutter. Using the bare width lands the outgoing sheet one gutter short
+  // of where the live page rests, so the frame the snapshot is dropped snaps
+  // sideways by that gutter. A whole-spread turn replaces both canvases, so it
+  // travels the full book box instead; a page's pitch would leave the pair a
+  // half-sheet out of place. Curl and fold always bend the whole box either
+  // way.
   const pitch = shots.length > 1 ? shots[1]!.shot.x - shots[0]!.shot.x : sheetBox.w;
+  const travel = pagesPerTurn === 2 ? sheetBox.w : pitch;
   // Curl and fold bend the *whole* book box: one page wide in 单页, a spread's
   // union in 双页. Their fixed per-page time would make the spread travel
   // twice as far in the same 500 ms — the speed difference the reader sees.
-  // Scaling by sheet/pitch keeps the paper's surface speed equal. Pan and
-  // slide already travel one pitch, so they keep their own 380 ms.
+  // Scaling by sheet/pitch keeps the paper's surface speed equal, whichever
+  // step the reader took. Pan and slide keep their own 380 ms; their distance
+  // comes from `travel` above.
   const verticalMs = verticalTurnMs(sheetBox.w, pitch || sheetBox.w);
 
   // "仿真" bends the sheet on the GPU. Where WebGL is refused — a headless
@@ -374,7 +381,7 @@ export function snapshotPdfTurn(
     }
   }
 
-  const turn = pdfTurn(mode, dir, pitch);
+  const turn = pdfTurn(mode, dir, travel);
   if (!turn) return null;
   // The flat fold falls through here when WebGL is refused. It bends the same
   // whole book box as the curl, so it scales the same way; the wall-clock
@@ -451,22 +458,23 @@ export function snapshotPdfTurn(
   animation.addEventListener("finish", drop);
   animation.addEventListener("cancel", drop);
   if (turn.push) {
-    // readest PagePushRenderer: the live page starts one book width away on
-    // the incoming side and travels to rest with the sheet. Its own clip has
-    // to travel *with* it — in local coordinates — so the strip is revealed
-    // only where it overlaps the book box. Without it the page keeps running
-    // into the reader's margin, which is the edge the reader sees it enter
-    // from. The same formula covers one page and both halves of a spread:
-    // `offset` is where this canvas sits inside the sheet.
-    const from = dir === 1 ? pitch : -pitch;
+    // readest PagePushRenderer: the live page(s) start one step away on the
+    // incoming side and travel to rest with the sheet. Their clips travel
+    // *with* them — in local coordinates — so each strip is revealed only
+    // where it overlaps the book box. Without that the page keeps running
+    // into the reader's margin, which is the edge it enters from. The same
+    // formula covers one page and both halves of a spread: `offset` is where
+    // this canvas sits inside the sheet.
+    const from = dir === 1 ? travel : -travel;
     const lives: Animation[] = [];
     const canvases = Array.from(host.querySelectorAll<HTMLCanvasElement>("[data-pdf-page] canvas"));
-    // A spread has two live canvases, but only the outer page turns: it comes
-    // to rest where the inner page sat, and the inner page switches behind the
-    // snapshot. Animating both is what made a spread look like two sheets
-    // shoving past each other. Canvases are in left-to-right page order.
+    // A whole-spread turn changes both live canvases, so both travel as one
+    // strip. A one-page turn in a spread changes only the outer page: it comes
+    // to rest where the inner page sat, while the inner page switches behind
+    // the snapshot. Canvases are in left-to-right page order.
     const outer = dir === 1 ? canvases.at(-1) : canvases[0];
-    for (const src of outer ? [outer] : []) {
+    const turning = pagesPerTurn === 2 ? canvases : outer ? [outer] : [];
+    for (const src of turning) {
       if (src.width === 0 || src.height === 0) continue;
       const srcBox = src.getBoundingClientRect();
       const offset = srcBox.left - hostBox.left - sheetBox.x;

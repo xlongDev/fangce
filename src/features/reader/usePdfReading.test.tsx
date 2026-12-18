@@ -15,8 +15,8 @@ import type { ChapterMeta } from "@/types/ipc";
  * fail silently: a slot height of 0 puts the book back on its first page with
  * nothing on screen to say so, a suppress notice consumed twice re-applies
  * fraction 0 over a jump that already landed, and a turn at either end that
- * animates the page it never leaves. A spread turns one page at a time, like a
- * book: the outer page crosses to the inner side of the next spread.
+ * animates the page it never leaves. A spread turns both of its pages; an odd
+ * book's last page still gets its own view before the turn becomes a no-op.
  */
 
 const CHAPTERS: ChapterMeta[] = [
@@ -118,7 +118,7 @@ describe("usePdfReading", () => {
     expect(el.scrollTop).toBe(1000);
   });
 
-  it("turns one page at a time in both the single and spread layouts", () => {
+  it("turns one page in 单页 and the whole pair in 双页", () => {
     const goTo = vi.fn();
     const single = renderReading({ layoutModeRef: layout("single") }).result.current;
     single.turn({
@@ -137,16 +137,17 @@ describe("usePdfReading", () => {
     spread.turn({
       dir: -1,
       scrub: false,
-      chapterIdx: 3,
+      chapterIdx: 2,
       chapterCount: CHAPTERS.length,
       revert: () => {},
       goTo,
       pageTransition: "none",
       reduce: null,
     });
-    // A spread turns its outer page, not both halves: page 4's left neighbour
-    // becomes page 3's right neighbour, so the turn lands on page 3.
-    expect(goTo).toHaveBeenLastCalledWith(2);
+    // [3,4] → [1,2]: the button promises the next *spread*, not the next
+    // sheet crossing the spine. One page per turn left the reader seeing the
+    // old right-hand page on the left, which reads as a half-finished turn.
+    expect(goTo).toHaveBeenLastCalledWith(0);
   });
 
   it("refuses a turn past either end without animating the page it stays on", () => {
@@ -171,21 +172,28 @@ describe("usePdfReading", () => {
     }
     expect(goTo).not.toHaveBeenCalled();
 
-    // The spread steps one page too: its last page has no next page to arrive
-    // at, even though the screen still shows a pair.
     const spread = renderReading({ layoutModeRef: layout("double") }).result.current;
-    expect(
+    const spreadTurn = (dir: 1 | -1, chapterIdx: number) =>
       spread.turn({
-        dir: 1,
+        dir,
         scrub: false,
-        chapterIdx: CHAPTERS.length - 1,
+        chapterIdx,
         chapterCount: CHAPTERS.length,
         revert: () => {},
         goTo,
         pageTransition: "pan",
         reduce: null,
-      }),
-    ).toBeNull();
+      });
+
+    // The last full spread still has a final page to reveal on its own.
+    spreadTurn(1, 2);
+    expect(goTo).toHaveBeenLastCalledWith(3);
+    goTo.mockClear();
+
+    // From there, and before the first page, there is nowhere left to arrive:
+    // clamping must not animate the page the reader is already on.
+    expect(spreadTurn(1, CHAPTERS.length - 1)).toBeNull();
+    expect(spreadTurn(-1, 0)).toBeNull();
     expect(goTo).not.toHaveBeenCalled();
   });
 

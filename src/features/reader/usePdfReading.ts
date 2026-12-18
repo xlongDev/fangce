@@ -223,29 +223,30 @@ export function usePdfReading({
 
   const turn = useCallback<PdfReading["turn"]>(
     ({ dir, scrub, chapterIdx, chapterCount, revert, goTo, pageTransition, reduce }) => {
-      // One page per turn in both layouts. A spread shows two pages, but it
-      // turns like a book: the outer page crosses the spine and becomes the
-      // next spread's inner page. Stepping two used to shove both halves at
-      // once, which read as two sheets sliding past each other rather than a
-      // page being turned (see `pdfTurn.ts` for the travel and the outer page).
+      // A paged layout turns the pages it shows: one in 单页, the whole pair in
+      // 双页. The reader's "下一页" button and the arrow keys promise the next
+      // *spread*, not the next sheet crossing the spine — a one-page step here
+      // gave [42,43] → [43,44], which reads as a page that did not finish
+      // turning. Scroll layout has no spread and keeps the one-page step.
       //
       // The page being left has to be copied out before the step: it lives in
       // the canvas pdf.js is about to redraw, so once the number changes there
-      // is nothing left to animate. The copy rides over the incoming page
-      // until the turn is done. Scroll layout skips it — there the step is a
-      // scroll through a continuous strip.
-      const step = 1;
-      // `goTo` clamps the index, so a turn past the last page (or before the
-      // first) would leave the reader showing the same page — but only *after*
-      // the snapshot had already played a full turn over it. Refuse at the
-      // edge, before there is anything to animate. This is the check the
+      // is nothing left to animate. The copy rides over the incoming page(s)
+      // until the turn is done. The animation is told the step as well, so its
+      // travel and its live Push cover exactly the canvases that change.
+      const step = layoutModeRef.current === "double" ? 2 : 1;
+      // `goTo` clamps the index. A last spread of an odd book still has one
+      // page to reveal on its own; clamp to that final index, then refuse a
+      // turn that would leave the reader on the very page it is already on —
+      // no snapshot of a page that never moves. This is the edge check the
       // shared `flip` preamble skips for PDF.
-      if (chapterIdx + dir * step < 0 || chapterIdx + dir * step >= chapterCount) return null;
+      const target = Math.max(0, Math.min(chapterCount - 1, chapterIdx + dir * step));
+      if (target === chapterIdx) return null;
       const sheet =
         layoutModeRef.current !== "scroll"
-          ? snapshotPdfTurn(viewportRef.current, dir, pageTransition, reduce)
+          ? snapshotPdfTurn(viewportRef.current, dir, pageTransition, reduce, step)
           : null;
-      goTo(chapterIdx + dir * step);
+      goTo(target);
       if (!sheet) return null;
       // Held open for a gesture. Letting go without committing puts the page
       // back: `chapterIdx` is where this turn started, and the revert runs
