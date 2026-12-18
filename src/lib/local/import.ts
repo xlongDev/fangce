@@ -309,15 +309,20 @@ export async function readBook(file: File): Promise<ParsedBook> {
       format,
       title: parsed.title,
       subtitle: null,
-      description: parsed.chapters[0]?.paragraphs[0]?.slice(0, 200) ?? null,
-      language: null,
+      description: parsed.description ?? parsed.chapters[0]?.paragraphs[0]?.slice(0, 200) ?? null,
+      language: parsed.language,
       publisher: null,
-      authors: [],
+      authors: parsed.authors,
       cover: null,
       toc: parsed.chapters.map((chapter) => ({
         idx: chapter.idx,
         title: chapter.title,
         chars: countChars(chapter.paragraphs),
+        sections: (chapter.styles ?? []).flatMap((style, para) => {
+          const match = /^h([2-6])$/.exec(style.kind);
+          const title = chapter.paragraphs[para]?.trim() ?? "";
+          return match && title ? [{ title, para, depth: Number(match[1]) - 1 }] : [];
+        }),
       })),
       chapters: parsed.chapters,
       images: [],

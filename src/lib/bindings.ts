@@ -1171,7 +1171,7 @@ export const commands = {
     __TAURI_INVOKE<number>("rag_clear_book", { bookId }, options),
   /**  `reader.toc` — chapter metadata in reading order. */
   readerToc: (bookId: string, options?: InvokeOptions) =>
-    __TAURI_INVOKE<ChapterMeta[]>("reader_toc", { bookId }, options),
+    __TAURI_INVOKE<ChapterMeta_Serialize[]>("reader_toc", { bookId }, options),
   /**
    *  `reader.reindex` — rebuild the chapter index from the book's own outline.
    *
@@ -1181,7 +1181,7 @@ export const commands = {
    *  the derived index and its now-misaligned summaries are rebuilt.
    */
   readerReindex: (bookId: string, options?: InvokeOptions) =>
-    __TAURI_INVOKE<ChapterMeta[]>("reader_reindex", { bookId }, options),
+    __TAURI_INVOKE<ChapterMeta_Serialize[]>("reader_reindex", { bookId }, options),
   /**
    *  `reader.chapter` — the body of one chapter.
    *
@@ -2749,11 +2749,32 @@ export type ChapterContent_Serialize = {
 };
 
 /**  One chapter row, ready to hand to the frontend without its body. */
-export type ChapterMeta = {
+export type ChapterMeta = ChapterMeta_Serialize | ChapterMeta_Deserialize;
+
+/**  One chapter row, ready to hand to the frontend without its body. */
+export type ChapterMeta_Deserialize = {
   idx: number;
   title: string;
   /**  Character count of the whole chapter, used for progress mapping. */
   chars: number;
+  /**
+   *  Sub-headings (`##`..`######`) inside a Markdown chapter, in reading
+   *  order, so the TOC can offer a section outline without loading bodies.
+   */
+  sections?: ChapterSection[];
+};
+
+/**  One chapter row, ready to hand to the frontend without its body. */
+export type ChapterMeta_Serialize = {
+  idx: number;
+  title: string;
+  /**  Character count of the whole chapter, used for progress mapping. */
+  chars: number;
+  /**
+   *  Sub-headings (`##`..`######`) inside a Markdown chapter, in reading
+   *  order, so the TOC can offer a section outline without loading bodies.
+   */
+  sections?: ChapterSection[];
 };
 
 /**  How one chapter-list call finds chapters. */
@@ -2771,6 +2792,15 @@ export type ChapterRules_Serialize = {
   list: string;
   title: string;
   url: string;
+};
+
+/**  One heading inside a chapter's body. */
+export type ChapterSection = {
+  title: string;
+  /**  Paragraph index the heading sits at, for jumping within the chapter. */
+  para: number;
+  /**  Nesting depth below the chapter: `1` for `##`, `2` for `###`, … */
+  depth: number;
 };
 
 /**  One row of the panel. */
@@ -4153,7 +4183,10 @@ export type ParagraphStyle = ParagraphStyle_Serialize | ParagraphStyle_Deseriali
 
 /**  Block kind of one prose paragraph, plus its inline formatting spans. */
 export type ParagraphStyle_Deserialize = {
-  /**  `p`, `h2`..`h6`, `quote`, `code`, `list`, `table` or `image`. */
+  /**
+   *  `p`, `h2`..`h6`, `quote`, `code`, `list`, `table`, `table-head` or
+   *  `image`.
+   */
   kind: string;
   /**  Marker drawn before a list item (`•`, `1.`, `☐`, `☑`) via CSS. */
   marker?: string | null;
@@ -4162,13 +4195,23 @@ export type ParagraphStyle_Deserialize = {
    *  fallback when the referenced file cannot be read.
    */
   alt?: string | null;
+  /**
+   *  Language tag from a fenced code block's info string (`bash`, `ts`),
+   *  carried on the block's first line so the reader can label the box.
+   */
+  lang?: string | null;
+  /**  Nesting level of a list item (`None` for top level / non-list blocks). */
+  depth?: number | null;
   /**  Inline formatting spans, UTF-16 offsets into the paragraph's text. */
   spans?: InlineSpan_Deserialize[];
 };
 
 /**  Block kind of one prose paragraph, plus its inline formatting spans. */
 export type ParagraphStyle_Serialize = {
-  /**  `p`, `h2`..`h6`, `quote`, `code`, `list`, `table` or `image`. */
+  /**
+   *  `p`, `h2`..`h6`, `quote`, `code`, `list`, `table`, `table-head` or
+   *  `image`.
+   */
   kind: string;
   /**  Marker drawn before a list item (`•`, `1.`, `☐`, `☑`) via CSS. */
   marker?: string;
@@ -4177,6 +4220,13 @@ export type ParagraphStyle_Serialize = {
    *  fallback when the referenced file cannot be read.
    */
   alt?: string;
+  /**
+   *  Language tag from a fenced code block's info string (`bash`, `ts`),
+   *  carried on the block's first line so the reader can label the box.
+   */
+  lang?: string;
+  /**  Nesting level of a list item (`None` for top level / non-list blocks). */
+  depth?: number;
   /**  Inline formatting spans, UTF-16 offsets into the paragraph's text. */
   spans?: InlineSpan_Serialize[];
 };

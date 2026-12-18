@@ -22,6 +22,21 @@ pub struct ChapterMeta {
     pub title: String,
     /// Character count of the whole chapter, used for progress mapping.
     pub chars: usize,
+    /// Sub-headings (`##`..`######`) inside a Markdown chapter, in reading
+    /// order, so the TOC can offer a section outline without loading bodies.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub sections: Vec<ChapterSection>,
+}
+
+/// One heading inside a chapter's body.
+#[derive(specta::Type, Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ChapterSection {
+    pub title: String,
+    /// Paragraph index the heading sits at, for jumping within the chapter.
+    pub para: usize,
+    /// Nesting depth below the chapter: `1` for `##`, `2` for `###`, …
+    pub depth: u8,
 }
 
 /// A single chapter's body, returned by the reader.
@@ -85,18 +100,71 @@ pub fn replace(tx: &Transaction<'_>, book_id: &str, chapters: &[RawChapter]) -> 
 
 /// Chapter metadata in reading order, without the bodies.
 pub fn list(conn: &Connection, book_id: &str) -> AppResult<Vec<ChapterMeta>> {
-    let mut stmt =
-        conn.prepare("SELECT idx, title, chars FROM chapters WHERE book_id = ?1 ORDER BY idx")?;
-    let mut rows = stmt.query(params![book_id])?;
-    let mut chapters = Vec::new();
-    while let Some(row) = rows.next()? {
-        chapters.push(ChapterMeta {
-            idx: row.get::<_, i64>(0)? as usize,
-            title: row.get(1)?,
-            chars: row.get::<_, i64>(2)? as usize,
-        });
+    // Read the light columns first, then fetch bodies only for chapters that
+    // actually carry Markdown styles — a novel's text never has to be pulled
+    // into memory just to build the table of contents.
+    let raw: Vec<(usize, String, usize, Option<String>)> = {
+        let mut stmt = conn.prepare(
+            "SELECT idx, title, chars, styles FROM chapters WHERE book_id = ?1 ORDER BY idx",
+        )?;
+        let mut rows = stmt.query(params![book_id])?;
+        let mut raw = Vec::new();
+        while let Some(row) = rows.next()? {
+            raw.push((
+                row.get::<_, i64>(0)? as usize,
+                row.get(1)?,
+                row.get::<_, i64>(2)? as usize,
+                row.get(3)?,
+            ));
+        }
+        raw
+    };
+    let mut chapters = Vec::with_capacity(raw.len());
+    for (idx, title, chars, styles) in raw {
+        let sections = match styles.as_deref().map(serde_json::from_str::<Vec<ParagraphStyle>>) {
+            Some(Ok(styles)) if styles.iter().any(|style| is_section_kind(&style.kind)) => {
+                let content: Option<String> = conn
+                    .query_row(
+                        "SELECT content FROM chapters WHERE book_id = ?1 AND idx = ?2",
+                        params![book_id, idx as i64],
+                        |row| row.get(0),
+                    )
+                    .ok();
+                sections_of(&styles, content.as_deref().unwrap_or(""))
+            }
+            _ => Vec::new(),
+        };
+        chapters.push(ChapterMeta { idx, title, chars, sections });
     }
     Ok(chapters)
+}
+
+fn is_section_kind(kind: &str) -> bool {
+    matches!(kind, "h2" | "h3" | "h4" | "h5" | "h6")
+}
+
+/// Turns a chapter's style list into the headings the TOC shows.
+fn sections_of(styles: &[ParagraphStyle], content: &str) -> Vec<ChapterSection> {
+    let paragraphs: Vec<&str> = content.split('\n').collect();
+    styles
+        .iter()
+        .enumerate()
+        .filter_map(|(para, style)| {
+            let level: u8 = match style.kind.as_str() {
+                "h2" => 2,
+                "h3" => 3,
+                "h4" => 4,
+                "h5" => 5,
+                "h6" => 6,
+                _ => return None,
+            };
+            let title = paragraphs.get(para).map(|text| text.trim()).unwrap_or("");
+            if title.is_empty() {
+                return None;
+            }
+            Some(ChapterSection { title: title.to_string(), para, depth: level - 1 })
+        })
+        .collect()
 }
 
 /// The body of one chapter, split back into paragraphs, or `None` when the
@@ -528,6 +596,37 @@ mod tests {
     }
 
     #[test]
+    fn chapter_meta_lists_markdown_sections_with_paragraph_indices() {
+        let mut conn = seed();
+        let styles = vec![
+            ParagraphStyle { kind: "h2".into(), ..Default::default() },
+            ParagraphStyle { kind: "p".into(), ..Default::default() },
+            ParagraphStyle { kind: "h3".into(), ..Default::default() },
+        ];
+        let tx = conn.transaction().expect("tx");
+        insert(
+            &tx,
+            "b",
+            &[RawChapter {
+                title: Some("甲".into()),
+                paragraphs: vec!["小节一".into(), "正文".into(), "子节".into()],
+                styles,
+            }],
+        )
+        .expect("insert");
+        tx.commit().expect("commit");
+
+        let meta = list(&conn, "b").expect("list");
+        assert_eq!(
+            meta[0].sections,
+            [
+                ChapterSection { title: "小节一".into(), para: 0, depth: 1 },
+                ChapterSection { title: "子节".into(), para: 2, depth: 2 },
+            ]
+        );
+    }
+
+    #[test]
     fn styles_round_trip_through_the_database() {
         use crate::document::InlineSpan;
 
@@ -536,6 +635,8 @@ mod tests {
             kind: "list".into(),
             marker: Some("•".into()),
             alt: None,
+            lang: None,
+            depth: Some(1),
             spans: vec![InlineSpan { start: 0, end: 2, kind: "strong".into(), href: None }],
         }];
         let tx = conn.transaction().expect("tx");

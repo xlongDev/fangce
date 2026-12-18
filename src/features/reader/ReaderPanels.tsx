@@ -92,7 +92,7 @@ export function ReaderPanels({
     currentIdx: number;
     bookmarks: Bookmark[];
     busy: boolean;
-    onJump: (idx: number) => void;
+    onJump: (idx: number, para?: number) => void;
     onJumpBookmark: (bookmark: Bookmark) => void;
     onDeleteBookmark: (id: string) => void;
     onAddBookmark: () => void;

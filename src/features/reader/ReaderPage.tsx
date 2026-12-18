@@ -661,6 +661,8 @@ export function ReaderView({
   const pendingScroll = useRef<number>(start.fraction);
   // Offset of a search hit to reveal instead of the scroll fraction.
   const pendingFocus = useRef<number | null>(initialOffset);
+  // Paragraph a TOC section jump asked for, applied once the chapter renders.
+  const pendingSectionPara = useRef<number | null>(null);
   /**
    * The write half of the slot above, handed to the hit jumps rather than the
    * ref itself: a hook must not mutate a value it does not own, and this one
@@ -1219,6 +1221,15 @@ export function ReaderView({
       if (continueSpeech) playFromStart();
       if (speechPara !== null) {
         const node = el.querySelector(`[data-para-idx="${speechPara}"]`);
+        if (node) {
+          node.scrollIntoView({ block: "center" });
+          return;
+        }
+      }
+      const sectionPara = pendingSectionPara.current;
+      pendingSectionPara.current = null;
+      if (sectionPara !== null) {
+        const node = el.querySelector(`[data-para-idx="${sectionPara}"]`);
         if (node) {
           node.scrollIntoView({ block: "center" });
           return;
@@ -2905,11 +2916,20 @@ export function ReaderView({
             currentIdx: hasToc ? foliateTocIdx : chapterIdx,
             bookmarks: bookmarks ?? [],
             busy: createBookmark.isPending || deleteBookmark.isPending,
-            onJump: (idx) => {
+            onJump: (idx, para) => {
               setPanel("none");
               if (hasToc) {
                 foliateRef.current?.goToEntry(idx);
                 return;
+              }
+              if (para !== undefined) {
+                if (idx === chapterIdx) {
+                  scrollRef.current
+                    ?.querySelector(`[data-para-idx="${para}"]`)
+                    ?.scrollIntoView({ block: "center" });
+                  return;
+                }
+                pendingSectionPara.current = para;
               }
               goTo(idx);
             },

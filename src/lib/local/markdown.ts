@@ -22,6 +22,12 @@ import type {
 export interface ParsedMarkdown {
   /** Frontmatter title, first heading, or the file name. */
   title: string;
+  /** Frontmatter `author` / `authors`, empty when absent. */
+  authors: string[];
+  /** Frontmatter `description` / `summary`, or `null`. */
+  description: string | null;
+  /** Frontmatter `language` / `lang`, or `null`. */
+  language: string | null;
   chapters: ChapterContent[];
 }
 
@@ -57,8 +63,18 @@ function wrapInline(inner: InlineResult, kind: string, href?: string): InlineRes
   };
 }
 
+/** Link reference definitions (`[label]: destination`), keyed by the
+ *  normalised label (whitespace collapsed, case folded). */
+type LinkRefs = Map<string, string>;
+
+const EMPTY_REFS: LinkRefs = new Map();
+
+function normalizeRefLabel(label: string): string {
+  return label.trim().split(/\s+/).join(" ").toLowerCase();
+}
+
 /** Folds inline Markdown into plain text and formatting spans. */
-export function parseInline(text: string): InlineResult {
+export function parseInline(text: string, refs: LinkRefs = EMPTY_REFS): InlineResult {
   let out: InlineResult = EMPTY_INLINE;
   let i = 0;
   const push = (chunk: string) => {
@@ -79,9 +95,9 @@ export function parseInline(text: string): InlineResult {
       continue;
     }
     if (ch === "!" && rest.startsWith("![")) {
-      const link = parseLink(rest.slice(1));
+      const link = parseLink(rest.slice(1), refs);
       if (link) {
-        out = appendInline(out.text, out.spans, parseInline(link.label));
+        out = appendInline(out.text, out.spans, parseInline(link.label, refs));
         i += 1 + link.consumed;
       } else {
         push("!");
@@ -90,9 +106,9 @@ export function parseInline(text: string): InlineResult {
       continue;
     }
     if (ch === "[") {
-      const link = parseLink(rest);
+      const link = parseLink(rest, refs);
       if (link) {
-        const inner = parseInline(link.label);
+        const inner = parseInline(link.label, refs);
         const href = sanitizeHref(link.dest);
         out = appendInline(out.text, out.spans, href ? wrapInline(inner, "link", href) : inner);
         i += link.consumed;
@@ -140,6 +156,44 @@ export function parseInline(text: string): InlineResult {
       i += 1;
       continue;
     }
+    if (ch === "=" && rest.startsWith("==")) {
+      const after = rest.slice(2);
+      if (after === "" || /^\s/.test(after)) {
+        push("=");
+        i += 1;
+      } else {
+        const pos = findClosingMarker(after, "==");
+        if (pos >= 0) {
+          out = appendInline(
+            out.text,
+            out.spans,
+            wrapInline(parseInline(after.slice(0, pos), refs), "mark"),
+          );
+          i += 2 + pos + 2;
+        } else {
+          push("=");
+          i += 1;
+        }
+      }
+      continue;
+    }
+    if (ch === "&") {
+      const semi = rest.indexOf(";", 1);
+      if (semi > 1 && semi <= 11) {
+        const entity = rest.slice(1, semi);
+        if (/^[A-Za-z0-9#]+$/.test(entity)) {
+          const decoded = decodeEntity(entity);
+          if (decoded !== null) {
+            push(decoded);
+            i += semi + 1;
+            continue;
+          }
+        }
+      }
+      push("&");
+      i += 1;
+      continue;
+    }
     if (ch === "*" || ch === "_" || ch === "~") {
       const double = rest.startsWith(ch.repeat(2));
       if (ch === "~" && !double) {
@@ -162,7 +216,11 @@ export function parseInline(text: string): InlineResult {
       const pos = findClosingMarker(after, marker);
       if (pos >= 0) {
         const kind = ch === "~" ? "strike" : double ? "strong" : "em";
-        out = appendInline(out.text, out.spans, wrapInline(parseInline(after.slice(0, pos)), kind));
+        out = appendInline(
+          out.text,
+          out.spans,
+          wrapInline(parseInline(after.slice(0, pos), refs), kind),
+        );
         i += marker.length + pos + marker.length;
       } else {
         push(ch);
@@ -181,7 +239,10 @@ export function stripInline(text: string): string {
   return parseInline(text).text;
 }
 
-function parseLink(s: string): { label: string; dest: string; consumed: number } | null {
+function parseLink(
+  s: string,
+  refs: LinkRefs,
+): { label: string; dest: string; consumed: number } | null {
   if (!s.startsWith("[")) return null;
   const close = s.indexOf("]", 1);
   if (close < 0) return null;
@@ -208,9 +269,120 @@ function parseLink(s: string): { label: string; dest: string; consumed: number }
   if (rest.startsWith("[")) {
     const refEnd = rest.indexOf("]", 1);
     if (refEnd < 0) return null;
-    return { label, dest: "", consumed: close + 1 + refEnd + 1 };
+    const reference = rest.slice(1, refEnd);
+    const key = normalizeRefLabel(reference.trim() === "" ? label : reference);
+    const dest = refs.get(key);
+    if (dest === undefined) return null;
+    return { label, dest, consumed: close + 1 + refEnd + 1 };
   }
-  return null;
+  // Shortcut reference: `[label]` when a definition names it.
+  const dest = refs.get(normalizeRefLabel(label));
+  if (dest === undefined) return null;
+  return { label, dest, consumed: close + 1 };
+}
+
+/** Parses a link reference definition line: `[label]: destination "title"`. */
+function refDefinition(line: string): { label: string; dest: string } | null {
+  const trimmed = line.replace(/^ +/, "");
+  if (line.startsWith("\t") || line.length - trimmed.length > 3) return null;
+  if (!trimmed.startsWith("[")) return null;
+  const close = trimmed.indexOf("]:", 1);
+  if (close < 0) return null;
+  const label = trimmed.slice(1, close);
+  // `[^1]: …` is a footnote definition, not a link reference definition.
+  if (label.trim() === "" || label.trimStart().startsWith("^")) return null;
+  const after = trimmed.slice(close + 2).trimStart();
+  if (after === "") return null;
+  let dest: string;
+  if (after.startsWith("<")) {
+    const end = after.indexOf(">", 1);
+    if (end < 0) return null;
+    dest = after.slice(1, end);
+  } else {
+    dest = after.split(/\s+/)[0] ?? "";
+  }
+  if (dest === "") return null;
+  return { label: normalizeRefLabel(label), dest };
+}
+
+/** Collects link reference definitions outside code fences, plus the line
+ *  indices they occupy so the body pass can skip them. */
+function collectReferences(
+  lines: string[],
+  bodyStart: number,
+): { refs: LinkRefs; consumed: Set<number> } {
+  const refs: LinkRefs = new Map();
+  const consumed = new Set<number>();
+  let fence: { ch: string; len: number } | null = null;
+  for (let index = bodyStart; index < lines.length; index++) {
+    const raw = lines[index]!;
+    if (fence) {
+      if (isClosingFence(raw, fence.ch, fence.len)) fence = null;
+      continue;
+    }
+    const open = openingFence(raw.trim());
+    if (open) {
+      fence = open;
+      continue;
+    }
+    const def = refDefinition(raw);
+    if (def) {
+      if (!refs.has(def.label)) refs.set(def.label, def.dest);
+      consumed.add(index);
+    }
+  }
+  return { refs, consumed };
+}
+
+/** A standalone `<img src="..." alt="...">` line: the browser build cannot
+ *  copy sibling image files, so only its alt text is kept. */
+function htmlImage(line: string): { alt: string; src: string } | null {
+  const trimmed = line.trim();
+  if (!/^<img[\s/>]/i.test(trimmed) || !trimmed.endsWith(">")) return null;
+  const attr = (name: string) => {
+    const match = new RegExp(
+      `(?:^|\\s)${name}\\s*=\\s*(?:"([^"]*)"|'([^']*)'|([^\\s>]+))`,
+      "i",
+    ).exec(trimmed);
+    return match ? (match[1] ?? match[2] ?? match[3] ?? "") : null;
+  };
+  const src = attr("src");
+  if (!src) return null;
+  return { alt: attr("alt") ?? "", src };
+}
+
+const NAMED_ENTITIES: Record<string, string> = {
+  nbsp: "\u00A0",
+  amp: "&",
+  lt: "<",
+  gt: ">",
+  quot: '"',
+  apos: "'",
+  hellip: "…",
+  mdash: "—",
+  ndash: "–",
+  copy: "©",
+  reg: "®",
+  trade: "™",
+  laquo: "«",
+  raquo: "»",
+  ldquo: "“",
+  rdquo: "”",
+  lsquo: "‘",
+  rsquo: "’",
+  middot: "·",
+  times: "×",
+  divide: "÷",
+};
+
+function decodeEntity(entity: string): string | null {
+  const named = NAMED_ENTITIES[entity];
+  if (named !== undefined) return named;
+  const numeric = /^#(?:x([0-9a-fA-F]+)|([0-9]+))$/.exec(entity);
+  if (!numeric) return null;
+  const code = numeric[1] !== undefined ? Number.parseInt(numeric[1], 16) : Number(numeric[2]);
+  if (!Number.isFinite(code) || code > 0x10ffff) return null;
+  return String.fromCodePoint(code);
 }
 
 function sanitizeHref(dest: string): string | null {
@@ -240,8 +412,48 @@ function looksLikeHtmlTag(inner: string): boolean {
   return !inner.includes("<") && /^[A-Za-z]/.test(trimmed);
 }
 
-function frontmatter(lines: string[]): { title: string | null; bodyStart: number } {
-  if ((lines[0] ?? "").trimEnd() !== "---") return { title: null, bodyStart: 0 };
+function unquoteFrontmatter(value: string): string {
+  return value
+    .trim()
+    .replace(/^["']|["']$/g, "")
+    .trim();
+}
+
+function parseFrontmatterList(value: string): string[] {
+  const trimmed = value.trim();
+  if (trimmed === "") return [];
+  if (trimmed.startsWith("[") && trimmed.endsWith("]")) {
+    return trimmed
+      .slice(1, -1)
+      .split(",")
+      .map(unquoteFrontmatter)
+      .filter((item) => item !== "");
+  }
+  const single = unquoteFrontmatter(trimmed);
+  return single ? [single] : [];
+}
+
+function frontmatter(lines: string[]): {
+  title: string | null;
+  authors: string[];
+  description: string | null;
+  language: string | null;
+  bodyStart: number;
+} {
+  const empty: {
+    title: string | null;
+    authors: string[];
+    description: string | null;
+    language: string | null;
+    bodyStart: number;
+  } = {
+    title: null,
+    authors: [],
+    description: null,
+    language: null,
+    bodyStart: 0,
+  };
+  if ((lines[0] ?? "").trimEnd() !== "---") return empty;
   let end = -1;
   for (let i = 1; i < lines.length; i++) {
     const line = lines[i]!.trimEnd();
@@ -250,22 +462,46 @@ function frontmatter(lines: string[]): { title: string | null; bodyStart: number
       break;
     }
   }
-  if (end < 0) return { title: null, bodyStart: 0 };
-  let title: string | null = null;
-  for (const line of lines.slice(1, end)) {
-    const match = /^\s*title:\s*(.*)$/.exec(line);
-    if (match) {
-      const value = match[1]!
-        .trim()
-        .replace(/^["']|["']$/g, "")
-        .trim();
-      if (value) title = stripInline(value);
+  if (end < 0) return empty;
+  const result = { ...empty, authors: [] as string[], bodyStart: end + 1 };
+  for (let i = 1; i < end; i++) {
+    const line = lines[i]!.trim();
+    if (line === "" || line.startsWith("#")) continue;
+    const colon = line.indexOf(":");
+    if (colon < 0) continue;
+    const key = line.slice(0, colon).trim().toLowerCase();
+    const value = line.slice(colon + 1).trim();
+    if (key === "title") {
+      const title = unquoteFrontmatter(value);
+      if (title) result.title = stripInline(title);
+    } else if (key === "author" || key === "authors") {
+      const names = parseFrontmatterList(value);
+      // Block list form: `authors:` followed by `- 甲` lines.
+      if (names.length === 0) {
+        while (i + 1 < end) {
+          const next = lines[i + 1]!.trim();
+          if (!next.startsWith("- ")) break;
+          const item = unquoteFrontmatter(next.slice(2));
+          if (item) names.push(item);
+          i += 1;
+        }
+      }
+      if (names.length > 0) result.authors = names;
+    } else if (key === "description" || key === "summary") {
+      const text = unquoteFrontmatter(value);
+      if (text) result.description = text;
+    } else if (key === "language" || key === "lang") {
+      const text = unquoteFrontmatter(value);
+      if (text) result.language = text;
     }
   }
-  return { title, bodyStart: end + 1 };
+  return result;
 }
 
-function markdownHeading(line: string): { level: number; inline: InlineResult } | null {
+function markdownHeading(
+  line: string,
+  refs: LinkRefs,
+): { level: number; inline: InlineResult } | null {
   const trimmed = line.replace(/^ +/, "");
   if (line.startsWith("\t") || line.length - trimmed.length > 3) return null;
   let hashes = 0;
@@ -282,7 +518,7 @@ function markdownHeading(line: string): { level: number; inline: InlineResult } 
   ) {
     content = content.slice(0, end).trimEnd();
   }
-  const inline = parseInline(content);
+  const inline = parseInline(content, refs);
   return inline.text ? { level: hashes, inline } : null;
 }
 
@@ -302,6 +538,17 @@ function openingFence(line: string): { ch: string; len: number } | null {
   if (len < 3) return null;
   if (ch === "`" && line.slice(len).includes("`")) return null;
   return { ch, len };
+}
+
+/** The language tag on an opening fence line (` ```rust ` → `rust`). */
+function fenceLanguage(line: string): string | null {
+  const ch = line[0]!;
+  let len = 0;
+  while (line[len] === ch) len++;
+  const info = line.slice(len).trim();
+  const token = (info.split(/\s+/)[0] ?? "").replace(/^\{|\}$/g, "");
+  if (token === "" || [...token].length > 24) return null;
+  return token;
 }
 
 function isClosingFence(line: string, ch: string, min: number): boolean {
@@ -372,6 +619,17 @@ function taskItem(marker: string, text: string): { marker: string; rest: string 
   return { marker, rest: text };
 }
 
+/** Leading indentation width in columns (a tab counts as four). */
+function leadingColumns(line: string): number {
+  let columns = 0;
+  for (const ch of line) {
+    if (ch === " ") columns += 1;
+    else if (ch === "\t") columns += 4;
+    else break;
+  }
+  return columns;
+}
+
 const CJK = /[\u2E80-\u9FFF\uF900-\uFAFF\uFE30-\uFE4F\uFF00-\uFFEF]/;
 
 function joinSoftLines(lines: string[]): string {
@@ -394,14 +652,21 @@ function joinSoftLines(lines: string[]): string {
 export function parseMarkdown(source: string, fallbackTitle: string): ParsedMarkdown {
   const text = source.replace(/^\uFEFF/, "").replace(/\r\n?/g, "\n");
   const lines = text.split("\n");
-  const { title: frontTitle, bodyStart } = frontmatter(lines);
+  const {
+    title: frontTitle,
+    authors: frontAuthors,
+    description: frontDescription,
+    language: frontLanguage,
+    bodyStart,
+  } = frontmatter(lines);
+  const { refs, consumed } = collectReferences(lines, bodyStart);
 
   let bookTitle: string | null = frontTitle;
   if (!bookTitle) {
     for (const line of lines.slice(bodyStart)) {
       const trimmed = line.trim();
       if (!trimmed) continue;
-      const heading = markdownHeading(line);
+      const heading = markdownHeading(line, refs);
       // Only an H1 names the book: a document that opens on a `##` section
       // reads better under its file name than under one section's heading.
       bookTitle = heading?.level === 1 ? heading.inline.text : null;
@@ -415,12 +680,19 @@ export function parseMarkdown(source: string, fallbackTitle: string): ParsedMark
   let styles: ParagraphStyle[] = [];
   let pending: string[] = [];
   let fence: { ch: string; len: number } | null = null;
+  let codeLang: string | null = null;
+  let listStack: number[] = [];
+  let listIndent: number | null = null;
+  const resetList = () => {
+    listStack = [];
+    listIndent = null;
+  };
 
   function flushPending() {
     if (pending.length === 0) return;
     const joined = joinSoftLines(pending);
     pending = [];
-    const inline = parseInline(joined);
+    const inline = parseInline(joined, refs);
     if (inline.text) {
       paragraphs.push(inline.text);
       styles.push({
@@ -440,13 +712,41 @@ export function parseMarkdown(source: string, fallbackTitle: string): ParsedMark
     });
   };
   const pushInline = (raw: string, kind: string, marker?: string) => {
-    pushStyled(parseInline(raw), kind, marker);
+    pushStyled(parseInline(raw, refs), kind, marker);
   };
-  const pushCode = (line: string) => {
+  const pushCode = (line: string, lang?: string) => {
     flushPending();
     if (line.trim() === "") return;
     paragraphs.push(line);
-    styles.push({ kind: "code" });
+    styles.push({ kind: "code", ...(lang ? { lang } : {}) });
+  };
+  const pushList = (raw: string, marker: string, depth: number) => {
+    const inline = parseInline(raw, refs);
+    flushPending();
+    if (!inline.text) return;
+    paragraphs.push(inline.text);
+    styles.push({
+      kind: "list",
+      marker,
+      ...(depth > 0 ? { depth } : {}),
+      ...(inline.spans.length > 0 ? { spans: inline.spans } : {}),
+    });
+  };
+  /** Folds an indented continuation line into the list item above it. */
+  const appendToLastList = (extra: string): boolean => {
+    const style = styles[styles.length - 1];
+    if (!style || style.kind !== "list") return false;
+    const prev = paragraphs[paragraphs.length - 1]!;
+    const inline = parseInline(joinSoftLines([prev, extra]), refs);
+    if (!inline.text) return true;
+    paragraphs[paragraphs.length - 1] = inline.text;
+    styles[styles.length - 1] = {
+      kind: "list",
+      ...(style.marker ? { marker: style.marker } : {}),
+      ...(style.depth ? { depth: style.depth } : {}),
+      ...(inline.spans.length > 0 ? { spans: inline.spans } : {}),
+    };
+    return true;
   };
   const finishChapter = () => {
     if (currentTitle === null) return;
@@ -459,12 +759,21 @@ export function parseMarkdown(source: string, fallbackTitle: string): ParsedMark
     styles = [];
   };
 
-  for (const raw of lines.slice(bodyStart)) {
+  for (let index = bodyStart; index < lines.length; index++) {
+    const raw = lines[index]!;
+    if (consumed.has(index)) {
+      flushPending();
+      resetList();
+      continue;
+    }
     if (fence) {
       if (isClosingFence(raw, fence.ch, fence.len)) {
         fence = null;
+        codeLang = null;
       } else {
-        pushCode(raw.trimEnd());
+        const lang = raw.trim() === "" ? undefined : (codeLang ?? undefined);
+        if (lang) codeLang = null;
+        pushCode(raw.trimEnd(), lang);
       }
       continue;
     }
@@ -479,6 +788,8 @@ export function parseMarkdown(source: string, fallbackTitle: string): ParsedMark
     if (open) {
       flushPending();
       fence = open;
+      codeLang = fenceLanguage(trimmed);
+      resetList();
       continue;
     }
 
@@ -487,20 +798,21 @@ export function parseMarkdown(source: string, fallbackTitle: string): ParsedMark
       if (pending.length > 0) {
         const joined = joinSoftLines(pending);
         pending = [];
-        const inline = parseInline(joined);
+        const inline = parseInline(joined, refs);
         if (setext === 1) {
           if (currentTitle !== null) finishChapter();
           currentTitle = inline.text;
         } else {
           pushStyled(inline, "h2");
         }
+        resetList();
         continue;
       }
       if (setext === 1) continue;
       // A lone `---` is a horizontal rule and is skipped below.
     }
 
-    const heading = markdownHeading(raw);
+    const heading = markdownHeading(raw, refs);
     if (heading) {
       if (heading.level === 1) {
         if (currentTitle !== null) finishChapter();
@@ -508,11 +820,20 @@ export function parseMarkdown(source: string, fallbackTitle: string): ParsedMark
       } else {
         pushStyled(heading.inline, `h${heading.level}`);
       }
+      resetList();
       continue;
     }
 
     if (isHorizontalRule(trimmed)) {
       flushPending();
+      resetList();
+      continue;
+    }
+
+    const htmlImg = htmlImage(trimmed);
+    if (htmlImg) {
+      if (htmlImg.alt) pushInline(htmlImg.alt, "p");
+      resetList();
       continue;
     }
 
@@ -520,31 +841,52 @@ export function parseMarkdown(source: string, fallbackTitle: string): ParsedMark
     if (cells) {
       flushPending();
       if (!isTableSeparator(cells)) {
+        // A row immediately above the `---` separator is the header.
+        const nextLine = lines[index + 1];
+        const nextCells = nextLine === undefined ? null : tableCells(nextLine.trim());
+        const isHeader = nextCells !== null && isTableSeparator(nextCells);
         let row: InlineResult = EMPTY_INLINE;
         for (const cell of cells) {
-          const parsed = parseInline(cell);
+          const parsed = parseInline(cell, refs);
           if (!parsed.text) continue;
           if (row.text !== "") row = appendInline(row.text, row.spans, { text: " | ", spans: [] });
           row = appendInline(row.text, row.spans, parsed);
         }
-        pushStyled(row, "table");
+        pushStyled(row, isHeader ? "table-head" : "table");
       }
+      resetList();
       continue;
     }
 
     const quote = stripBlockquote(trimmed);
     if (quote !== null) {
       if (quote !== "") pushInline(quote, "quote");
+      resetList();
       continue;
     }
 
     const item = listItem(trimmed);
     if (item) {
+      const indent = leadingColumns(raw);
+      while (listStack.length > 0 && indent < listStack[listStack.length - 1]!) {
+        listStack.pop();
+      }
+      if (listStack.length === 0 || indent > listStack[listStack.length - 1]!) {
+        listStack.push(indent);
+      }
+      const depth = Math.min(listStack.length - 1, 8);
       const task = taskItem(item.marker, item.rest);
-      pushInline(task.rest, "list", task.marker);
+      pushList(task.rest, task.marker, depth);
+      listIndent = indent;
       continue;
     }
 
+    // An indented line under a list item continues that item.
+    if (listIndent !== null && leadingColumns(raw) > listIndent && appendToLastList(trimmed)) {
+      continue;
+    }
+
+    resetList();
     pending.push(trimmed);
   }
 
@@ -566,5 +908,11 @@ export function parseMarkdown(source: string, fallbackTitle: string): ParsedMark
   if (chapters.length === 0) {
     chapters.push({ idx: 0, title: fallbackTitle, paragraphs: [""] });
   }
-  return { title: bookTitle ?? fallbackTitle, chapters };
+  return {
+    title: bookTitle ?? fallbackTitle,
+    authors: frontAuthors,
+    description: frontDescription,
+    language: frontLanguage,
+    chapters,
+  };
 }

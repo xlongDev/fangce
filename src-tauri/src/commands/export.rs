@@ -130,9 +130,11 @@ pub async fn library_export_batch(
     include_ai: bool,
 ) -> AppResult<BatchExportSummary> {
     let library = state.library.clone();
+    let books_dir = state.layout.books_dir.clone();
     tauri::async_runtime::spawn_blocking(move || {
         crate::library::batch::export(
             &library,
+            &books_dir,
             &ids,
             PathBuf::from(&path).as_path(),
             kind,

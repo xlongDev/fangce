@@ -48,6 +48,20 @@ test("a Markdown article opens as one scrollable chapter with its syntax folded"
   await expect(content.locator(".prose-h2", { hasText: "出发" }).first()).toBeVisible();
   await expect(content.locator("a.prose-link[href='https://example.com/notes']")).toBeVisible();
   await expect(content.locator("code.prose-inline-code", { hasText: "轻装" })).toBeVisible();
+  // Reference definitions are folded away; the reference link still resolves.
+  await expect(content).not.toContainText("[notes]:");
+  // Fenced code lines share one box labelled with the fence's language.
+  const codeBlock = content.locator(".prose-code-block[data-lang='text']").first();
+  await expect(codeBlock).toBeVisible();
+  await expect(codeBlock).toContainText("一步，再一步。");
+  // Table header row is distinguished from its body rows.
+  await expect(content.locator(".prose-table-head", { hasText: "路段" }).first()).toBeVisible();
+  // Nested list items are indented under their parent.
+  const nested = content.locator(".prose-list", { hasText: "拧紧壶盖" }).first();
+  const nestedMargin = await nested.evaluate((el) =>
+    Number.parseFloat(getComputedStyle(el).marginLeft),
+  );
+  expect(nestedMargin, "嵌套列表要有缩进").toBeGreaterThan(0);
   const listMarker = await content
     .locator(".prose-list")
     .first()
@@ -74,6 +88,40 @@ test("a Markdown article opens as one scrollable chapter with its syntax folded"
   await page.waitForTimeout(300);
   const top = await content.evaluate((el) => el.scrollTop);
   expect(top, "滚轮要能把正文滚下去").toBeGreaterThan(0);
+});
+
+/** `##` sections appear under their chapter in the TOC and jump to the
+ *  paragraph, not just the chapter top. */
+test("Markdown sections show in the table of contents and jump to their paragraph", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1280, height: 820 });
+  await page.goto("/");
+  await expect(page.getByRole("button", { name: "导入书籍" }).first()).toBeVisible();
+
+  const [chooser] = await Promise.all([
+    page.waitForEvent("filechooser"),
+    page.getByRole("button", { name: "导入书籍" }).first().click(),
+  ]);
+  await chooser.setFiles("public/demo/markdown-article.md");
+
+  const card = page.getByRole("button", { name: /山间笔记/ }).first();
+  await expect(card).toBeVisible({ timeout: 15_000 });
+  await card.click();
+  await expect(page.getByRole("button", { name: "阅读设置" }).first()).toBeVisible({
+    timeout: 15_000,
+  });
+  await page.waitForTimeout(800);
+  await useScrollLayout(page);
+
+  const content = page.locator("[data-reading-content]");
+  const before = await content.evaluate((el) => el.scrollTop);
+  await page.getByRole("button", { name: "目录与书签", exact: true }).click();
+  await page.getByRole("button", { name: "展开 山间笔记" }).click();
+  await page.getByRole("button", { name: /七、日出/ }).click();
+  await expect
+    .poll(() => content.evaluate((el) => el.scrollTop), { timeout: 10_000 })
+    .toBeGreaterThan(before);
 });
 
 /** 滚动排版 carries across chapters: scrolling past the end enters the next

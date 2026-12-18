@@ -180,7 +180,8 @@ pub struct RawChapter {
 #[derive(specta::Type, Serialize, Deserialize, Clone, Debug, PartialEq, Eq, Default)]
 #[serde(rename_all = "camelCase")]
 pub struct ParagraphStyle {
-    /// `p`, `h2`..`h6`, `quote`, `code`, `list`, `table` or `image`.
+    /// `p`, `h2`..`h6`, `quote`, `code`, `list`, `table`, `table-head` or
+    /// `image`.
     pub kind: String,
     /// Marker drawn before a list item (`•`, `1.`, `☐`, `☑`) via CSS.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -189,6 +190,13 @@ pub struct ParagraphStyle {
     /// fallback when the referenced file cannot be read.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub alt: Option<String>,
+    /// Language tag from a fenced code block's info string (`bash`, `ts`),
+    /// carried on the block's first line so the reader can label the box.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub lang: Option<String>,
+    /// Nesting level of a list item (`None` for top level / non-list blocks).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub depth: Option<u8>,
     /// Inline formatting spans, UTF-16 offsets into the paragraph's text.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub spans: Vec<InlineSpan>,

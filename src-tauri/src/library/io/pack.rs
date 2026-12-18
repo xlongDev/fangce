@@ -4,6 +4,9 @@
 //! (progress, favourite, highlights). Optionally it also holds the book's AI
 //! summaries and conversations in `ai.json` — derived data, but expensive to
 //! regenerate and impossible to reproduce once a provider or prompt changes.
+//! Markdown books also carry their local images under `assets/`: those are
+//! files the source `.md` only points at, so a pack without them would lose
+//! every picture the moment the book leaves its original directory.
 //! Chapters and the cover are deliberately *not* stored: the ordinary import
 //! pipeline extracts both from the source, so a second copy inside the pack
 //! could only drift out of sync.
@@ -12,6 +15,7 @@
 //! from a password with Argon2id. Every primitive comes from a RustCrypto
 //! crate; nothing here invents one.
 
+use std::collections::HashSet;
 use std::io::{Cursor, Read, Write};
 use std::path::Path;
 
@@ -45,6 +49,9 @@ const SOURCE_PREFIX: &str = "source.";
 const READING_ENTRY: &str = "reading.json";
 /// Optional entry holding AI summaries and conversations.
 const AI_ENTRY: &str = "ai.json";
+/// Prefix of optional entries holding a Markdown book's local images, named by
+/// the relative path the chapter paragraphs point at (`assets/img/pic.png`).
+const ASSETS_PREFIX: &str = "assets/";
 
 const ENCRYPTED_EXT: &str = "ctzx";
 const ENCRYPTED_FORMAT: &str = "fangce-book-pack-enc";
@@ -154,6 +161,10 @@ pub struct Unpacked {
     pub reading: Option<Reading>,
     /// Present only when the exporter was asked to carry AI records.
     pub ai: Option<PackedAi>,
+    /// Markdown local images keyed by their relative path (`img/pic.png`).
+    /// Empty for other formats and for older packs written before assets
+    /// travelled.
+    pub assets: Vec<(String, Vec<u8>)>,
 }
 
 /// `true` when `path` names a book pack rather than a raw book.
@@ -169,6 +180,7 @@ pub fn is_pack(path: &Path) -> bool {
 /// default, not the format layer.
 pub fn export(
     library: &Library,
+    books_dir: &Path,
     book_id: &str,
     dest: &Path,
     password: Option<&str>,
@@ -179,7 +191,7 @@ pub fn export(
     // built in memory so a batch can put the same pack inside an outer ZIP
     // without writing a temporary file per book.
     let encrypted = crate::library::has_extension(dest, &[ENCRYPTED_EXT]);
-    let bytes = archive(library, book_id, encrypted, password, include_ai)?;
+    let bytes = archive(library, books_dir, book_id, encrypted, password, include_ai)?;
     std::fs::write(dest, bytes)?;
     Ok(())
 }
@@ -191,6 +203,7 @@ pub fn export(
 /// so there is no per-pack `.ctzx` destination to inspect.
 pub fn archive(
     library: &Library,
+    books_dir: &Path,
     book_id: &str,
     encrypted: bool,
     password: Option<&str>,
@@ -230,12 +243,58 @@ pub fn archive(
     })?;
 
     let ai = if include_ai { Some(library.with(|conn| collect_ai(conn, book_id))?) } else { None };
+    let assets = if book.format == crate::document::BookFormat::Markdown {
+        markdown_assets(library, books_dir, book_id)?
+    } else {
+        Vec::new()
+    };
 
-    let archive = build(&source, book.format.extension(), &reading, ai.as_ref())?;
+    let archive = build(&source, book.format.extension(), &reading, ai.as_ref(), &assets)?;
     Ok(match password {
         Some(password) if encrypted => encrypt(&archive, password)?,
         _ => archive,
     })
+}
+
+/// Collects the local images a Markdown book's chapters point at, keyed by
+/// the relative path stored in the image paragraphs. Missing asset files are
+/// skipped rather than failing the export: the chapter already fell back to
+/// its alt text or the file was deleted by hand.
+fn markdown_assets(
+    library: &Library,
+    books_dir: &Path,
+    book_id: &str,
+) -> AppResult<Vec<(String, Vec<u8>)>> {
+    let contents: Vec<String> = library.with(|conn| {
+        let mut stmt =
+            conn.prepare("SELECT content FROM chapters WHERE book_id = ?1 ORDER BY idx")?;
+        let rows = stmt.query_map(params![book_id], |row| row.get(0))?;
+        Ok(rows.collect::<rusqlite::Result<Vec<String>>>()?)
+    })?;
+    let assets_dir = books_dir.join(format!("{book_id}.assets"));
+    let mut seen = HashSet::new();
+    let mut assets = Vec::new();
+    for content in contents {
+        for line in content.lines() {
+            let Some(rel) = line.strip_prefix(crate::document::IMAGE_PARAGRAPH_PREFIX) else {
+                continue;
+            };
+            if !crate::document::plain::is_safe_asset_path(rel) {
+                continue;
+            }
+            let Some(key) = crate::document::plain::asset_key(rel) else { continue };
+            if !seen.insert(rel.to_string()) {
+                continue;
+            }
+            let path = assets_dir.join(key);
+            let Ok(meta) = std::fs::metadata(&path) else { continue };
+            if meta.len() > crate::document::MAX_ASSET_BYTES {
+                continue;
+            }
+            assets.push((rel.to_string(), std::fs::read(&path)?));
+        }
+    }
+    Ok(assets)
 }
 
 /// Reads the book's AI records whole. Conversations are read through the same
@@ -427,6 +486,7 @@ fn build(
     source_ext: &str,
     reading: &Reading,
     ai: Option<&PackedAi>,
+    assets: &[(String, Vec<u8>)],
 ) -> AppResult<Vec<u8>> {
     let mut writer = ZipWriter::new(Cursor::new(Vec::new()));
     let options = SimpleFileOptions::default().compression_method(CompressionMethod::Deflated);
@@ -446,6 +506,14 @@ fn build(
     if let Some(ai) = ai {
         writer.start_file(AI_ENTRY, options)?;
         serde_json::to_writer(&mut writer, ai)?;
+    }
+
+    for (rel, bytes) in assets {
+        if !crate::document::plain::is_safe_asset_path(rel) {
+            continue;
+        }
+        writer.start_file(format!("{ASSETS_PREFIX}{rel}"), options)?;
+        writer.write_all(bytes)?;
     }
 
     Ok(writer.finish()?.into_inner())
@@ -475,7 +543,7 @@ fn read(archive: &[u8]) -> AppResult<Unpacked> {
         .find(|name| name.starts_with(SOURCE_PREFIX))
         .ok_or_else(|| AppError::Parse("书档缺少源文件".into()))?;
     let source_ext = source_name[SOURCE_PREFIX.len()..].to_string();
-    if source_ext.is_empty() {
+    if source_ext.is_empty() || !source_ext.chars().all(|c| c.is_ascii_alphanumeric()) {
         return Err(AppError::Parse("书档源文件缺少扩展名".into()));
     }
     let mut source = Vec::new();
@@ -491,7 +559,28 @@ fn read(archive: &[u8]) -> AppResult<Unpacked> {
         false => None,
     };
 
-    Ok(Unpacked { source, source_ext, reading, ai })
+    let mut assets = Vec::new();
+    for name in names.iter().filter(|name| name.starts_with(ASSETS_PREFIX)) {
+        let rel = &name[ASSETS_PREFIX.len()..];
+        if !crate::document::plain::is_safe_asset_path(rel) {
+            tracing::warn!(entry = %name, "书档里的图片路径不安全，已跳过");
+            continue;
+        }
+        let entry = zip.by_name(name)?;
+        if entry.size() > crate::document::MAX_ASSET_BYTES {
+            tracing::warn!(entry = %name, "书档里的图片过大，已跳过");
+            continue;
+        }
+        let mut bytes = Vec::new();
+        entry.take(crate::document::MAX_ASSET_BYTES + 1).read_to_end(&mut bytes)?;
+        if bytes.len() as u64 > crate::document::MAX_ASSET_BYTES {
+            tracing::warn!(entry = %name, "书档里的图片过大，已跳过");
+            continue;
+        }
+        assets.push((rel.to_string(), bytes));
+    }
+
+    Ok(Unpacked { source, source_ext, reading, ai, assets })
 }
 
 /// Whether this highlight is already on the shelf, so a re-import is a no-op.
@@ -760,14 +849,16 @@ mod tests {
 
     fn export_to(harness: &Harness, id: &str, name: &str, password: Option<&str>) -> PathBuf {
         let dest = harness.dir.join(name);
-        export(&harness.library, id, &dest, password, false).expect("export");
+        export(&harness.library, &harness.layout.books_dir, id, &dest, password, false)
+            .expect("export");
         dest
     }
 
     /// Same archive, but opting into the optional AI payload.
     fn export_ai_to(harness: &Harness, id: &str, name: &str, password: Option<&str>) -> PathBuf {
         let dest = harness.dir.join(name);
-        export(&harness.library, id, &dest, password, true).expect("export ai");
+        export(&harness.library, &harness.layout.books_dir, id, &dest, password, true)
+            .expect("export ai");
         dest
     }
 
@@ -827,6 +918,67 @@ mod tests {
         assert_eq!(restored.len(), 1);
         assert_eq!(restored[0].text, "你好");
         assert_eq!(restored[0].note.as_deref(), Some("第三章的伏笔"), "导入要把笔记落到行上");
+    }
+
+    #[test]
+    fn markdown_images_travel_inside_the_pack() {
+        let source = Harness::new("pack-md-source");
+        let book_dir = source.dir.join("notes");
+        std::fs::create_dir_all(book_dir.join("img")).expect("dir");
+        let bytes = fixture::png_bytes();
+        std::fs::write(book_dir.join("img/pic.png"), &bytes).expect("image");
+        let md = book_dir.join("article.md");
+        std::fs::write(&md, "# 文章\n\n![图](img/pic.png)\n").expect("write md");
+        source.import(std::slice::from_ref(&md));
+        let id = source.shelf()[0].id.clone();
+
+        let pack = export_to(&source, &id, "article.ctz", None);
+        let unpacked = unpack(&pack, None).expect("unpack");
+        assert_eq!(unpacked.assets, vec![("img/pic.png".to_string(), bytes.clone())]);
+
+        let target = Harness::new("pack-md-target");
+        target.import(std::slice::from_ref(&pack));
+        let target_id = target.shelf()[0].id.clone();
+        let body = target
+            .library
+            .with(|conn| crate::library::chapters::content(conn, &target_id, 0))
+            .expect("content")
+            .expect("some");
+        assert_eq!(body.paragraphs, ["\u{FFFC}img/pic.png"], "图片不能退回 alt 文本");
+        let assets = target.layout.books_dir.join(format!("{target_id}.assets"));
+        assert_eq!(
+            crate::document::plain::read_markdown_asset(&assets, "img/pic.png").expect("asset"),
+            bytes
+        );
+        // The staging directory is removed once the pack has landed.
+        let leftovers: Vec<_> = std::fs::read_dir(&target.layout.books_dir)
+            .expect("read books dir")
+            .filter_map(Result::ok)
+            .map(|entry| entry.file_name().to_string_lossy().to_string())
+            .filter(|name| name.starts_with("unpack-"))
+            .collect();
+        assert!(leftovers.is_empty(), "临时解包目录未清理：{leftovers:?}");
+    }
+
+    #[test]
+    fn unsafe_asset_paths_inside_a_pack_are_ignored() {
+        let manifest = serde_json::to_vec(&Manifest {
+            format: MANIFEST_FORMAT.to_string(),
+            version: MANIFEST_VERSION,
+        })
+        .expect("manifest");
+        let archive = archive_with(&[
+            (MANIFEST_ENTRY, manifest),
+            ("source.md", b"# hi\n".to_vec()),
+            ("assets/../escape.png", b"bad".to_vec()),
+            ("assets/img/ok.png", b"ok".to_vec()),
+        ]);
+        let unpacked = read(&archive).expect("read");
+        assert_eq!(
+            unpacked.assets,
+            vec![("img/ok.png".to_string(), b"ok".to_vec())],
+            "越界资源条目必须被跳过"
+        );
     }
 
     #[test]
@@ -898,7 +1050,17 @@ mod tests {
     fn export_rejects_an_encrypted_destination_without_a_password() {
         let harness = Harness::new("pack-no-password");
         let id = seed_book(&harness);
-        assert!(export(&harness.library, &id, &harness.dir.join("x.ctzx"), None, false).is_err());
+        assert!(
+            export(
+                &harness.library,
+                &harness.layout.books_dir,
+                &id,
+                &harness.dir.join("x.ctzx"),
+                None,
+                false
+            )
+            .is_err()
+        );
     }
 
     #[test]

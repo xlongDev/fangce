@@ -23,6 +23,7 @@
 //! no body). Plain text splits on "第N章"-style chapter markers; when neither
 //! yields a break, the whole file becomes a single chapter.
 
+use std::collections::{HashMap, HashSet};
 use std::io::Read;
 use std::path::Path;
 
@@ -34,6 +35,14 @@ use super::{
 };
 use crate::error::{AppError, AppResult};
 
+/// Link reference definitions (`[label]: destination`), keyed by the
+/// normalised label (whitespace collapsed, case folded).
+type LinkRefs = HashMap<String, String>;
+
+fn normalize_ref_label(label: &str) -> String {
+    label.split_whitespace().collect::<Vec<_>>().join(" ").to_lowercase()
+}
+
 /// How much of the file to scan for a Markdown heading.
 const HEADING_SCAN_BYTES: u64 = 8 * 1024;
 
@@ -41,12 +50,17 @@ const HEADING_SCAN_BYTES: u64 = 8 * 1024;
 const MAX_HEADING_CHARS: usize = 60;
 
 pub fn read_metadata(path: &Path, format: BookFormat) -> AppResult<BookMetadata> {
-    let title = if format == BookFormat::Markdown {
-        markdown_title(path).unwrap_or_else(|| title_from_stem(path))
-    } else {
-        title_from_stem(path)
-    };
-    Ok(BookMetadata { title, ..BookMetadata::default() })
+    if format == BookFormat::Markdown {
+        let (title, front) = markdown_head(path);
+        return Ok(BookMetadata {
+            title: title.unwrap_or_else(|| title_from_stem(path)),
+            description: front.description,
+            language: front.language,
+            authors: front.authors,
+            ..BookMetadata::default()
+        });
+    }
+    Ok(BookMetadata { title: title_from_stem(path), ..BookMetadata::default() })
 }
 
 /// Splits a plain text or Markdown file into chapters.
@@ -178,7 +192,7 @@ impl InlineBuild {
 /// destinations (keeping their visible text / alt text), autolink brackets and
 /// simple HTML tags, and honours backslash escapes. Unterminated markers stay
 /// literal, so a stray `*` in prose never swallows the rest of the line.
-fn parse_inline(text: &str) -> InlineResult {
+fn parse_inline(text: &str, refs: &LinkRefs) -> InlineResult {
     let mut out = InlineBuild::default();
     let mut i = 0;
     while i < text.len() {
@@ -199,8 +213,8 @@ fn parse_inline(text: &str) -> InlineResult {
                 i += 1;
             }
             '!' if rest.starts_with("![") => {
-                if let Some((label, _dest, consumed)) = parse_link(&rest[1..]) {
-                    out.append(parse_inline(&label));
+                if let Some((label, _dest, consumed)) = parse_link(&rest[1..], refs) {
+                    out.append(parse_inline(&label, refs));
                     i += 1 + consumed;
                 } else {
                     out.push_char('!');
@@ -208,8 +222,8 @@ fn parse_inline(text: &str) -> InlineResult {
                 }
             }
             '[' => {
-                if let Some((label, dest, consumed)) = parse_link(rest) {
-                    let inner = parse_inline(&label);
+                if let Some((label, dest, consumed)) = parse_link(rest, refs) {
+                    let inner = parse_inline(&label, refs);
                     match sanitize_href(&dest) {
                         Some(href) => out.wrap(inner, "link", Some(href)),
                         None => out.append(inner),
@@ -261,6 +275,33 @@ fn parse_inline(text: &str) -> InlineResult {
                 out.push_char('<');
                 i += 1;
             }
+            '=' if rest.starts_with("==") => {
+                let after = &rest[2..];
+                if after.is_empty() || after.chars().next().is_some_and(char::is_whitespace) {
+                    out.push_char('=');
+                    i += 1;
+                } else if let Some(pos) = find_closing_marker(after, "==") {
+                    let inner = parse_inline(&after[..pos], refs);
+                    out.wrap(inner, "mark", None);
+                    i += 2 + pos + 2;
+                } else {
+                    out.push_char('=');
+                    i += 1;
+                }
+            }
+            '&' => {
+                if let Some(semi) = rest[1..].find(';')
+                    && semi <= 10
+                    && rest[1..1 + semi].is_ascii()
+                    && let Some(decoded) = decode_entity(&rest[1..1 + semi])
+                {
+                    out.push_char(decoded);
+                    i += semi + 2;
+                    continue;
+                }
+                out.push_char('&');
+                i += 1;
+            }
             '*' | '_' | '~' => {
                 let double = match ch {
                     '*' => rest.starts_with("**"),
@@ -295,7 +336,7 @@ fn parse_inline(text: &str) -> InlineResult {
                     continue;
                 }
                 if let Some(pos) = find_closing_marker(after, marker) {
-                    let inner = parse_inline(&after[..pos]);
+                    let inner = parse_inline(&after[..pos], refs);
                     let kind = match (ch, double) {
                         ('~', true) => "strike",
                         (_, true) => "strong",
@@ -319,20 +360,95 @@ fn parse_inline(text: &str) -> InlineResult {
 
 /// Inline syntax folded to plain text only (headings, book titles).
 fn strip_inline(text: &str) -> String {
-    parse_inline(text).text
+    parse_inline(text, &LinkRefs::new()).text
 }
 
-/// A line that is exactly one Markdown image: `![alt](destination)`.
-fn standalone_image(line: &str) -> Option<(String, String)> {
+/// A standalone HTML `<img src="..." alt="...">` line. Markdown files exported
+/// from editors occasionally use the tag instead of `![alt](src)`; only the
+/// two attributes the reader needs are extracted.
+fn html_image(line: &str) -> Option<(String, String)> {
+    let trimmed = line.trim();
+    if trimmed.len() < 5 || !trimmed.starts_with('<') || !trimmed.ends_with('>') {
+        return None;
+    }
+    let inner = &trimmed[1..trimmed.len() - 1];
+    let tag_end = inner.find(|c: char| c.is_whitespace() || c == '/').unwrap_or(inner.len());
+    if !inner[..tag_end].eq_ignore_ascii_case("img") {
+        return None;
+    }
+    let attrs = &inner[tag_end..];
+    let src = html_attribute(attrs, "src")?;
+    let alt = html_attribute(attrs, "alt").unwrap_or_default();
+    (!src.is_empty()).then_some((alt, src))
+}
+
+/// Reads `name="value"`, `name='value'` or `name=value` out of an HTML tag's
+/// attribute text. Attribute names match whole words so `data-src` is not
+/// mistaken for `src`.
+fn html_attribute(attrs: &str, name: &str) -> Option<String> {
+    let bytes = attrs.as_bytes();
+    let mut i = 0;
+    while i < bytes.len() {
+        while i < bytes.len() && !bytes[i].is_ascii_alphabetic() {
+            i += 1;
+        }
+        let start = i;
+        while i < bytes.len() && (bytes[i].is_ascii_alphanumeric() || bytes[i] == b'-') {
+            i += 1;
+        }
+        if start == i {
+            continue;
+        }
+        let key = &attrs[start..i];
+        while i < bytes.len() && bytes[i].is_ascii_whitespace() {
+            i += 1;
+        }
+        if i >= bytes.len() || bytes[i] != b'=' {
+            continue;
+        }
+        i += 1;
+        while i < bytes.len() && bytes[i].is_ascii_whitespace() {
+            i += 1;
+        }
+        if i >= bytes.len() {
+            return None;
+        }
+        let value = if bytes[i] == b'"' || bytes[i] == b'\'' {
+            let quote = bytes[i];
+            i += 1;
+            let value_start = i;
+            while i < bytes.len() && bytes[i] != quote {
+                i += 1;
+            }
+            let value = &attrs[value_start..i];
+            i = (i + 1).min(bytes.len());
+            value.to_string()
+        } else {
+            let value_start = i;
+            while i < bytes.len() && !bytes[i].is_ascii_whitespace() && bytes[i] != b'>' {
+                i += 1;
+            }
+            attrs[value_start..i].to_string()
+        };
+        if key.eq_ignore_ascii_case(name) {
+            return Some(value);
+        }
+    }
+    None
+}
+
+/// A line that is exactly one Markdown image: `![alt](destination)` or a
+/// reference image `![alt][ref]`.
+fn standalone_image(line: &str, refs: &LinkRefs) -> Option<(String, String)> {
     let trimmed = line.trim();
     if !trimmed.starts_with("![") {
         return None;
     }
-    let (label, dest, consumed) = parse_link(&trimmed[1..])?;
+    let (label, dest, consumed) = parse_link(&trimmed[1..], refs)?;
     if 1 + consumed != trimmed.len() {
         return None;
     }
-    Some((parse_inline(&label).text, dest))
+    Some((parse_inline(&label, refs).text, dest))
 }
 
 /// Extensions the reader can paint as a book image asset.
@@ -380,11 +496,22 @@ fn local_image_path(dest: &str) -> Option<String> {
 
 /// Deterministic asset file name for one relative image path. Re-extraction
 /// can compute it again without a mapping table.
-fn asset_key(rel: &str) -> Option<String> {
+pub(crate) fn asset_key(rel: &str) -> Option<String> {
     let ext = image_extension(rel)?;
     let digest = Sha256::digest(rel.as_bytes());
     let hex: String = digest.iter().map(|byte| format!("{byte:02x}")).collect();
     Some(format!("{hex}.{ext}"))
+}
+
+/// Whether `rel` is a clean relative asset path a book pack may write back to
+/// disk: no absolute root, no drive/URL colon, no `.`/`..` segment and no
+/// backslash separator.
+pub(crate) fn is_safe_asset_path(rel: &str) -> bool {
+    !rel.is_empty()
+        && !rel.starts_with('/')
+        && !rel.contains('\\')
+        && !rel.contains(':')
+        && rel.split('/').all(|segment| !segment.is_empty() && segment != "." && segment != "..")
 }
 
 /// Copies every local image referenced by a Markdown chapter set into
@@ -455,10 +582,49 @@ pub fn read_markdown_asset(assets_dir: &Path, rel: &str) -> AppResult<Vec<u8>> {
     Ok(std::fs::read(path)?)
 }
 
-/// Parses `[label](destination)` / `[label][ref]` starting at `s[0] == '['`.
-/// Returns the label, destination (empty for a reference link) and how many
-/// bytes the whole link spans.
-fn parse_link(s: &str) -> Option<(String, String, usize)> {
+/// Decodes the HTML entities that show up in Markdown prose: the common named
+/// ones plus decimal/hex numeric references. Unknown names stay literal.
+fn decode_entity(entity: &str) -> Option<char> {
+    let named = match entity {
+        "nbsp" => Some('\u{00A0}'),
+        "amp" => Some('&'),
+        "lt" => Some('<'),
+        "gt" => Some('>'),
+        "quot" => Some('"'),
+        "apos" => Some('\''),
+        "hellip" => Some('…'),
+        "mdash" => Some('—'),
+        "ndash" => Some('–'),
+        "copy" => Some('©'),
+        "reg" => Some('®'),
+        "trade" => Some('™'),
+        "laquo" => Some('«'),
+        "raquo" => Some('»'),
+        "ldquo" => Some('“'),
+        "rdquo" => Some('”'),
+        "lsquo" => Some('‘'),
+        "rsquo" => Some('’'),
+        "middot" => Some('·'),
+        "times" => Some('×'),
+        "divide" => Some('÷'),
+        _ => None,
+    };
+    if named.is_some() {
+        return named;
+    }
+    let code = entity
+        .strip_prefix("#x")
+        .or_else(|| entity.strip_prefix("#X"))
+        .and_then(|hex| u32::from_str_radix(hex, 16).ok())
+        .or_else(|| entity.strip_prefix('#').and_then(|dec| dec.parse::<u32>().ok()))?;
+    char::from_u32(code)
+}
+
+/// Parses `[label](destination)` / `[label][ref]` / `[label][]` / `[label]`
+/// starting at `s[0] == '['`. Returns the label, destination and how many
+/// bytes the whole link spans. Reference links resolve through `refs`;
+/// an undefined reference is not a link at all, so its brackets stay literal.
+fn parse_link(s: &str, refs: &LinkRefs) -> Option<(String, String, usize)> {
     if !s.starts_with('[') {
         return None;
     }
@@ -496,10 +662,75 @@ fn parse_link(s: &str) -> Option<(String, String, usize)> {
         return Some((label, destination, close + 1 + end + 1));
     }
     if let Some(rest) = rest.strip_prefix('[') {
-        let ref_end = rest.find(']')? + 1;
-        return Some((label, String::new(), close + 1 + ref_end + 1));
+        let ref_end = rest.find(']')?;
+        let reference = &rest[..ref_end];
+        let key = normalize_ref_label(if reference.trim().is_empty() { &label } else { reference });
+        let dest = refs.get(&key)?.clone();
+        return Some((label, dest, close + 1 + ref_end + 2));
     }
-    None
+    // Shortcut reference: `[label]` when a definition names it. A `(` or `[`
+    // right after the bracket is an inline link or a broken reference instead.
+    let key = normalize_ref_label(&label);
+    let dest = refs.get(&key)?.clone();
+    Some((label, dest, close + 1))
+}
+
+/// Parses a link reference definition line: `[label]: destination "title"`.
+/// Returns the normalised label and the destination. Titles are dropped:
+/// nothing in the reader paints link tooltips.
+fn ref_definition(line: &str) -> Option<(String, String)> {
+    let trimmed = line.trim_start_matches(' ');
+    if line.starts_with('\t') || line.len() - trimmed.len() > 3 {
+        return None;
+    }
+    let rest = trimmed.strip_prefix('[')?;
+    let close = rest.find("]:")?;
+    let label = &rest[..close];
+    // `[^1]: …` is a footnote definition, not a link reference definition;
+    // swallowing it would silently drop the note's text from the book.
+    if label.trim().is_empty() || label.trim_start().starts_with('^') {
+        return None;
+    }
+    let after = rest[close + 2..].trim_start();
+    if after.is_empty() {
+        return None;
+    }
+    let dest = if let Some(angled) = after.strip_prefix('<') {
+        angled.split('>').next()?.to_string()
+    } else {
+        after.split_whitespace().next()?.to_string()
+    };
+    if dest.is_empty() {
+        return None;
+    }
+    Some((normalize_ref_label(label), dest))
+}
+
+/// Collects link reference definitions outside code fences, plus the line
+/// indices they occupy so the body pass can skip them.
+fn collect_references(lines: &[&str], body_start: usize) -> (LinkRefs, HashSet<usize>) {
+    let mut refs = LinkRefs::new();
+    let mut consumed = HashSet::new();
+    let mut fence: Option<(char, usize)> = None;
+    for (index, raw) in lines.iter().enumerate().skip(body_start) {
+        let trimmed = raw.trim();
+        if let Some((ch, len)) = fence {
+            if is_closing_fence(raw, ch, len) {
+                fence = None;
+            }
+            continue;
+        }
+        if let Some(open) = opening_fence(trimmed) {
+            fence = Some(open);
+            continue;
+        }
+        if let Some((label, dest)) = ref_definition(raw) {
+            // The first definition for a label wins, as CommonMark says.
+            refs.entry(label).or_insert(dest);
+            consumed.insert(index);
+        }
+    }
+    (refs, consumed)
 }
 
 /// Only http(s) and mailto links are kept; a `javascript:` or `file:` target
@@ -555,18 +786,24 @@ impl MarkdownChapters {
         }
     }
 
-    fn flush_pending(&mut self) {
+    fn flush_pending(&mut self, refs: &LinkRefs) {
         if self.pending.is_empty() {
             return;
         }
         let joined = join_soft_lines(&self.pending);
         self.pending.clear();
-        let inline = parse_inline(&joined);
-        self.push_styled(inline, "p", None);
+        let inline = parse_inline(&joined, refs);
+        self.push_styled(inline, "p", None, refs);
     }
 
-    fn push_styled(&mut self, inline: InlineResult, kind: &str, marker: Option<String>) {
-        self.flush_pending();
+    fn push_styled(
+        &mut self,
+        inline: InlineResult,
+        kind: &str,
+        marker: Option<String>,
+        refs: &LinkRefs,
+    ) {
+        self.flush_pending(refs);
         if inline.text.is_empty() {
             return;
         }
@@ -575,14 +812,16 @@ impl MarkdownChapters {
             kind: kind.to_string(),
             marker,
             alt: None,
+            lang: None,
+            depth: None,
             spans: inline.spans,
         });
     }
 
     /// A Markdown image paragraph: the marker carries the normalised relative
     /// path the reader asks `book_asset` for; alt text rides in the style.
-    fn push_image(&mut self, src: String, alt: String) {
-        self.flush_pending();
+    fn push_image(&mut self, src: String, alt: String, refs: &LinkRefs) {
+        self.flush_pending(refs);
         self.paragraphs.push(format!("{IMAGE_PARAGRAPH_PREFIX}{src}"));
         self.styles.push(ParagraphStyle {
             kind: "image".to_string(),
@@ -591,24 +830,72 @@ impl MarkdownChapters {
         });
     }
 
-    fn push_inline(&mut self, raw: &str, kind: &str, marker: Option<String>) {
-        let inline = parse_inline(raw);
-        self.push_styled(inline, kind, marker);
+    fn push_inline(&mut self, raw: &str, kind: &str, marker: Option<String>, refs: &LinkRefs) {
+        let inline = parse_inline(raw, refs);
+        self.push_styled(inline, kind, marker, refs);
+    }
+
+    /// A list item carrying its nesting depth (`None` at top level).
+    fn push_list(&mut self, raw: &str, marker: String, depth: u8, refs: &LinkRefs) {
+        let inline = parse_inline(raw, refs);
+        self.flush_pending(refs);
+        if inline.text.is_empty() {
+            return;
+        }
+        self.paragraphs.push(inline.text);
+        self.styles.push(ParagraphStyle {
+            kind: "list".to_string(),
+            marker: Some(marker),
+            depth: (depth > 0).then_some(depth),
+            spans: inline.spans,
+            ..Default::default()
+        });
+    }
+
+    /// Folds an indented continuation line into the list item above it.
+    /// Returns `false` when the last block is not a list item, so the caller
+    /// can treat the line as an ordinary paragraph.
+    fn append_to_last_list(&mut self, extra: &str, refs: &LinkRefs) -> bool {
+        let Some(style) = self.styles.last() else { return false };
+        if style.kind != "list" {
+            return false;
+        }
+        let marker = style.marker.clone();
+        let depth = style.depth;
+        let Some(prev) = self.paragraphs.last().cloned() else { return false };
+        let joined = join_soft_lines(&[prev, extra.to_string()]);
+        let inline = parse_inline(&joined, refs);
+        if inline.text.is_empty() {
+            return true;
+        }
+        if let Some(last) = self.paragraphs.last_mut() {
+            *last = inline.text;
+        }
+        if let Some(last) = self.styles.last_mut() {
+            *last = ParagraphStyle {
+                kind: "list".to_string(),
+                marker,
+                depth,
+                spans: inline.spans,
+                ..Default::default()
+            };
+        }
+        true
     }
 
     /// Code lines are literal: no inline parsing, and no pending paragraph
-    /// should merge with them.
-    fn push_code(&mut self, line: String) {
-        self.flush_pending();
+    /// should merge with them. `lang` is set only on the block's first line.
+    fn push_code(&mut self, line: String, lang: Option<String>, refs: &LinkRefs) {
+        self.flush_pending(refs);
         if line.trim().is_empty() {
             return;
         }
         self.paragraphs.push(line);
-        self.styles.push(ParagraphStyle { kind: "code".to_string(), ..Default::default() });
+        self.styles.push(ParagraphStyle { kind: "code".to_string(), lang, ..Default::default() });
     }
 
-    fn start_chapter(&mut self, title: String) {
-        self.flush_pending();
+    fn start_chapter(&mut self, title: String, refs: &LinkRefs) {
+        self.flush_pending(refs);
         if self.title.is_some() {
             self.finish_chapter();
         }
@@ -631,8 +918,9 @@ impl MarkdownChapters {
         mut self,
         fallback_title: &str,
         frontmatter_title: Option<String>,
+        refs: &LinkRefs,
     ) -> Vec<RawChapter> {
-        self.flush_pending();
+        self.flush_pending(refs);
         if self.title.is_some() {
             let title = self.title.take().unwrap_or_default();
             let paragraphs = std::mem::take(&mut self.paragraphs);
@@ -658,31 +946,52 @@ impl MarkdownChapters {
 /// plus their formatting styles.
 fn markdown_chapters(text: &str, fallback_title: &str) -> Vec<RawChapter> {
     let lines: Vec<&str> = text.lines().collect();
-    let (frontmatter_title, body_start) = frontmatter(&lines);
+    let front = frontmatter(&lines);
+    let frontmatter_title = front.title.clone();
+    let body_start = front.body_start;
+    let (refs, definitions) = collect_references(&lines, body_start);
     let mut builder = MarkdownChapters::new();
     let mut fence: Option<(char, usize)> = None;
+    // Language of the open fence, waiting for the block's first non-empty line.
+    let mut code_lang: Option<String> = None;
+    // Indent columns of the list levels currently open, outermost first, and
+    // the indent of the list item a following indented line may continue.
+    let mut list_stack: Vec<usize> = Vec::new();
+    let mut list_indent: Option<usize> = None;
 
-    for raw in &lines[body_start..] {
+    for (index, raw) in lines.iter().enumerate().skip(body_start) {
+        if definitions.contains(&index) {
+            builder.flush_pending(&refs);
+            list_stack.clear();
+            list_indent = None;
+            continue;
+        }
+        let raw = *raw;
         if let Some((ch, len)) = fence {
             if is_closing_fence(raw, ch, len) {
                 fence = None;
+                code_lang = None;
             } else {
                 // Code is kept verbatim: `#` inside a fence is a comment, not
                 // a chapter boundary, and emphasis markers are real text.
-                builder.push_code(raw.trim_end().to_string());
+                let lang = if raw.trim().is_empty() { None } else { code_lang.take() };
+                builder.push_code(raw.trim_end().to_string(), lang, &refs);
             }
             continue;
         }
 
         let trimmed = raw.trim();
         if trimmed.is_empty() {
-            builder.flush_pending();
+            builder.flush_pending(&refs);
             continue;
         }
 
         if let Some(open) = opening_fence(trimmed) {
-            builder.flush_pending();
+            builder.flush_pending(&refs);
             fence = Some(open);
+            code_lang = fence_language(trimmed);
+            list_stack.clear();
+            list_indent = None;
             continue;
         }
 
@@ -691,12 +1000,14 @@ fn markdown_chapters(text: &str, fallback_title: &str) -> Vec<RawChapter> {
             if !builder.pending.is_empty() {
                 let joined = join_soft_lines(&builder.pending);
                 builder.pending.clear();
-                let inline = parse_inline(&joined);
+                let inline = parse_inline(&joined, &refs);
                 if level == 1 {
-                    builder.start_chapter(inline.text);
+                    builder.start_chapter(inline.text, &refs);
                 } else {
-                    builder.push_styled(inline, "h2", None);
+                    builder.push_styled(inline, "h2", None, &refs);
                 }
+                list_stack.clear();
+                list_indent = None;
                 continue;
             }
             if level == 1 {
@@ -705,38 +1016,51 @@ fn markdown_chapters(text: &str, fallback_title: &str) -> Vec<RawChapter> {
             // A lone `---` is a horizontal rule and is skipped below.
         }
 
-        if let Some((level, inline)) = markdown_heading(raw) {
+        if let Some((level, inline)) = markdown_heading(raw, &refs) {
             if level == 1 {
-                builder.start_chapter(inline.text);
+                builder.start_chapter(inline.text, &refs);
             } else {
-                builder.push_styled(inline, &format!("h{level}"), None);
+                builder.push_styled(inline, &format!("h{level}"), None, &refs);
             }
+            list_stack.clear();
+            list_indent = None;
             continue;
         }
 
         if is_horizontal_rule(trimmed) {
-            builder.flush_pending();
+            builder.flush_pending(&refs);
+            list_stack.clear();
+            list_indent = None;
             continue;
         }
 
-        // A standalone Markdown image: local relative paths become image
-        // paragraphs (the import copies the file into the library's asset
-        // directory); remote or unsafe targets keep their alt text.
-        if let Some((alt, dest)) = standalone_image(trimmed) {
+        // A standalone Markdown image (or `<img>` tag): local relative paths
+        // become image paragraphs (the import copies the file into the
+        // library's asset directory); remote or unsafe targets keep their alt
+        // text.
+        if let Some((alt, dest)) = standalone_image(trimmed, &refs).or_else(|| html_image(trimmed))
+        {
             match local_image_path(&dest) {
-                Some(src) => builder.push_image(src, alt),
-                None => builder.push_inline(&alt, "p", None),
+                Some(src) => builder.push_image(src, alt, &refs),
+                None => builder.push_inline(&alt, "p", None, &refs),
             }
+            list_stack.clear();
+            list_indent = None;
             continue;
         }
 
         if let Some(cells) = table_cells(trimmed) {
-            builder.flush_pending();
+            builder.flush_pending(&refs);
             if !is_table_separator(&cells) {
+                // A row immediately above the `---` separator is the header.
+                let is_header = lines
+                    .get(index + 1)
+                    .and_then(|next| table_cells(next.trim()))
+                    .is_some_and(|next| is_table_separator(&next));
                 let mut row = InlineBuild::default();
                 let mut first = true;
                 for cell in &cells {
-                    let parsed = parse_inline(cell);
+                    let parsed = parse_inline(cell, &refs);
                     if parsed.text.is_empty() {
                         continue;
                     }
@@ -746,33 +1070,76 @@ fn markdown_chapters(text: &str, fallback_title: &str) -> Vec<RawChapter> {
                     first = false;
                     row.append(parsed);
                 }
-                builder.push_styled(row.finish(), "table", None);
+                builder.push_styled(
+                    row.finish(),
+                    if is_header { "table-head" } else { "table" },
+                    None,
+                    &refs,
+                );
             }
+            list_stack.clear();
+            list_indent = None;
             continue;
         }
 
         if let Some(rest) = strip_blockquote(trimmed) {
             if !rest.is_empty() {
-                builder.push_inline(rest, "quote", None);
+                if let Some((alt, dest)) = standalone_image(rest, &refs) {
+                    match local_image_path(&dest) {
+                        Some(src) => builder.push_image(src, alt, &refs),
+                        None => builder.push_inline(&alt, "quote", None, &refs),
+                    }
+                } else {
+                    builder.push_inline(rest, "quote", None, &refs);
+                }
             }
+            list_stack.clear();
+            list_indent = None;
             continue;
         }
 
         if let Some((marker, rest)) = list_item(trimmed) {
+            let indent = leading_columns(raw);
+            while list_stack.last().is_some_and(|top| indent < *top) {
+                list_stack.pop();
+            }
+            if list_stack.last().is_none_or(|top| indent > *top) {
+                list_stack.push(indent);
+            }
+            let depth = (list_stack.len().saturating_sub(1) as u8).min(8);
             let (marker, rest) = task_item(marker, rest);
-            builder.push_inline(rest, "list", Some(marker));
+            if let Some((alt, dest)) = standalone_image(rest, &refs)
+                && let Some(src) = local_image_path(&dest)
+            {
+                builder.push_image(src, alt, &refs);
+                list_indent = Some(indent);
+                continue;
+            }
+            builder.push_list(rest, marker, depth, &refs);
+            list_indent = Some(indent);
             continue;
         }
 
+        // An indented line under a list item continues that item instead of
+        // starting a separate paragraph.
+        if let Some(indent) = list_indent
+            && leading_columns(raw) > indent
+            && builder.append_to_last_list(trimmed, &refs)
+        {
+            continue;
+        }
+
+        list_stack.clear();
+        list_indent = None;
         builder.pending.push(trimmed.to_string());
     }
 
-    builder.finish(fallback_title, frontmatter_title)
+    builder.finish(fallback_title, frontmatter_title, &refs)
 }
 
 /// ATX heading (`# `, `## `, ...) → its level and cleaned inline run, or
 /// `None` for a normal line.
-fn markdown_heading(line: &str) -> Option<(u8, InlineResult)> {
+fn markdown_heading(line: &str, refs: &LinkRefs) -> Option<(u8, InlineResult)> {
     // CommonMark allows up to three spaces of indent; a tab or four spaces is
     // an indented code block, not a heading.
     let trimmed = line.trim_start_matches(' ');
@@ -799,7 +1166,7 @@ fn markdown_heading(line: &str) -> Option<(u8, InlineResult)> {
     if end < bytes.len() && (end == 0 || bytes[end - 1] == b' ' || bytes[end - 1] == b'\t') {
         content = content[..end].trim_end();
     }
-    let inline = parse_inline(content);
+    let inline = parse_inline(content, refs);
     if inline.text.is_empty() {
         return None;
     }
@@ -821,12 +1188,23 @@ fn setext_level(line: &str) -> Option<u8> {
     }
 }
 
-/// YAML frontmatter at the very top of the file: its `title`, if any, and the
-/// line index where the body starts. Unclosed `---` is a horizontal rule, not
-/// frontmatter.
-fn frontmatter(lines: &[&str]) -> (Option<String>, usize) {
+/// YAML frontmatter fields the shelf can show. Only the scalar fields a
+/// Markdown book commonly carries are read; nested YAML is out of scope.
+#[derive(Debug, Default)]
+struct Frontmatter {
+    title: Option<String>,
+    authors: Vec<String>,
+    description: Option<String>,
+    language: Option<String>,
+    body_start: usize,
+}
+
+/// YAML frontmatter at the very top of the file. Unclosed `---` is a
+/// horizontal rule, not frontmatter.
+fn frontmatter(lines: &[&str]) -> Frontmatter {
+    let mut result = Frontmatter::default();
     if lines.first().map(|line| line.trim_end()) != Some("---") {
-        return (None, 0);
+        return result;
     }
     let Some(end) = lines
         .iter()
@@ -835,18 +1213,78 @@ fn frontmatter(lines: &[&str]) -> (Option<String>, usize) {
         .find(|(_, line)| matches!(line.trim_end(), "---" | "..."))
         .map(|(index, _)| index)
     else {
-        return (None, 0);
+        return result;
     };
-    let mut title = None;
-    for line in &lines[1..end] {
-        if let Some(rest) = line.trim_start().strip_prefix("title:") {
-            let value = rest.trim().trim_matches(|c| c == '"' || c == '\'').trim();
-            if !value.is_empty() {
-                title = Some(strip_inline(value));
+    result.body_start = end + 1;
+    let unquote =
+        |value: &str| value.trim().trim_matches(|c| c == '"' || c == '\'').trim().to_string();
+
+    let mut i = 1;
+    while i < end {
+        let line = lines[i];
+        i += 1;
+        let trimmed = line.trim();
+        if trimmed.is_empty() || trimmed.starts_with('#') {
+            continue;
+        }
+        let Some((key, value)) = trimmed.split_once(':') else { continue };
+        let key = key.trim().to_ascii_lowercase();
+        let value = value.trim();
+        match key.as_str() {
+            "title" => {
+                let title = unquote(value);
+                if !title.is_empty() {
+                    result.title = Some(strip_inline(&title));
+                }
             }
+            "author" | "authors" => {
+                let mut names = parse_frontmatter_list(value, &unquote);
+                // Block list form: `authors:` followed by `- 甲` lines.
+                if names.is_empty() {
+                    while i < end {
+                        let next = lines[i].trim();
+                        let Some(item) = next.strip_prefix("- ") else { break };
+                        let item = unquote(item);
+                        if !item.is_empty() {
+                            names.push(item);
+                        }
+                        i += 1;
+                    }
+                }
+                if !names.is_empty() {
+                    result.authors = names;
+                }
+            }
+            "description" | "summary" => {
+                let text = unquote(value);
+                if !text.is_empty() {
+                    result.description = Some(text);
+                }
+            }
+            "language" | "lang" => {
+                let text = unquote(value);
+                if !text.is_empty() {
+                    result.language = Some(text);
+                }
+            }
+            _ => {}
         }
     }
-    (title, end + 1)
+    result
+}
+
+/// Parses an inline frontmatter list (`["甲", "乙"]` or `[甲, 乙]`) or a
+/// single scalar value.
+fn parse_frontmatter_list(value: &str, unquote: &impl Fn(&str) -> String) -> Vec<String> {
+    let value = value.trim();
+    if value.is_empty() {
+        return Vec::new();
+    }
+    if let Some(inner) = value.strip_prefix('[').and_then(|rest| rest.strip_suffix(']')) {
+        return inner.split(',').map(unquote).filter(|item| !item.is_empty()).collect();
+    }
+    let single = unquote(value);
+    (!single.is_empty()).then_some(single).into_iter().collect()
 }
 
 fn opening_fence(line: &str) -> Option<(char, usize)> {
@@ -863,6 +1301,18 @@ fn opening_fence(line: &str) -> Option<(char, usize)> {
         return None;
     }
     Some((ch, len))
+}
+
+/// The language tag on an opening fence line (` ```rust ` → `rust`).
+fn fence_language(line: &str) -> Option<String> {
+    let ch = line.chars().next()?;
+    let len = line.chars().take_while(|c| *c == ch).count();
+    let info = line[len..].trim();
+    let token = info.split_whitespace().next()?.trim_matches(|c| c == '{' || c == '}');
+    if token.is_empty() || token.chars().count() > 24 {
+        return None;
+    }
+    Some(token.to_string())
 }
 
 fn is_closing_fence(line: &str, ch: char, min: usize) -> bool {
@@ -977,6 +1427,19 @@ fn is_cjk(c: char) -> bool {
     )
 }
 
+/// Leading indentation width in columns (a tab counts as four).
+fn leading_columns(line: &str) -> usize {
+    let mut columns = 0;
+    for ch in line.chars() {
+        match ch {
+            ' ' => columns += 1,
+            '\t' => columns += 4,
+            _ => break,
+        }
+    }
+    columns
+}
+
 /// Detects "第N章 / Chapter N"-style chapter markers.
 fn text_heading(line: &str) -> Option<String> {
     if line.chars().count() > MAX_HEADING_CHARS {
@@ -1024,25 +1487,37 @@ pub fn title_from_stem(path: &Path) -> String {
         .to_string()
 }
 
-/// The title a Markdown file carries: frontmatter `title`, or the H1 heading
-/// on the first non-empty line.
-fn markdown_title(path: &Path) -> Option<String> {
-    let file = std::fs::File::open(path).ok()?;
+/// Reads the first few kilobytes of a Markdown file and returns its book
+/// title (frontmatter `title`, else the first H1) alongside the other
+/// frontmatter fields.
+fn markdown_head(path: &Path) -> (Option<String>, Frontmatter) {
+    let Ok(file) = std::fs::File::open(path) else {
+        return (None, Frontmatter::default());
+    };
     let mut buffer = Vec::new();
-    file.take(HEADING_SCAN_BYTES).read_to_end(&mut buffer).ok()?;
+    if file.take(HEADING_SCAN_BYTES).read_to_end(&mut buffer).is_err() {
+        return (None, Frontmatter::default());
+    }
 
     let head = decode_text(&buffer);
     let head = head.strip_prefix('\u{feff}').unwrap_or(&head);
     let lines: Vec<&str> = head.lines().collect();
-    let (frontmatter_title, start) = frontmatter(&lines);
-    if let Some(title) = frontmatter_title {
-        return Some(title);
+    let front = frontmatter(&lines);
+    if front.title.is_some() {
+        return (front.title.clone(), front);
     }
-    let line = lines[start..].iter().map(|line| line.trim()).find(|line| !line.is_empty())?;
-    let (level, inline) = markdown_heading(line)?;
-    // Only an H1 names the book: a document that opens on a `##` section
-    // reads better under its file name than under one section's heading.
-    (level == 1 && !inline.text.is_empty()).then_some(inline.text)
+    let title = lines[front.body_start..]
+        .iter()
+        .map(|line| line.trim())
+        .find(|line| !line.is_empty())
+        .and_then(|line| {
+            let (level, inline) = markdown_heading(line, &LinkRefs::new())?;
+            // Only an H1 names the book: a document that opens on a `##`
+            // section reads better under its file name than under one
+            // section's heading.
+            (level == 1 && !inline.text.is_empty()).then_some(inline.text)
+        });
+    (title, front)
 }
 
 #[cfg(test)]
@@ -1190,7 +1665,7 @@ mod tests {
                 "a | b",
             ]
         );
-        assert_eq!(kinds(chapter), ["p", "list", "list", "list", "quote", "table", "table"]);
+        assert_eq!(kinds(chapter), ["p", "list", "list", "list", "quote", "table-head", "table"]);
         assert_eq!(chapter.styles[1].marker.as_deref(), Some("•"));
         assert_eq!(chapter.styles[2].marker.as_deref(), Some("☑"));
         assert_eq!(chapter.styles[3].marker.as_deref(), Some("1."));
@@ -1232,6 +1707,8 @@ mod tests {
         assert_eq!(chapters.len(), 1, "{chapters:?}");
         assert_eq!(texts(&chapters[0]), ["# 注释", "  echo **hi**", "尾"]);
         assert_eq!(kinds(&chapters[0]), ["code", "code", "p"]);
+        assert_eq!(chapters[0].styles[0].lang.as_deref(), Some("bash"));
+        assert_eq!(chapters[0].styles[1].lang, None, "语言标签只挂在代码块首行");
         assert!(chapters[0].styles[1].spans.is_empty(), "代码里的 ** 不是强调");
 
         std::fs::remove_dir_all(&dir).ok();
@@ -1265,6 +1742,33 @@ mod tests {
         assert_eq!(chapters.len(), 1, "{chapters:?}");
         assert_eq!(chapters[0].title.as_deref(), Some("我的书"));
         assert_eq!(texts(&chapters[0]), ["小节", "正文"]);
+
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn markdown_reads_author_description_and_language_from_frontmatter() {
+        let dir = fixture::temp_dir("md-frontmatter-meta");
+        let path = dir.join("notes.md");
+        std::fs::write(
+            &path,
+            "---\ntitle: 书名\nauthors:\n  - 甲\n  - \"乙\"\ndescription: '一段简介'\nlanguage: zh-CN\n---\n\n正文\n",
+        )
+        .expect("write");
+
+        let metadata = read_metadata(&path, BookFormat::Markdown).expect("read");
+        assert_eq!(metadata.title, "书名");
+        assert_eq!(metadata.authors, ["甲", "乙"]);
+        assert_eq!(metadata.description.as_deref(), Some("一段简介"));
+        assert_eq!(metadata.language.as_deref(), Some("zh-CN"));
+
+        let inline = dir.join("inline.md");
+        std::fs::write(&inline, "---\nauthor: [甲, 乙]\nsummary: 摘要\nlang: en\n---\n\n正文\n")
+            .expect("write");
+        let metadata = read_metadata(&inline, BookFormat::Markdown).expect("read");
+        assert_eq!(metadata.authors, ["甲", "乙"]);
+        assert_eq!(metadata.description.as_deref(), Some("摘要"));
+        assert_eq!(metadata.language.as_deref(), Some("en"));
 
         std::fs::remove_dir_all(&dir).ok();
     }
@@ -1334,6 +1838,136 @@ mod tests {
         assert_eq!(kinds(&chapters[0])[3], "p");
         assert!(read_markdown_asset(&assets, "../secret.png").is_err());
         assert!(read_markdown_asset(&assets, "img/missing.png").is_err());
+
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn markdown_resolves_reference_links_and_images() {
+        let dir = fixture::temp_dir("md-refs");
+        let md = dir.join("book.md");
+        std::fs::create_dir_all(dir.join("img")).expect("dir");
+        let bytes = vec![9u8, 8, 7];
+        std::fs::write(dir.join("img/pic.png"), &bytes).expect("image");
+        std::fs::write(
+            &md,
+            "# 章\n\n见 [链接][site]、[折叠][] 与 [快捷]。\n\n![山景][pic]\n\n[未定义][nope]\n\n[site]: https://example.com/a\n[折叠]: <https://example.com/b> \"标题\"\n[快捷]: https://example.com/c\n[pic]: img/pic.png\n\n```\n[site]: https://wrong.example\n```\n",
+        )
+        .expect("write");
+
+        let mut chapters = read_chapters(&md, BookFormat::Markdown).expect("read");
+        assert_eq!(chapters.len(), 1, "{chapters:?}");
+        let chapter = &chapters[0];
+        assert_eq!(
+            texts(chapter),
+            [
+                "见 链接、折叠 与 快捷。",
+                "\u{FFFC}img/pic.png",
+                "[未定义][nope]",
+                "[site]: https://wrong.example",
+            ]
+        );
+        assert_eq!(kinds(chapter), ["p", "image", "p", "code"]);
+        assert_eq!(
+            span_text(chapter, 0, "link"),
+            ["链接", "折叠", "快捷"],
+            "引用式链接要解析成可点击链接"
+        );
+        let hrefs: Vec<&str> = chapter.styles[0]
+            .spans
+            .iter()
+            .filter(|span| span.kind == "link")
+            .filter_map(|span| span.href.as_deref())
+            .collect();
+        assert_eq!(
+            hrefs,
+            ["https://example.com/a", "https://example.com/b", "https://example.com/c"]
+        );
+        assert_eq!(chapter.styles[1].alt.as_deref(), Some("山景"));
+
+        let assets = dir.join("assets");
+        let copied = copy_markdown_assets(&mut chapters, &md, &assets).expect("copy");
+        assert_eq!(copied, 1);
+        assert_eq!(read_markdown_asset(&assets, "img/pic.png").expect("asset"), bytes);
+
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn markdown_images_inside_lists_quotes_and_img_tags_are_recognised() {
+        let dir = fixture::temp_dir("md-image-blocks");
+        let md = dir.join("book.md");
+        std::fs::create_dir_all(dir.join("img")).expect("dir");
+        let bytes = vec![4u8, 5, 6];
+        for name in ["a.png", "b.png", "c.png"] {
+            std::fs::write(dir.join("img").join(name), &bytes).expect("image");
+        }
+        std::fs::write(
+            &md,
+            "# 章\n\n- ![列表图](img/a.png)\n\n> ![引用图](img/b.png)\n\n<img src=\"img/c.png\" alt=\"标签图\">\n\n<img src='https://example.com/x.png' alt='远程图'>\n",
+        )
+        .expect("write");
+
+        let mut chapters = read_chapters(&md, BookFormat::Markdown).expect("read");
+        let chapter = &chapters[0];
+        assert_eq!(
+            texts(chapter),
+            ["\u{FFFC}img/a.png", "\u{FFFC}img/b.png", "\u{FFFC}img/c.png", "远程图",]
+        );
+        assert_eq!(kinds(chapter), ["image", "image", "image", "p"]);
+        assert_eq!(chapter.styles[0].alt.as_deref(), Some("列表图"));
+        assert_eq!(chapter.styles[1].alt.as_deref(), Some("引用图"));
+        assert_eq!(chapter.styles[2].alt.as_deref(), Some("标签图"));
+
+        let assets = dir.join("assets");
+        let copied = copy_markdown_assets(&mut chapters, &md, &assets).expect("copy");
+        assert_eq!(copied, 3);
+        assert_eq!(read_markdown_asset(&assets, "img/c.png").expect("asset"), bytes);
+
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn markdown_nests_lists_and_joins_continuation_lines() {
+        let dir = fixture::temp_dir("md-nested-list");
+        let path = dir.join("book.md");
+        std::fs::write(
+            &path,
+            "# 章\n\n- 第一项\n  续行一\n  - 子项甲\n  - 子项乙\n    - 孙项\n- 第二项\n\n普通段落\n",
+        )
+        .expect("write");
+
+        let chapters = read_chapters(&path, BookFormat::Markdown).expect("read");
+        let chapter = &chapters[0];
+        assert_eq!(
+            texts(chapter),
+            ["第一项续行一", "子项甲", "子项乙", "孙项", "第二项", "普通段落"]
+        );
+        assert_eq!(kinds(chapter), ["list", "list", "list", "list", "list", "p"]);
+        assert_eq!(chapter.styles[0].depth, None);
+        assert_eq!(chapter.styles[1].depth, Some(1));
+        assert_eq!(chapter.styles[2].depth, Some(1));
+        assert_eq!(chapter.styles[3].depth, Some(2));
+        assert_eq!(chapter.styles[4].depth, None);
+
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn markdown_decodes_entities_and_highlights_but_keeps_footnote_definitions() {
+        let dir = fixture::temp_dir("md-entities");
+        let path = dir.join("book.md");
+        std::fs::write(
+            &path,
+            "# 章\n\nA&nbsp;B &amp; C &#20013; &#x6587; ==重点== 与未闭合 ==\n\n[^1]: 脚注内容\n",
+        )
+        .expect("write");
+
+        let chapters = read_chapters(&path, BookFormat::Markdown).expect("read");
+        let chapter = &chapters[0];
+        assert_eq!(texts(chapter), ["A\u{00A0}B & C 中 文 重点 与未闭合 ==", "[^1]: 脚注内容"]);
+        assert_eq!(span_text(chapter, 0, "mark"), ["重点"]);
+        assert_eq!(kinds(chapter), ["p", "p"]);
 
         std::fs::remove_dir_all(&dir).ok();
     }

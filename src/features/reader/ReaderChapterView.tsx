@@ -55,6 +55,10 @@ export interface RenderedParagraph {
   link: { idx: number; text: string } | null;
   kind: string;
   marker: string | null;
+  /** Language tag of a fenced code block's first line. */
+  lang: string | null;
+  /** List nesting level, 0 at the top. */
+  depth: number;
   segments: Segment[];
 }
 
@@ -100,6 +104,13 @@ function renderMarks(
           <code key={markKey} className="prose-inline-code">
             {node}
           </code>
+        );
+        break;
+      case "mark":
+        node = (
+          <mark key={markKey} className="prose-mark">
+            {node}
+          </mark>
         );
         break;
       case "link":
@@ -441,6 +452,184 @@ export function ReaderChapterView({
     );
   }
 
+  const renderParagraph = (
+    paragraph: RenderedParagraph,
+    paragraphIndex: number,
+    inCodeBlock = false,
+  ) => {
+    const { idx, key, imagePath, imageAlt, link, segments, kind, marker, depth } = paragraph;
+    if (link !== null) {
+      return (
+        <p key={key} data-para-idx={idx} className="my-6">
+          <button
+            type="button"
+            onClick={() => prose.onGoTo(link.idx)}
+            className="focus-visible:focus-ring cursor-pointer underline decoration-dotted underline-offset-4 transition-opacity hover:opacity-70"
+            style={{ color: "var(--accent)" }}
+          >
+            {link.text}
+          </button>
+        </p>
+      );
+    }
+    if (imagePath !== null) {
+      return (
+        <p key={key} data-para-idx={idx} className="image-para my-6 text-center">
+          <ChapterImage
+            bookId={bookId}
+            path={imagePath}
+            alt={imageAlt ?? ""}
+            onOpen={() => {
+              const imageNo = images.findIndex(
+                (image) => image.chapterIdx === chapterIdx && image.path === imagePath,
+              );
+              if (imageNo >= 0) onOpenImage(imageNo);
+            }}
+          />
+        </p>
+      );
+    }
+    const nextKind = prose.paragraphs[paragraphIndex + 1]?.kind;
+    const isHeading = /^h[2-6]$/.test(kind);
+    const blockStyle: CSSProperties = {
+      ...(kind === "p"
+        ? {
+            marginBottom: `${prose.gap}em`,
+            textIndent: prose.indent ? "2em" : undefined,
+          }
+        : {}),
+      ...(kind === "code" && !inCodeBlock && nextKind !== "code"
+        ? { marginBottom: `${prose.gap}em` }
+        : {}),
+      ...(kind === "list" && depth > 0 ? { marginLeft: `${depth * 1.5}em` } : {}),
+      // Column layouts measure against real heights; dropping
+      // off-screen content corrupts the page boundaries.
+      ...(paged ? {} : { contentVisibility: "auto", containIntrinsicSize: "auto 3em" }),
+    };
+    const renderRuns = (runs: (typeof segments)[number]["runs"], allowLinks = true) =>
+      runs.map((run) => (
+        <span key={run.key} className="contents">
+          {renderMarks(run.text, run.marks, run.key, allowLinks)}
+        </span>
+      ));
+    return (
+      <p
+        key={key}
+        data-para-idx={idx}
+        data-marker={marker ?? undefined}
+        className={cn(
+          kind === "p" && "text-justify text-pretty",
+          isHeading && `prose-heading prose-${kind}`,
+          kind === "quote" && "prose-quote",
+          kind === "code" && "prose-code",
+          kind === "list" && "prose-list",
+          kind === "table" && "prose-table",
+          kind === "table-head" && "prose-table prose-table-head",
+        )}
+        style={blockStyle}
+      >
+        {segments.map((segment) =>
+          segment.tts ? (
+            // The reading voice's own run. Same ink as a saved
+            // mark — one wash, both reading paths — and the same ink on
+            // every format, whichever shape the reader picked. The
+            // attribute is what tells this mark from a highlight's: they
+            // share the tag and the class, and a test that has to find
+            // where the voice is cannot go by either.
+            <mark key={segment.key} data-tts-wash className="text-inherit" style={prose.ttsWash}>
+              {renderRuns(segment.runs)}
+            </mark>
+          ) : segment.highlighted ? (
+            segment.annotationId ? (
+              // An annotation-backed run opens the same toolbar
+              // a fresh selection gets, in edit mode. The
+              // wrapper is an anchor, not a `<button>`: buttons
+              // render as inline-block even with
+              // `display: inline`, and one atomic box breaks
+              // the paragraph's justified line breaking. A
+              // native anchor is focusable and Enter-clickable
+              // for free; the inner `<mark>` keeps the
+              // highlight semantics. The ink comes from the
+              // annotation's own colour and style.
+              <a
+                key={segment.key}
+                href={`#note-${segment.annotationId}`}
+                className="cursor-pointer"
+                onClick={(event) => {
+                  event.preventDefault();
+                  const annotation = prose.annotations?.find((a) => a.id === segment.annotationId);
+                  if (!annotation) return;
+                  prose.onEditAnnotation(annotation, event.clientX, event.clientY);
+                }}
+              >
+                <mark
+                  className="text-inherit"
+                  style={prose.ink(segment.color, segment.style as AnnotationStyle | null)}
+                >
+                  {renderRuns(segment.runs, false)}
+                </mark>
+              </a>
+            ) : searchMark ? (
+              <mark
+                key={segment.key}
+                data-search-hit
+                className={searchMarkCss ? undefined : "search-hit"}
+                style={searchMarkCss ?? undefined}
+              >
+                {renderRuns(segment.runs)}
+              </mark>
+            ) : (
+              <span key={segment.key} data-search-hit>
+                {renderRuns(segment.runs)}
+              </span>
+            )
+          ) : (
+            <span key={segment.key} className="contents">
+              {renderRuns(segment.runs)}
+            </span>
+          ),
+        )}
+      </p>
+    );
+  };
+
+  // Consecutive code lines share one box (and the fence's language label):
+  // each line stays its own `<p data-para-idx>` so offsets and annotations
+  // keep addressing the same text.
+  const proseNodes: ReactNode[] = [];
+  if (!prose.pending) {
+    let i = 0;
+    while (i < prose.paragraphs.length) {
+      const paragraph = prose.paragraphs[i]!;
+      if (paragraph.kind === "code" && paragraph.imagePath === null && paragraph.link === null) {
+        const start = i;
+        while (
+          i < prose.paragraphs.length &&
+          prose.paragraphs[i]!.kind === "code" &&
+          prose.paragraphs[i]!.imagePath === null &&
+          prose.paragraphs[i]!.link === null
+        ) {
+          i += 1;
+        }
+        const group = prose.paragraphs.slice(start, i);
+        const lang = group[0]?.lang ?? null;
+        proseNodes.push(
+          <div
+            key={`code-${group[0]!.key}`}
+            className="prose-code-block"
+            data-lang={lang ?? undefined}
+            style={{ marginBottom: `${prose.gap}em` }}
+          >
+            {group.map((item, offset) => renderParagraph(item, start + offset, true))}
+          </div>,
+        );
+      } else {
+        proseNodes.push(renderParagraph(paragraph, i));
+        i += 1;
+      }
+    }
+  }
+
   return (
     <article
       key={chapterIdx}
@@ -453,149 +642,7 @@ export function ReaderChapterView({
       )}
       style={prose.style}
     >
-      {prose.pending ? (
-        <p className="text-sm opacity-60">正在加载章节…</p>
-      ) : (
-        prose.paragraphs.map((paragraph, paragraphIndex) => {
-          const { idx, key, imagePath, imageAlt, link, segments, kind, marker } = paragraph;
-          if (link !== null) {
-            return (
-              <p key={key} data-para-idx={idx} className="my-6">
-                <button
-                  type="button"
-                  onClick={() => prose.onGoTo(link.idx)}
-                  className="focus-visible:focus-ring cursor-pointer underline decoration-dotted underline-offset-4 transition-opacity hover:opacity-70"
-                  style={{ color: "var(--accent)" }}
-                >
-                  {link.text}
-                </button>
-              </p>
-            );
-          }
-          if (imagePath !== null) {
-            return (
-              <p key={key} data-para-idx={idx} className="image-para my-6 text-center">
-                <ChapterImage
-                  bookId={bookId}
-                  path={imagePath}
-                  alt={imageAlt ?? ""}
-                  onOpen={() => {
-                    const imageNo = images.findIndex(
-                      (image) => image.chapterIdx === chapterIdx && image.path === imagePath,
-                    );
-                    if (imageNo >= 0) onOpenImage(imageNo);
-                  }}
-                />
-              </p>
-            );
-          }
-          const nextKind = prose.paragraphs[paragraphIndex + 1]?.kind;
-          const isHeading = /^h[2-6]$/.test(kind);
-          const blockStyle: CSSProperties = {
-            ...(kind === "p"
-              ? {
-                  marginBottom: `${prose.gap}em`,
-                  textIndent: prose.indent ? "2em" : undefined,
-                }
-              : {}),
-            ...(kind === "code" && nextKind !== "code" ? { marginBottom: `${prose.gap}em` } : {}),
-            // Column layouts measure against real heights; dropping
-            // off-screen content corrupts the page boundaries.
-            ...(paged ? {} : { contentVisibility: "auto", containIntrinsicSize: "auto 3em" }),
-          };
-          const renderRuns = (runs: (typeof segments)[number]["runs"], allowLinks = true) =>
-            runs.map((run) => (
-              <span key={run.key} className="contents">
-                {renderMarks(run.text, run.marks, run.key, allowLinks)}
-              </span>
-            ));
-          return (
-            <p
-              key={key}
-              data-para-idx={idx}
-              data-marker={marker ?? undefined}
-              className={cn(
-                kind === "p" && "text-justify text-pretty",
-                isHeading && `prose-heading prose-${kind}`,
-                kind === "quote" && "prose-quote",
-                kind === "code" && "prose-code",
-                kind === "list" && "prose-list",
-                kind === "table" && "prose-table",
-              )}
-              style={blockStyle}
-            >
-              {segments.map((segment) =>
-                segment.tts ? (
-                  // The reading voice's own run. Same ink as a saved
-                  // mark — one wash, both reading paths — and the same ink on
-                  // every format, whichever shape the reader picked. The
-                  // attribute is what tells this mark from a highlight's: they
-                  // share the tag and the class, and a test that has to find
-                  // where the voice is cannot go by either.
-                  <mark
-                    key={segment.key}
-                    data-tts-wash
-                    className="text-inherit"
-                    style={prose.ttsWash}
-                  >
-                    {renderRuns(segment.runs)}
-                  </mark>
-                ) : segment.highlighted ? (
-                  segment.annotationId ? (
-                    // An annotation-backed run opens the same toolbar
-                    // a fresh selection gets, in edit mode. The
-                    // wrapper is an anchor, not a `<button>`: buttons
-                    // render as inline-block even with
-                    // `display: inline`, and one atomic box breaks
-                    // the paragraph's justified line breaking. A
-                    // native anchor is focusable and Enter-clickable
-                    // for free; the inner `<mark>` keeps the
-                    // highlight semantics. The ink comes from the
-                    // annotation's own colour and style.
-                    <a
-                      key={segment.key}
-                      href={`#note-${segment.annotationId}`}
-                      className="cursor-pointer"
-                      onClick={(event) => {
-                        event.preventDefault();
-                        const annotation = prose.annotations?.find(
-                          (a) => a.id === segment.annotationId,
-                        );
-                        if (!annotation) return;
-                        prose.onEditAnnotation(annotation, event.clientX, event.clientY);
-                      }}
-                    >
-                      <mark
-                        className="text-inherit"
-                        style={prose.ink(segment.color, segment.style as AnnotationStyle | null)}
-                      >
-                        {renderRuns(segment.runs, false)}
-                      </mark>
-                    </a>
-                  ) : searchMark ? (
-                    <mark
-                      key={segment.key}
-                      data-search-hit
-                      className={searchMarkCss ? undefined : "search-hit"}
-                      style={searchMarkCss ?? undefined}
-                    >
-                      {renderRuns(segment.runs)}
-                    </mark>
-                  ) : (
-                    <span key={segment.key} data-search-hit>
-                      {renderRuns(segment.runs)}
-                    </span>
-                  )
-                ) : (
-                  <span key={segment.key} className="contents">
-                    {renderRuns(segment.runs)}
-                  </span>
-                ),
-              )}
-            </p>
-          );
-        })
-      )}
+      {prose.pending ? <p className="text-sm opacity-60">正在加载章节…</p> : proseNodes}
     </article>
   );
 }

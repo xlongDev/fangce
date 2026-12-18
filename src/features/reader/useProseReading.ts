@@ -52,14 +52,26 @@ export interface ProseParagraph {
   /** A link marker renders as a tappable entry that jumps to the target
    *  chapter (in-book tables of contents). */
   link: { idx: number; text: string } | null;
-  /** Markdown block kind: `p`, `h2`..`h6`, `quote`, `code`, `list` or `table`. */
+  /** Markdown block kind: `p`, `h2`..`h6`, `quote`, `code`, `list`, `table`,
+   *  `table-head` or `image`. */
   kind: string;
   /** List marker (`•`, `1.`, `☐`, `☑`) painted via CSS, or `null`. */
   marker: string | null;
+  /** Language tag of a fenced code block (first line only), or `null`. */
+  lang: string | null;
+  /** List nesting level, 0 at the top. */
+  depth: number;
   segments: ProseSegment[];
 }
 
-const MARK_ORDER: Record<string, number> = { link: 0, strong: 1, em: 2, strike: 3, code: 4 };
+const MARK_ORDER: Record<string, number> = {
+  link: 0,
+  strong: 1,
+  em: 2,
+  strike: 3,
+  code: 4,
+  mark: 5,
+};
 
 /** Cuts one highlight segment into runs at the paragraph's inline span edges. */
 function runsForSegment(
@@ -241,6 +253,8 @@ export function useProseReading({
         link,
         kind: style?.kind ?? "p",
         marker: style?.marker ?? null,
+        lang: style?.lang ?? null,
+        depth: style?.depth ?? 0,
         segments: highlightSegments(
           paragraphs,
           idx,

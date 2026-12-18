@@ -42,6 +42,7 @@ pub struct BatchExportSummary {
 
 pub fn export(
     library: &Library,
+    books_dir: &Path,
     ids: &[String],
     dest: &Path,
     kind: BatchExportKind,
@@ -50,8 +51,10 @@ pub fn export(
 ) -> AppResult<BatchExportSummary> {
     match kind {
         BatchExportKind::Originals => originals(library, ids, dest),
-        BatchExportKind::Packs => packs(library, ids, dest, false, None, include_ai),
-        BatchExportKind::Encrypted => packs(library, ids, dest, true, password, include_ai),
+        BatchExportKind::Packs => packs(library, books_dir, ids, dest, false, None, include_ai),
+        BatchExportKind::Encrypted => {
+            packs(library, books_dir, ids, dest, true, password, include_ai)
+        }
         BatchExportKind::Catalog => catalog(library, ids, dest),
     }
 }
@@ -78,6 +81,7 @@ fn catalog(library: &Library, ids: &[String], dest: &Path) -> AppResult<BatchExp
 /// members are random bytes), so deflating the outer archive buys nothing.
 fn packs(
     library: &Library,
+    books_dir: &Path,
     ids: &[String],
     dest: &Path,
     encrypted: bool,
@@ -111,7 +115,7 @@ fn packs(
             continue;
         }
 
-        let bytes = pack::archive(library, id, encrypted, password, include_ai)?;
+        let bytes = pack::archive(library, books_dir, id, encrypted, password, include_ai)?;
         zip.start_file(entry_name(index + 1, &book.title, extension), options)?;
         zip.write_all(&bytes)?;
         exported += 1;
@@ -189,15 +193,16 @@ mod tests {
 
     struct Shelf {
         dir: PathBuf,
+        layout: Layout,
         library: Library,
     }
 
     impl Shelf {
         fn new(tag: &str) -> Self {
             let dir = fixture::temp_dir(tag);
-            Layout::create(dir.clone()).expect("layout");
+            let layout = Layout::create(dir.clone()).expect("layout");
             let library = Library::open(&dir).expect("open library");
-            Self { dir, library }
+            Self { dir, layout, library }
         }
 
         fn add(&self, id: &str, title: &str) -> PathBuf {
@@ -237,8 +242,16 @@ mod tests {
         let dest = shelf.dir.join("picked.csv");
         let ids = vec!["b1".to_string(), "gone".to_string()];
 
-        let summary = export(&shelf.library, &ids, &dest, BatchExportKind::Catalog, None, false)
-            .expect("export");
+        let summary = export(
+            &shelf.library,
+            &shelf.layout.books_dir,
+            &ids,
+            &dest,
+            BatchExportKind::Catalog,
+            None,
+            false,
+        )
+        .expect("export");
 
         assert_eq!(summary.exported, 1);
         assert_eq!(summary.skipped, 1);
@@ -256,8 +269,16 @@ mod tests {
         let dest = shelf.dir.join("books.zip");
         let ids = vec!["b1".to_string(), "b2".to_string()];
 
-        let summary = export(&shelf.library, &ids, &dest, BatchExportKind::Originals, None, false)
-            .expect("export");
+        let summary = export(
+            &shelf.library,
+            &shelf.layout.books_dir,
+            &ids,
+            &dest,
+            BatchExportKind::Originals,
+            None,
+            false,
+        )
+        .expect("export");
 
         assert_eq!(summary.exported, 1);
         assert_eq!(summary.skipped, 1);
@@ -278,8 +299,16 @@ mod tests {
         let ids = vec!["b1".to_string()];
 
         let plain_path = shelf.dir.join("plain.zip");
-        let plain = export(&shelf.library, &ids, &plain_path, BatchExportKind::Packs, None, false)
-            .expect("plain export");
+        let plain = export(
+            &shelf.library,
+            &shelf.layout.books_dir,
+            &ids,
+            &plain_path,
+            BatchExportKind::Packs,
+            None,
+            false,
+        )
+        .expect("plain export");
         assert_eq!(plain.exported, 1);
         assert_eq!(plain.skipped, 0);
         let mut archive =
@@ -298,6 +327,7 @@ mod tests {
         let secret_path = shelf.dir.join("secret.zip");
         let secret = export(
             &shelf.library,
+            &shelf.layout.books_dir,
             &ids,
             &secret_path,
             BatchExportKind::Encrypted,

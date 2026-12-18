@@ -295,15 +295,31 @@ fn import_pack(
     password: Option<&str>,
 ) -> AppResult<Imported> {
     let unpacked = pack::unpack(path, password)?;
-    let staged =
-        layout.books_dir.join(format!("unpack-{}.{}", uuid::Uuid::new_v4(), unpacked.source_ext));
-    std::fs::write(&staged, &unpacked.source)?;
-
-    let outcome = import_book(library, layout, &staged, false);
-    // The pipeline has copied what it needs; the staging copy is always ours
-    // to remove, on the happy path and on every failure.
-    if let Err(err) = std::fs::remove_file(&staged) {
-        tracing::warn!(path = %staged.display(), error = %err, "清理解包临时文件失败");
+    // A staging directory rather than a single file: a Markdown pack carries
+    // its local images beside the source, and the ordinary pipeline resolves
+    // relative image paths against the source file's parent directory.
+    let staged_dir = layout.books_dir.join(format!("unpack-{}", uuid::Uuid::new_v4()));
+    std::fs::create_dir(&staged_dir)?;
+    let staged = staged_dir.join(format!("source.{}", unpacked.source_ext));
+    let outcome = (|| -> AppResult<Imported> {
+        for (rel, bytes) in &unpacked.assets {
+            if !document::plain::is_safe_asset_path(rel) {
+                continue;
+            }
+            let dest = staged_dir.join(rel);
+            if let Some(parent) = dest.parent() {
+                std::fs::create_dir_all(parent)?;
+            }
+            std::fs::write(&dest, bytes)?;
+        }
+        // Written last so an asset entry can never overwrite the source.
+        std::fs::write(&staged, &unpacked.source)?;
+        import_book(library, layout, &staged, false)
+    })();
+    // The pipeline has copied what it needs; the staging directory is always
+    // ours to remove, on the happy path and on every failure.
+    if let Err(err) = std::fs::remove_dir_all(&staged_dir) {
+        tracing::warn!(path = %staged_dir.display(), error = %err, "清理解包临时目录失败");
     }
 
     let imported = outcome?;
@@ -1072,7 +1088,8 @@ mod tests {
         let id = harness.shelve()[0].id.clone();
 
         let locked = harness.dir.join("locked.ctzx");
-        pack::export(&harness.library, &id, &locked, Some("pw"), false).expect("export");
+        pack::export(&harness.library, &harness.layout.books_dir, &id, &locked, Some("pw"), false)
+            .expect("export");
 
         let outcomes = harness.import(&[locked]);
         let ImportOutcome::Failed { message, .. } = &outcomes[0] else {
@@ -1092,15 +1109,31 @@ mod tests {
         let ids = harness.shelve().into_iter().map(|book| book.id).collect::<Vec<_>>();
 
         let plain = harness.dir.join("plain.zip");
-        export(&harness.library, &ids, &plain, BatchExportKind::Packs, None, false)
-            .expect("plain batch");
+        export(
+            &harness.library,
+            &harness.layout.books_dir,
+            &ids,
+            &plain,
+            BatchExportKind::Packs,
+            None,
+            false,
+        )
+        .expect("plain batch");
         let outcomes = harness.import(&[plain]);
         assert_eq!(outcomes.len(), 2, "{outcomes:?}");
         assert!(outcomes.iter().all(|outcome| outcome.is_success()), "{outcomes:?}");
 
         let locked = harness.dir.join("locked.zip");
-        export(&harness.library, &ids, &locked, BatchExportKind::Encrypted, Some("pw"), false)
-            .expect("encrypted batch");
+        export(
+            &harness.library,
+            &harness.layout.books_dir,
+            &ids,
+            &locked,
+            BatchExportKind::Encrypted,
+            Some("pw"),
+            false,
+        )
+        .expect("encrypted batch");
         let outcomes =
             import_files(&harness.library, &harness.layout, &[locked], Some("pw"), &|_, _, _| {});
         assert_eq!(outcomes.len(), 2, "{outcomes:?}");

@@ -545,9 +545,11 @@ pub async fn pack_export(
     include_ai: bool,
 ) -> AppResult<()> {
     let library = state.library.clone();
+    let books_dir = state.layout.books_dir.clone();
     tauri::async_runtime::spawn_blocking(move || {
         crate::library::pack::export(
             &library,
+            &books_dir,
             &id,
             PathBuf::from(&path).as_path(),
             password.as_deref(),

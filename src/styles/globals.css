@@ -1324,6 +1324,23 @@ html[data-input="pointer"] :focus-within {
   color: color-mix(in srgb, currentColor 76%, transparent);
   margin-bottom: 0.6em;
 }
+.prose-reader .prose-code-block {
+  margin: 0.6em 0;
+  padding: 0.55em 0.85em;
+  border-radius: 6px;
+  background: color-mix(in srgb, currentColor 6%, transparent);
+  overflow-x: auto;
+}
+.prose-reader .prose-code-block[data-lang]::before {
+  content: attr(data-lang);
+  display: block;
+  margin-bottom: 0.35em;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 0.72em;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+  color: color-mix(in srgb, currentColor 50%, transparent);
+}
 .prose-reader .prose-code {
   font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
   font-size: 0.88em;
@@ -1331,9 +1348,11 @@ html[data-input="pointer"] :focus-within {
   white-space: pre-wrap;
   text-indent: 0;
   text-align: left;
-  padding: 0.1em 0.6em;
-  background: color-mix(in srgb, currentColor 6%, transparent);
   margin: 0;
+}
+.prose-reader .prose-code-block .prose-code {
+  background: none;
+  padding: 0;
 }
 .prose-reader .prose-list {
   text-align: left;
@@ -1356,12 +1375,25 @@ html[data-input="pointer"] :focus-within {
   color: color-mix(in srgb, currentColor 86%, transparent);
   margin-bottom: 0.3em;
 }
+.prose-reader .prose-table-head {
+  font-weight: 600;
+  color: inherit;
+  padding-bottom: 0.25em;
+  border-bottom: 1px solid color-mix(in srgb, currentColor 16%, transparent);
+  margin-bottom: 0.4em;
+}
 .prose-reader .prose-inline-code {
   font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
   font-size: 0.9em;
   padding: 0.05em 0.3em;
   border-radius: 3px;
   background: color-mix(in srgb, currentColor 7%, transparent);
+}
+.prose-reader .prose-mark {
+  color: inherit;
+  background: color-mix(in srgb, var(--accent) 18%, transparent);
+  border-radius: 2px;
+  padding: 0 0.08em;
 }
 .prose-reader .prose-link {
   color: var(--accent);

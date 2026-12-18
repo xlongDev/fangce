@@ -42,6 +42,18 @@ describe("parseInline", () => {
     expect(parsed.text.slice(0, 4)).toBe("😀重点");
   });
 
+  it("decodes HTML entities, marks ==highlight== and keeps footnote definitions", () => {
+    const parsed = parseMarkdown(
+      "# 章\n\nA&nbsp;B &amp; C &#20013; &#x6587; ==重点== 与未闭合 ==\n\n[^1]: 脚注内容\n",
+      "book",
+    );
+    const chapter = parsed.chapters[0]!;
+    expect(chapter.paragraphs).toEqual(["A\u00A0B & C 中 文 重点 与未闭合 ==", "[^1]: 脚注内容"]);
+    const mark = (chapter.styles?.[0]!.spans ?? []).find((span) => span.kind === "mark");
+    expect(mark).toBeDefined();
+    expect(chapter.paragraphs[0]!.slice(mark!.start, mark!.end)).toBe("重点");
+  });
+
   it("drops unsafe link targets but keeps their label", () => {
     const parsed = parseInline("[点我](javascript:alert(1))");
     expect(parsed.text).toBe("点我");
@@ -97,7 +109,7 @@ describe("parseMarkdown", () => {
       "list",
       "list",
       "quote",
-      "table",
+      "table-head",
       "table",
     ]);
     expect(chapter.styles?.[0]!.marker).toBe("•");
@@ -110,6 +122,8 @@ describe("parseMarkdown", () => {
     expect(parsed.chapters).toHaveLength(1);
     expect(parsed.chapters[0]!.paragraphs).toEqual(["# 注释", "  echo **hi**", "尾"]);
     expect(parsed.chapters[0]!.styles?.map((style) => style.kind)).toEqual(["code", "code", "p"]);
+    expect(parsed.chapters[0]!.styles?.[0]!.lang).toBe("bash");
+    expect(parsed.chapters[0]!.styles?.[1]!.lang).toBeUndefined();
     expect(parsed.chapters[0]!.styles?.[1]!.spans).toBeUndefined();
   });
 
@@ -119,6 +133,75 @@ describe("parseMarkdown", () => {
     expect(parsed.chapters[0]!.title).toBe("第一章");
     expect(parsed.chapters[0]!.paragraphs).toEqual(["正文", "第二节", "更多"]);
     expect(parsed.chapters[0]!.styles?.map((style) => style.kind)).toEqual(["p", "h2", "p"]);
+  });
+
+  it("resolves reference-style links and images, dropping definitions", () => {
+    const parsed = parseMarkdown(
+      '# 章\n\n见 [链接][site]、[折叠][] 与 [快捷]。\n\n![山景][pic]\n\n[未定义][nope]\n\n[site]: https://example.com/a\n[折叠]: <https://example.com/b> "标题"\n[快捷]: https://example.com/c\n[pic]: img/pic.png\n\n```\n[site]: https://wrong.example\n```\n',
+      "book",
+    );
+    const chapter = parsed.chapters[0]!;
+    expect(chapter.paragraphs).toEqual([
+      "见 链接、折叠 与 快捷。",
+      "山景",
+      "[未定义][nope]",
+      "[site]: https://wrong.example",
+    ]);
+    expect(chapter.styles?.map((style) => style.kind)).toEqual(["p", "p", "p", "code"]);
+    const links = (chapter.styles?.[0]!.spans ?? []).filter((span) => span.kind === "link");
+    expect(links.map((span) => chapter.paragraphs[0]!.slice(span.start, span.end))).toEqual([
+      "链接",
+      "折叠",
+      "快捷",
+    ]);
+    expect(links.map((span) => span.href)).toEqual([
+      "https://example.com/a",
+      "https://example.com/b",
+      "https://example.com/c",
+    ]);
+  });
+
+  it("keeps the alt text of standalone <img> tags", () => {
+    const parsed = parseMarkdown(
+      "# 章\n\n<img src=\"img/c.png\" alt=\"标签图\">\n\n<img src='https://example.com/x.png' alt='远程图'>\n",
+      "book",
+    );
+    expect(parsed.chapters[0]!.paragraphs).toEqual(["标签图", "远程图"]);
+  });
+
+  it("nests lists and joins indented continuation lines", () => {
+    const parsed = parseMarkdown(
+      "# 章\n\n- 第一项\n  续行一\n  - 子项甲\n  - 子项乙\n    - 孙项\n- 第二项\n\n普通段落\n",
+      "book",
+    );
+    const chapter = parsed.chapters[0]!;
+    expect(chapter.paragraphs).toEqual([
+      "第一项续行一",
+      "子项甲",
+      "子项乙",
+      "孙项",
+      "第二项",
+      "普通段落",
+    ]);
+    expect(chapter.styles?.map((style) => style.depth ?? 0)).toEqual([0, 1, 1, 2, 0, 0]);
+  });
+
+  it("reads author, description and language from frontmatter", () => {
+    const parsed = parseMarkdown(
+      "---\ntitle: 书名\nauthors:\n  - 甲\n  - \"乙\"\ndescription: '一段简介'\nlanguage: zh-CN\n---\n\n正文\n",
+      "book",
+    );
+    expect(parsed.title).toBe("书名");
+    expect(parsed.authors).toEqual(["甲", "乙"]);
+    expect(parsed.description).toBe("一段简介");
+    expect(parsed.language).toBe("zh-CN");
+    const inline = parseMarkdown(
+      "---\nauthor: [甲, 乙]\nsummary: 摘要\nlang: en\n---\n\n正文\n",
+      "book",
+    );
+    expect(inline.authors).toEqual(["甲", "乙"]);
+    expect(inline.description).toBe("摘要");
+    expect(inline.language).toBe("en");
   });
 
   it("reads the frontmatter title and skips frontmatter in the body", () => {
