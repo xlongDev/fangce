@@ -1,7 +1,6 @@
 import { lazy, Suspense, type CSSProperties, type ReactNode, type RefObject } from "react";
-import { openUrl } from "@tauri-apps/plugin-opener";
-
 import { ChapterImage } from "@/features/reader/ChapterImage";
+import { openExternal } from "@/features/reader/external";
 import type {
   FoliateHandle,
   FoliateLocation,
@@ -15,10 +14,8 @@ import type { TtsWashStyle } from "@/features/reader/ttsWash";
 import { washCss } from "@/features/reader/ttsWash";
 import type { PdfSearchMark } from "@/features/reader/pdfTextSelection";
 import { cn } from "@/lib/cn";
-import { isDesktopRuntime } from "@/lib/ipc";
 import { useAccentHex } from "@/hooks/useTheme";
 import { useReaderSettings, type PdfImageNight } from "@/stores/reader";
-import { showToast } from "@/stores/toasts";
 import type { Annotation, AnnotationStyle, BookFormat, BookImage, InlineSpan } from "@/types/ipc";
 
 /** pdf.js is ~1 MB; it only ever ships inside its own lazy chunk, loaded the
@@ -60,18 +57,6 @@ export interface RenderedParagraph {
   /** List nesting level, 0 at the top. */
   depth: number;
   segments: Segment[];
-}
-
-/** Opens a Markdown link outside the reader. Only http(s)/mailto reach here
- *  (the parser drops every other scheme). */
-function openExternal(href: string) {
-  if (isDesktopRuntime) {
-    void openUrl(href).catch((err: unknown) => {
-      showToast("error", `打不开这个链接：${err instanceof Error ? err.message : String(err)}`);
-    });
-  } else {
-    window.open(href, "_blank", "noopener,noreferrer");
-  }
 }
 
 /** Wraps one run of text in its inline Markdown marks (outermost first). */

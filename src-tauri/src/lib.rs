@@ -139,6 +139,7 @@ pub fn run() -> tauri::Result<()> {
             commands::book::book_list,
             commands::book::book_get,
             commands::book::book_asset,
+            commands::book::book_markdown_image,
             commands::book::book_source_file,
             commands::book::book_source_status,
             commands::book::book_relink,

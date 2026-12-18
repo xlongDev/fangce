@@ -636,6 +636,20 @@ pub fn read_markdown_asset(assets_dir: &Path, rel: &str) -> AppResult<Vec<u8>> {
     Ok(std::fs::read(path)?)
 }
 
+/// Stored asset path a Markdown image `src` names: relative paths stay inside
+/// the document folder, absolute ones map to `external/<sha256>.<ext>`.
+pub(crate) fn markdown_asset_rel(dest: &str) -> Option<String> {
+    let rel = local_image_path(dest)?;
+    if rel.starts_with('/') { external_asset_rel(&rel) } else { Some(rel) }
+}
+
+/// Reads one Markdown image by the `src` the rendered HTML carries, using the
+/// same portable asset path `copy_markdown_assets` wrote it under.
+pub fn read_markdown_image(assets_dir: &Path, src: &str) -> AppResult<Vec<u8>> {
+    let rel = markdown_asset_rel(src).ok_or_else(|| AppError::Parse("不支持的图片路径".into()))?;
+    read_markdown_asset(assets_dir, &rel)
+}
+
 /// Decodes the HTML entities that show up in Markdown prose: the common named
 /// ones plus decimal/hex numeric references. Unknown names stay literal.
 fn decode_entity(entity: &str) -> Option<char> {
@@ -1892,6 +1906,14 @@ mod tests {
         assert_eq!(kinds(&chapters[0])[3], "p");
         assert!(read_markdown_asset(&assets, "../secret.png").is_err());
         assert!(read_markdown_asset(&assets, "img/missing.png").is_err());
+        // The reader asks by the src the rendered HTML carries — percent-encoded
+        // spaces included — and gets the same bytes.
+        assert_eq!(read_markdown_image(&assets, "img/pic.png").expect("by src"), bytes);
+        assert_eq!(read_markdown_image(&assets, "img/my%20pic.png").expect("by src"), bytes);
+        assert!(read_markdown_image(&assets, "img/missing.png").is_err());
+        assert!(read_markdown_image(&assets, "https://example.com/a.png").is_err());
+        assert!(read_markdown_image(&assets, "../secret.png").is_err());
+        assert!(read_markdown_image(&assets, "data:image/png;base64,AAAA").is_err());
 
         std::fs::remove_dir_all(&dir).ok();
     }
@@ -2063,6 +2085,9 @@ mod tests {
             format!("{IMAGE_PARAGRAPH_PREFIX}{stored}"),
             "已有资源不得退回 alt 文本"
         );
+        // The rendered HTML still carries the original absolute `src`; the
+        // reader resolves it to the copied external asset.
+        assert_eq!(read_markdown_image(&assets, &abs).expect("absolute src"), bytes);
 
         std::fs::remove_dir_all(&dir).ok();
     }

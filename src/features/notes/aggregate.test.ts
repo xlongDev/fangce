@@ -224,11 +224,11 @@ describe("unitLabel", () => {
     expect(unitLabel("azw")).toBe("节");
     expect(unitLabel("azw3")).toBe("节");
     expect(unitLabel("prc")).toBe("节");
+    expect(unitLabel("markdown")).toBe("节");
   });
 
   it("calls it a chapter everywhere else", () => {
     expect(unitLabel("txt")).toBe("章");
-    expect(unitLabel("markdown")).toBe("章");
     expect(unitLabel("pdf")).toBe("章");
     expect(unitLabel("fb2")).toBe("章");
     expect(unitLabel("cbz")).toBe("章");

@@ -53,6 +53,10 @@ const slugify = (text: string): string =>
 const isExternalUri = (uri: string): boolean => /^(?:https?|mailto|tel):/i.test(uri);
 
 const IMG_SRC = /(<img\b[^>]*?\ssrc=")([^"]*)(")/g;
+const IMG_TAG = /<img\b[^>]*>/g;
+// Relative paths and absolute filesystem paths are local; a scheme or `//`
+// targets the network (or data), where the engine's own loader owns them.
+const LOCAL_SRC = /^(?![a-z][a-z0-9+.-]*:|\/\/)/i;
 
 const hasContent = (nodes: ChildNode[]): boolean =>
   nodes.some(
@@ -216,9 +220,25 @@ export function buildHtmlBook(
         urls.set(src, url);
       }),
     );
-    return str.replace(IMG_SRC, (match, head, src, tail) =>
+    let linked = str.replace(IMG_SRC, (match, head, src, tail) =>
       urls.has(src) ? `${head}${urls.get(src)}${tail}` : match,
     );
+    // A local image the loader could not resolve would paint as a broken icon
+    // inside a blob: iframe; show its alt text instead (remote/data src stay
+    // for the engine to load).
+    const missing = new Set(
+      Array.from(sources).filter(
+        (src) => !urls.has(src) && LOCAL_SRC.test(src.replaceAll("&amp;", "&")),
+      ),
+    );
+    if (missing.size > 0) {
+      linked = linked.replace(IMG_TAG, (tag) => {
+        const src = /\ssrc="([^"]*)"/.exec(tag)?.[1];
+        if (!src || !missing.has(src)) return tag;
+        return /\salt="([^"]*)"/.exec(tag)?.[1] ?? "";
+      });
+    }
+    return linked;
   };
   const transformSection = async (index: number): Promise<string> => {
     const cached = transformed[index];

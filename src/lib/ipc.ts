@@ -128,10 +128,11 @@ const local: Partial<Record<keyof LocalCommands, (...args: never[]) => unknown>>
  * from the Rust signature (`cargo test export_bindings`) — there is no
  * hand-written mirror left to drift out of step with the backend.
  *
- * Three are hand-written because they cannot be generated: `book_asset` and
- * `book_source_file` return raw bytes over the binary channel (Rust returns
- * `tauri::ipc::Response`), a shape Specta cannot describe, and the webview
- * snapshot does too. They are therefore excluded from codegen and typed here.
+ * Three are hand-written because they cannot be generated: `book_asset`,
+ * `book_markdown_image` and `book_source_file` return raw bytes over the
+ * binary channel (Rust returns `tauri::ipc::Response`), a shape Specta cannot
+ * describe, and the webview snapshot does too. They are therefore excluded from
+ * codegen and typed here.
  */
 export const ipc = {
   ...commands,
@@ -194,6 +195,11 @@ export const ipc = {
   bookAsset(id: string, path: string): Promise<ArrayBuffer> {
     if (!isDesktopRuntime) return fromLocal("bookAsset")(id, path) as Promise<ArrayBuffer>;
     return invoke<ArrayBuffer>("book_asset", { id, path });
+  },
+
+  /** Raw bytes of one local image a Markdown book references (binary channel). */
+  markdownImage(bookId: string, src: string): Promise<ArrayBuffer> {
+    return invoke<ArrayBuffer>("book_markdown_image", { bookId, src });
   },
 
   /** The whole stored source file (binary channel); powers pdf.js rendering. */

@@ -227,6 +227,31 @@ pub async fn book_asset(
     .map_err(|err| AppError::Message(format!("读取资源任务被中断：{err}")))?
 }
 
+/// `book.markdown_image` — raw bytes of one local image a Markdown book
+/// references (relative to the document folder or an absolute source path).
+///
+/// The rendered HTML carries the original `src`; resolution mirrors
+/// `copy_markdown_assets`, so the bytes land on the asset copied at import.
+#[tauri::command]
+pub async fn book_markdown_image(
+    state: State<'_, AppState>,
+    book_id: String,
+    src: String,
+) -> AppResult<tauri::ipc::Response> {
+    let library = state.library.clone();
+    let assets_dir = state.layout.books_dir.join(format!("{book_id}.assets"));
+    tauri::async_runtime::spawn_blocking(move || {
+        let (_, format) = library.with(|conn| library::repository::source(conn, &book_id))?;
+        if format != document::BookFormat::Markdown {
+            return Err(AppError::InvalidArgument("只有 Markdown 书有本地图片".into()));
+        }
+        let bytes = crate::document::plain::read_markdown_image(&assets_dir, &src)?;
+        Ok(tauri::ipc::Response::new(bytes))
+    })
+    .await
+    .map_err(|err| AppError::Message(format!("读取 Markdown 图片被中断：{err}")))?
+}
+
 /// `book.source_file` — the whole stored source file, for clients that render
 /// it themselves (the PDF reader hands the bytes to pdf.js). Returns over the
 /// binary IPC channel.

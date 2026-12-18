@@ -349,6 +349,19 @@ describe("makeMarkdownBook", () => {
       url.revokeObjectURL = origRevoke;
     }
   });
+
+  it("replaces a local image the loader cannot resolve with its alt text, keeping remote ones", async () => {
+    const book = await make(
+      "# H\n\n![山景](img/missing.png)\n\n![远程](https://e.com/a.png)\n\n![无说明](img/x.png)\n",
+      "note.md",
+      { loadImage: async () => null },
+    );
+    const content = await book.sections[0]!.loadContent();
+    expect(content).toContain("山景");
+    expect(content).not.toContain("img/missing.png");
+    expect(content).not.toContain("img/x.png");
+    expect(content).toContain('src="https://e.com/a.png"');
+  });
 });
 
 // Mirrors the reader's getDocTransformHandler contract: replace detail.data

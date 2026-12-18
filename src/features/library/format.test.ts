@@ -80,10 +80,10 @@ describe("isFoliateFormat", () => {
    * anywhere.
    */
   it("covers exactly the containers foliate renders", () => {
-    for (const format of ["epub", "mobi", "azw", "azw3", "prc"] as const) {
+    for (const format of ["epub", "mobi", "azw", "azw3", "prc", "markdown"] as const) {
       expect(isFoliateFormat(format)).toBe(true);
     }
-    for (const format of ["pdf", "fb2", "cbz", "markdown", "txt"] as const) {
+    for (const format of ["pdf", "fb2", "cbz", "txt"] as const) {
       expect(isFoliateFormat(format)).toBe(false);
     }
   });

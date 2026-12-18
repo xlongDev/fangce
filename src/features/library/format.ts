@@ -67,6 +67,9 @@ export function formatBytes(bytes: number): string {
  * annotation's position from it (`节` for a spine section, `章` for a chapter
  * the importer extracted). Adding a format to one and not the other silently
  * mislabels every highlight in it.
+ *
+ * Markdown joins as an in-memory foliate book built from `marked` output (see
+ * `features/markdown/book.ts`), so it inherits the same contract.
  */
 const FOLIATE_FORMATS: ReadonlySet<BookFormat> = new Set<BookFormat>([
   "epub",
@@ -74,6 +77,7 @@ const FOLIATE_FORMATS: ReadonlySet<BookFormat> = new Set<BookFormat>([
   "azw",
   "azw3",
   "prc",
+  "markdown",
 ]);
 
 export function isFoliateFormat(format: BookFormat): boolean {

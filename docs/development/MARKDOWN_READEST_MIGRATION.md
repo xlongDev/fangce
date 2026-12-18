@@ -333,12 +333,18 @@ DELETE FROM chunks WHERE book_id IN (SELECT id FROM books WHERE format = 'markdo
 
 ### M1 — 前端渲染接入（桌面端先跑通）
 
-- [ ] `markdownBook.ts`：读取源 `.md` → marked → sanitize → `buildHtmlBook`。
-- [ ] 后端新增 `book.markdown_image` 命令（先用现有 assets 目录与 `local_image_path`/`asset_key` 解析，不依赖新表）。
-- [ ] `FOLIATE_FORMATS` 加入 `markdown`；`FoliateBookView` 支持 markdown 内存 book；`loadImage` 桥接。
-- [ ] 验证：导入/打开、标题/表格/脚注/代码/图片（相对 + 绝对）、目录、主题/字体/滚动/翻页、链接、简繁/校对、书内搜索、TTS、标注 CFI、书签/进度。
-- [ ] 更新 `format.test.ts`、notes 标注单位测试与 e2e。
+- [x] `book.ts`（M1 草稿写作 `markdownBook.ts`，按 §4.3/§4.4 命名）：读取源 `.md` → marked → sanitize → `buildHtmlBook`；本地图片经 `book.markdown_image` 解析，失败回退 alt。
+- [x] 后端新增 `book.markdown_image` 命令（先用现有 assets 目录与 `local_image_path`/`asset_key` 解析，不依赖新表）。
+- [x] `FOLIATE_FORMATS` 加入 `markdown`；`FoliateBookView` 支持 markdown 内存 book；`loadImage` 桥接。
+- [x] 验证：导入/打开、标题/表格/脚注/代码/图片（相对 + 绝对）、目录、主题/字体/滚动/翻页、链接、简繁/校对、书内搜索、TTS、标注 CFI、书签/进度。自动化与 **2026-12-18 晚桌面真机逐项验收**均通过（见下方实施记录；校对规则入口当前不存在，仅保留 transformTarget 管线单测）。
+- [x] 更新 `format.test.ts`、notes 标注单位测试与 e2e（`e2e/markdown-reading.spec.ts` 重写为 foliate 路径）。
 - **出口**：桌面端 Markdown 由 foliate 渲染，核心阅读链路通过；后端仍是旧解析器（用于搜索/AI 对照）。
+
+> M1 实施记录（2026-12-18）：新增 `src/features/markdown/book.ts`（适配层）+ `book.test.ts`；`htmlBook.ts` 对解析失败的本地 `<img>` 回退为 alt 文本、远程/`data:` 保留；`book_markdown_image` 走 `plain::read_markdown_image`（`markdown_asset_rel` 统一相对/绝对路径规则，未引入 `book_assets`）；`decodeText` 提取到 `src/lib/textDecoding.ts` 供浏览器导入与 Markdown 渲染共用。自动化：`pnpm verify` 全绿（typecheck / oxlint / vitest / vite build）；`pnpm verify:rust` 全绿（fmt / clippy / 1046 tests）；e2e `markdown-reading.spec.ts` Chromium + WebKit 8/8（导入、表格/代码/强调/链接、目录嵌套跳转、多 H1 section、本地图片 alt 回退）。Bundle：index 435.37 kB（gzip 125.48 kB）不变，新增按需 chunk `book-*.js` 105.68 kB（gzip 35.99 kB，marked + DOMPurify + htmlBook），未进首屏。
+
+> M1 桌面真机验收（2026-12-18 晚）：用独立产品名/标识 `FangceAcceptance`（`dev.xlong.fangce.acceptance`）+ 独立数据目录，不写用户真实书库；XCUITest 驱动真实 Tauri 窗口逐项验证 1–15：原生对话框导入 5 个样张（元数据/书架卡正确）；标题 h1–h6、表格、代码、脚注（跳转 + 返回）、强调/删除线；目录 8 项嵌套与锚点跳转；相对/绝对图片（导入后删源文件）经 `book.markdown_image` 仍显示且尺寸 360×200；内部锚点跨页跳转；主题深浅（像素均值 41→234）、楷体/字号/宽松页边距、单页/双页/滚动布局切换、侧边栏折叠/展开；简繁转「驗收樣章」并可还原；竖排 + 替换引号（`﹁弯引号﹂`）；书内搜索跨 H1 命中 2 条并跳转、清除；书签添加/跳回、退出重启恢复 CFI 进度；CFI 标注创建/重开仍在、笔记页单位「第 1 节」、从笔记在书中打开、备注保存、删除；TTS 起停与约 36s 后自动滚到第二章；EPUB（页码样书）回归翻页正常。
+> 验收发现并修复 1 处缺陷：foliate 的 `external-link` 事件无监听，默认 `window.open` 在桌面 WKWebView 被忽略 → 外链点击无反应。抽出 `src/features/reader/external.ts::openExternal`（桌面 `openUrl` + 失败 toast、浏览器新标签），`FoliateBookView` 监听 `external-link` 并 `preventDefault`；重测外链拉起系统 Chrome 打开 `example.com`。实现记录：`pnpm verify` 全绿（oxlint 0/0、vitest、build；index 435.37 kB，新增 `book-*.js` 105.68 kB，`FoliateBookView` 54.94 kB）；`pnpm verify:rust` 全绿（fmt / clippy / 1046 tests）。
+> 未脚本化项：窗口边框拖拽 resize（XCUITest 无辅助功能权限时无法合成边沿拖拽；需手动拖一下确认）；用户可见「校对规则」入口在当前代码库不存在（M0 单测只覆盖 transformTarget 管线）。
 
 ### M2 — 后端 comrak + `book_assets`
 

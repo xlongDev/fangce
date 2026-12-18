@@ -30,6 +30,7 @@ import type { SpeechUnit, Span } from "./speech";
 import { foliateWash } from "./ttsWash";
 import type { TtsWashStyle } from "./ttsWash";
 import { applyNightBackgrounds, buildStyleSheet, verticalQuotes } from "./foliateStyle";
+import { openExternal } from "./external";
 import { applySectionText } from "./sectionText";
 import type { TextLayer } from "./sectionText";
 import { loadZhConverter } from "./zhConvert";
@@ -1615,6 +1616,15 @@ const FoliateBookView = forwardRef<FoliateHandle, Props>(function FoliateBookVie
      * the band, which is not the same event as arriving on a new page.
      */
     const onStabilized = () => relayRulerLayout(viewRef.current);
+    // foliate hands external anchors over as a cancelable event (an EPUB and a
+    // Markdown link share the path); without a handler the default falls
+    // through to `window.open`, which a desktop webview ignores.
+    const onExternalLink = (event: Event) => {
+      const href = (event as CustomEvent<{ href?: string }>).detail?.href;
+      if (!href) return;
+      event.preventDefault();
+      openExternal(href);
+    };
 
     void (async () => {
       try {
@@ -1633,6 +1643,11 @@ const FoliateBookView = forwardRef<FoliateHandle, Props>(function FoliateBookVie
           book = await makeBook(
             new File([demoBytes], `${bookId}.${container.ext}`, { type: container.type }),
           );
+        } else if (format === "markdown") {
+          // Markdown has no container to parse: its stored source is rendered
+          // into an in-memory foliate book (see features/markdown/book.ts).
+          const { loadMarkdownBook } = await import("@/features/markdown/book");
+          book = await loadMarkdownBook(bookId);
         } else if (format === "epub" && isDesktopRuntime) {
           // EPUB streams over the 方册 protocol with HTTP Range requests,
           // so opening no longer waits on the whole file crossing IPC.
@@ -1677,6 +1692,7 @@ const FoliateBookView = forwardRef<FoliateHandle, Props>(function FoliateBookVie
         // the hook foliate gives for tinting a fixed-layout page.
         view.setAttribute("exportparts", "head,foot,filter,container");
         view.addEventListener("relocate", onRelocate);
+        view.addEventListener("external-link", onExternalLink);
         // Registered before `open` so the very first section's overlayer is
         // covered; `addAnnotation` emits `draw-annotation` synchronously.
         view.addEventListener("draw-annotation", onDrawAnnotation);
@@ -1906,6 +1922,7 @@ const FoliateBookView = forwardRef<FoliateHandle, Props>(function FoliateBookVie
         view.renderer?.removeEventListener("load", attachSection);
         view.renderer?.removeEventListener("stabilized", onStabilized);
         view.removeEventListener("relocate", onRelocate);
+        view.removeEventListener("external-link", onExternalLink);
         view.removeEventListener("draw-annotation", onDrawAnnotation);
         view.removeEventListener("show-annotation", onShowAnnotation);
         view.removeEventListener("create-overlay", onOverlay);
