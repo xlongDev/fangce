@@ -24,16 +24,78 @@ Local patches (documented inline, kept minimal):
 - `fixed-layout.js`: dropped the `construct-style-sheets-polyfill` import —
   constructable stylesheets ship in every Tauri webview this app targets.
 
-## readest — AGPL-3.0-or-later (reference implementation)
+## readest — AGPL-3.0-or-later
 
 - Project: <https://github.com/readest/readest>
-- License: GNU AGPL-3.0-or-later
+- Upstream commit: `377459ac1c786304b93ceae2b0da07963b388a14` (2026-12-18)
+- License: GNU AGPL-3.0-or-later — full text in `LICENSE` (same license as 方册)
+- Copyright (c) Readest contributors
 
 readest is credited as the reference implementation for the Kindle reading
 path. Its Tauri architecture (Rust side does only cover + hashing, foliate-js
 owns document parsing) and its `<foliate-view>` integration informed the design
 of `src/features/reader/FoliateBookView.tsx`; its MIT-licensed foliate-js fork
-is vendored (see above). readest's own AGPL source files are not shipped.
+is vendored (see above).
+
+The Markdown reading path also adapts these readest source files (AGPL-3.0-or-later),
+each carrying a provenance header and modified for 方册's types and scope:
+
+- `src/features/markdown/md.ts` ← `apps/readest-app/src/utils/md.ts`
+- `src/features/markdown/htmlBook.ts` ← `apps/readest-app/src/utils/htmlBook.ts`
+- `src/features/markdown/mdFootnotes.ts` ← `apps/readest-app/src/utils/mdFootnotes.ts`
+- `src/features/markdown/mdFrontmatter.ts` ← `apps/readest-app/src/utils/mdFrontmatter.ts`
+- `src/features/markdown/sanitize.ts` ← `apps/readest-app/src/utils/sanitize.ts`
+- `src/features/markdown/md.test.ts`, `mdFootnotes.test.ts`, `mdFrontmatter.test.ts`
+  ← the corresponding tests in `apps/readest-app/src/__tests__/utils/`
+
+方册 adaptations: the book builder takes decoded Markdown text + filename and
+uses Fangce's `BookDoc` types; KaTeX math is deferred (the `enableMath` switch
+is reserved, math stays literal text for now); frontmatter covers are ignored
+(covers remain owned by the Rust import side); language detection is a small
+script-based helper rather than franc. readest names, logos, brand copy and UI
+assets are not used.
+
+## comrak — BSD-2-Clause
+
+- Project: <https://github.com/kivikakk/comrak>
+- Version: `comrak@1.4.0` (Cargo dependency, `default-features = false`; not vendored)
+- License: BSD-2-Clause — `COPYING` in the crate package
+- Copyright (c) 2017–2025, Comrak contributors
+
+Markdown AST / plain-text extraction on the Rust side (wired in from M2; M0
+locks the dependency).
+
+## marked — MIT
+
+- Project: <https://github.com/markedjs/marked>
+- Version: `marked@18.4.2` (npm dependency; not vendored)
+- License: MIT — `node_modules/marked/LICENSE`
+- Copyright (c) 2018+, MarkedJS; Copyright (c) 2011-2018, Christopher Jeffrey
+
+Markdown → HTML rendering for the reader's in-memory foliate book and the
+browser importer. Loaded lazily with the Markdown feature, not in the entry
+chunk.
+
+## marked-footnote — MIT
+
+- Project: <https://github.com/bent10/marked-extensions> (`marked-footnote`)
+- Version: `marked-footnote@1.4.0` (npm dependency; not vendored)
+- License: MIT (declared in the package's `package.json`; no separate LICENSE file shipped)
+- Author: Beni Arisandi
+
+`[^label]` footnote support for `marked`, aligned with comrak's `footnotes`
+extension. Lazy-loaded with the Markdown feature.
+
+## DOMPurify — Apache-2.0 OR MPL-2.0
+
+- Project: <https://github.com/cure53/DOMPurify>
+- Version: `dompurify@3.5.1` (npm dependency; not vendored)
+- License: Apache-2.0 OR MPL-2.0 — `node_modules/dompurify/LICENSE` and
+  `LICENSE-MPL`
+- Copyright (c) Cure53 and other contributors
+
+Whitelist sanitizer for rendered Markdown HTML before it reaches the in-memory
+foliate book. Loaded lazily with the Markdown feature.
 
 ## 霞鹜文楷 / LXGW WenKai — SIL OFL 1.1
 

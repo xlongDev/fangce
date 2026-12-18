@@ -133,6 +133,10 @@ specta-typescript = "=0.0.15"
 # them enabled fails at runtime with `NoDefaultStore` rather than quietly
 # writing nowhere. Windows and Linux keep their defaults.
 keyring = { version = "4.2.0", features = ["apple-native-keyring-store"] }
+# GFM Markdown parser for the Rust-side plain-text extraction (chapters for
+# search / RAG / AI / notes export). Default features are off: the CLI,
+# syntect highlighting and builder extras are not used by the parser.
+comrak = { version = "1.4.0", default-features = false }
 
 # The platform's own dictionary, for the 词典 action's zero-config layer. macOS
 # only, because DictionaryServices is macOS only. `core-foundation-sys` is

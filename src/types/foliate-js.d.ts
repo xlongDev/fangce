@@ -281,3 +281,22 @@ declare module "foliate-js/vendor/zip.js" {
   const tools: unknown;
   export = tools;
 }
+
+/**
+ * The slice of the vendored EPUB CFI parser the Markdown in-memory book needs:
+ * a per-section fake spine CFI (`fake.fromIndex`) and the parse/join helpers
+ * the resume-position test uses. `epubcfi.js` is plain JS; keep this narrow so
+ * an upstream change that reshapes `parse()` breaks the test rather than
+ * silently returning the wrong section.
+ */
+declare module "foliate-js/epubcfi.js" {
+  export type CfiStep = { index: number; id?: string; offset?: number };
+  export type CfiPart = CfiStep[];
+  export type CfiParsed = CfiPart[] | { parent: CfiPart[]; start: CfiPart[]; end: CfiPart[] };
+  export function parse(cfi: string): CfiParsed;
+  export function joinIndir(...parts: string[]): string;
+  export const fake: {
+    fromIndex(index: number): string;
+    toIndex(parts: CfiPart | undefined): number;
+  };
+}
