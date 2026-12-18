@@ -961,6 +961,44 @@ mod tests {
     }
 
     #[test]
+    fn markdown_absolute_images_survive_a_pack_round_trip() {
+        let source = Harness::new("pack-md-abs");
+        let elsewhere = source.dir.join("wallpapers");
+        std::fs::create_dir_all(&elsewhere).expect("dir");
+        let bytes = fixture::png_bytes();
+        let image = elsewhere.join("pic.png");
+        std::fs::write(&image, &bytes).expect("image");
+        let notes = source.dir.join("notes");
+        std::fs::create_dir_all(&notes).expect("dir");
+        let md = notes.join("article.md");
+        std::fs::write(&md, format!("# 文章\n\n![图]({})\n", image.display())).expect("write md");
+        source.import(std::slice::from_ref(&md));
+        let id = source.shelf()[0].id.clone();
+
+        let pack = export_to(&source, &id, "article.ctz", None);
+        let unpacked = unpack(&pack, None).expect("unpack");
+        assert_eq!(unpacked.assets.len(), 1);
+        let (rel, asset_bytes) = &unpacked.assets[0];
+        assert!(rel.starts_with("external/"), "{rel}");
+        assert_eq!(asset_bytes, &bytes);
+
+        let target = Harness::new("pack-md-abs-target");
+        target.import(std::slice::from_ref(&pack));
+        let target_id = target.shelf()[0].id.clone();
+        let body = target
+            .library
+            .with(|conn| crate::library::chapters::content(conn, &target_id, 0))
+            .expect("content")
+            .expect("some");
+        assert_eq!(body.paragraphs, [format!("\u{FFFC}{rel}")]);
+        let assets = target.layout.books_dir.join(format!("{target_id}.assets"));
+        assert_eq!(
+            crate::document::plain::read_markdown_asset(&assets, rel).expect("asset"),
+            bytes
+        );
+    }
+
+    #[test]
     fn unsafe_asset_paths_inside_a_pack_are_ignored() {
         let manifest = serde_json::to_vec(&Manifest {
             format: MANIFEST_FORMAT.to_string(),

@@ -256,7 +256,15 @@ pub fn backfill(library: &Library, book_id: &str) -> AppResult<()> {
     }
 
     let (path, format) = library.with(|conn| repository::source(conn, book_id))?;
-    let raw = document::read_chapters(Path::new(&path), format)?;
+    let mut raw = document::read_chapters(Path::new(&path), format)?;
+    if format == BookFormat::Markdown {
+        let assets_dir = library.books_dir().join(format!("{book_id}.assets"));
+        if let Err(err) =
+            document::plain::copy_markdown_assets(&mut raw, Path::new(&path), &assets_dir)
+        {
+            tracing::warn!(book = %book_id, error = %err, "重建章节时复制 Markdown 图片失败");
+        }
+    }
 
     library.with_tx(|tx| {
         replace(tx, book_id, &raw)?;

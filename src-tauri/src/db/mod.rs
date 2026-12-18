@@ -78,6 +78,9 @@ impl Layout {
 /// hand one to a blocking task without borrowing application state.
 #[derive(Clone)]
 pub struct Library {
+    /// The data directory this library lives in, kept so a caller that only
+    /// has the database handle can still resolve `books/` (Markdown assets).
+    data_dir: PathBuf,
     /// The one writer. Every `with`/`with_tx` and most short reads use it.
     conn: Arc<Mutex<Connection>>,
     /// A second connection for the few long reads (shelf list, facets, stats,
@@ -120,9 +123,15 @@ impl Library {
         }
 
         Ok(Self {
+            data_dir: data_dir.to_path_buf(),
             conn: Arc::new(Mutex::new(conn)),
             read_conn: Arc::new(Mutex::new(open_reader(&path)?)),
         })
+    }
+
+    /// Directory holding imported book files and their asset folders.
+    pub fn books_dir(&self) -> PathBuf {
+        self.data_dir.join(BOOKS_DIR)
     }
 
     /// Opens an existing database for a second process, without migrating it.
@@ -166,7 +175,11 @@ impl Library {
             // become a way around the same grant if a future tool uses it.
             reader.execute_batch("PRAGMA query_only = ON;")?;
         }
-        Ok(Self { conn: Arc::new(Mutex::new(conn)), read_conn: Arc::new(Mutex::new(reader)) })
+        Ok(Self {
+            data_dir: data_dir.to_path_buf(),
+            conn: Arc::new(Mutex::new(conn)),
+            read_conn: Arc::new(Mutex::new(reader)),
+        })
     }
 
     /// A second handle on the same file for long reads. WAL lets it read while

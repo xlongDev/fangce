@@ -487,11 +487,28 @@ fn normalize_relative_path(raw: &str) -> Option<String> {
 }
 
 /// Local image path a Markdown image target names, or `None` when the target
-/// is remote, absolute, or not a supported image type.
+/// is remote or not a supported image type. Absolute paths (`/Users/...`) are
+/// kept as-is here and turned into portable book assets at import time.
 fn local_image_path(dest: &str) -> Option<String> {
+    let trimmed = dest.trim();
+    if trimmed.starts_with('/') && !trimmed.starts_with("//") {
+        let path = super::percent_decode(trimmed);
+        image_extension(&path)?;
+        return Some(path);
+    }
     let path = normalize_relative_path(dest)?;
     image_extension(&path)?;
     Some(path)
+}
+
+/// Safe, portable asset path for an image referenced by absolute path. The
+/// chapter stores this instead of `/Users/...`, so packs and backups carry the
+/// copied image without leaking or depending on the exporter's filesystem.
+fn external_asset_rel(abs: &str) -> Option<String> {
+    let ext = image_extension(abs)?;
+    let digest = Sha256::digest(abs.as_bytes());
+    let hex: String = digest.iter().map(|byte| format!("{byte:02x}")).collect();
+    Some(format!("external/{hex}.{ext}"))
 }
 
 /// Deterministic asset file name for one relative image path. Re-extraction
@@ -534,9 +551,30 @@ pub fn copy_markdown_assets(
             else {
                 continue;
             };
-            let ok = asset_key(&rel)
-                .is_some_and(|key| copy_one_asset(&root, &rel, assets_dir, &key).is_ok());
+            let absolute = Path::new(&rel).is_absolute();
+            let stored = if absolute { external_asset_rel(&rel) } else { Some(rel.clone()) };
+            let ok = stored.as_deref().is_some_and(|stored| {
+                asset_key(stored).is_some_and(|key| {
+                    // Re-extraction of a book already in the library runs with
+                    // the copied source file, whose folder no longer holds the
+                    // original sibling images — an asset already present is
+                    // proof the image was copied and stays valid.
+                    if assets_dir.join(&key).is_file() {
+                        return true;
+                    }
+                    if absolute {
+                        copy_absolute_asset(Path::new(&rel), assets_dir, &key).is_ok()
+                    } else {
+                        copy_one_asset(&root, &rel, assets_dir, &key).is_ok()
+                    }
+                })
+            });
             if ok {
+                // Rewrite an absolute reference to the portable asset path so
+                // the chapter, pack and backup never point outside the library.
+                if let Some(stored) = stored {
+                    chapter.paragraphs[index] = format!("{IMAGE_PARAGRAPH_PREFIX}{stored}");
+                }
                 copied += 1;
             } else {
                 let alt = chapter
@@ -559,12 +597,28 @@ fn copy_one_asset(root: &Path, rel: &str, assets_dir: &Path, key: &str) -> std::
     if !canonical.starts_with(root) || !canonical.is_file() {
         return Err(std::io::Error::new(std::io::ErrorKind::PermissionDenied, "outside source"));
     }
-    let meta = std::fs::metadata(&canonical)?;
+    copy_asset_file(&canonical, assets_dir, key)
+}
+
+/// Copies an image the document referenced by absolute path. There is no
+/// document folder to confine it to — the path is the reader's own, the same
+/// way Typora resolves it — but it must still be a regular image file within
+/// the asset size limit.
+fn copy_absolute_asset(source: &Path, assets_dir: &Path, key: &str) -> std::io::Result<()> {
+    let canonical = source.canonicalize()?;
+    if !canonical.is_file() {
+        return Err(std::io::Error::new(std::io::ErrorKind::InvalidInput, "not a file"));
+    }
+    copy_asset_file(&canonical, assets_dir, key)
+}
+
+fn copy_asset_file(canonical: &Path, assets_dir: &Path, key: &str) -> std::io::Result<()> {
+    let meta = std::fs::metadata(canonical)?;
     if meta.len() > super::MAX_ASSET_BYTES {
         return Err(std::io::Error::new(std::io::ErrorKind::InvalidData, "image too large"));
     }
     std::fs::create_dir_all(assets_dir)?;
-    std::fs::copy(&canonical, assets_dir.join(key))?;
+    std::fs::copy(canonical, assets_dir.join(key))?;
     Ok(())
 }
 
@@ -1968,6 +2022,47 @@ mod tests {
         assert_eq!(texts(chapter), ["A\u{00A0}B & C 中 文 重点 与未闭合 ==", "[^1]: 脚注内容"]);
         assert_eq!(span_text(chapter, 0, "mark"), ["重点"]);
         assert_eq!(kinds(chapter), ["p", "p"]);
+
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn markdown_absolute_image_paths_are_copied_and_rewritten() {
+        let dir = fixture::temp_dir("md-abs-image");
+        let elsewhere = dir.join("wallpapers");
+        std::fs::create_dir_all(&elsewhere).expect("dir");
+        let bytes = vec![7u8, 8, 9];
+        let image = elsewhere.join("pic.jpg");
+        std::fs::write(&image, &bytes).expect("image");
+        let md = dir.join("book.md");
+        let abs = image.to_string_lossy().to_string();
+        std::fs::write(&md, format!("# 章\n\n![绝对图]({abs})\n")).expect("write");
+
+        let mut chapters = read_chapters(&md, BookFormat::Markdown).expect("read");
+        assert_eq!(texts(&chapters[0]), [format!("{IMAGE_PARAGRAPH_PREFIX}{abs}")]);
+        assert_eq!(kinds(&chapters[0]), ["image"]);
+
+        let assets = dir.join("assets");
+        let copied = copy_markdown_assets(&mut chapters, &md, &assets).expect("copy");
+        assert_eq!(copied, 1);
+        let stored = texts(&chapters[0])[0]
+            .strip_prefix(IMAGE_PARAGRAPH_PREFIX)
+            .expect("marker")
+            .to_string();
+        assert!(stored.starts_with("external/"), "{stored}");
+        assert!(is_safe_asset_path(&stored));
+        assert_eq!(read_markdown_asset(&assets, &stored).expect("asset"), bytes);
+
+        // Re-extraction from the library's copied source has no sibling image
+        // anymore; the already-copied asset keeps the marker valid.
+        std::fs::remove_file(&image).expect("remove original");
+        let again = copy_markdown_assets(&mut chapters, &md, &assets).expect("copy again");
+        assert_eq!(again, 1);
+        assert_eq!(
+            texts(&chapters[0])[0],
+            format!("{IMAGE_PARAGRAPH_PREFIX}{stored}"),
+            "已有资源不得退回 alt 文本"
+        );
 
         std::fs::remove_dir_all(&dir).ok();
     }

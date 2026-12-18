@@ -902,6 +902,20 @@ DELETE FROM chapter_summaries WHERE book_id IN (SELECT id FROM books WHERE forma
 DELETE FROM chunks WHERE book_id IN (SELECT id FROM books WHERE format = 'markdown');
 "#,
     },
+    Migration {
+        version: 38,
+        name: "markdown_image_assets",
+        // Markdown books imported before absolute image paths were copied into
+        // the library hold the alt text where the picture should be. Re-extract
+        // once more; `chapters::backfill` now copies images into
+        // `<book>.assets` and rewrites absolute references to portable
+        // `external/…` paths (and keeps already-copied relative assets).
+        sql: r#"
+UPDATE books SET chapters_pending = 1 WHERE format = 'markdown';
+DELETE FROM chapter_summaries WHERE book_id IN (SELECT id FROM books WHERE format = 'markdown');
+DELETE FROM chunks WHERE book_id IN (SELECT id FROM books WHERE format = 'markdown');
+"#,
+    },
 ];
 
 /// Applies every pending migration and returns the resulting schema version.
