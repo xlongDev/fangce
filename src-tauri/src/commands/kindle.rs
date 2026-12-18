@@ -128,6 +128,8 @@ pub struct KindleBatchSummary {
 #[derive(specta::Type, Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct KindleSendProgress {
+    /// Correlates events with one submit; a late event from an older batch is dropped.
+    pub request_id: String,
     pub done: usize,
     pub total: usize,
     pub messages: usize,
@@ -438,6 +440,7 @@ pub async fn book_send_to_kindle_batch(
     app: AppHandle,
     state: State<'_, AppState>,
     ids: Vec<String>,
+    request_id: String,
 ) -> AppResult<KindleBatchSummary> {
     let library = state.library.clone();
     let total = ids.len();
@@ -463,7 +466,10 @@ pub async fn book_send_to_kindle_batch(
     let emit = |done: usize, messages: usize| {
         // A closed window simply stops listening; the returned summary is the
         // authoritative end state either way.
-        let _ = app.emit(KINDLE_SEND_PROGRESS_EVENT, KindleSendProgress { done, total, messages });
+        let _ = app.emit(
+            KINDLE_SEND_PROGRESS_EVENT,
+            KindleSendProgress { request_id: request_id.clone(), done, total, messages },
+        );
     };
     let mut done = 0usize;
     emit(done, 0);

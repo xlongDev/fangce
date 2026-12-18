@@ -39,6 +39,7 @@ import { BackupRunPill } from "@/features/settings/BackupRunPill";
 import { GuideBatchPill } from "@/features/library/GuideBatchPill";
 import { FillRunPill } from "@/features/library/FillRunPill";
 import { TagRunPill } from "@/features/library/TagRunPill";
+import { KindleSendPill } from "@/features/library/KindleSendPill";
 // The export pill only exists once someone starts an export. Loading it lazily
 // keeps its glass/fold code out of the reader's first paint.
 const AudiobookRunPill = lazy(() =>
@@ -587,6 +588,8 @@ export function AppShell() {
         <FillRunPill />
         {/* 批量打标签照旧：关闭对话框不打断任务，进度和停止留在这里。 */}
         <TagRunPill />
+        {/* 批量发 Kindle：确认即关对话框，进度和终态跟着 shell 跨页面。 */}
+        <KindleSendPill />
         {/* 全书有声书导出同理：对话框可以关，合成继续，进度留在 shell。 */}
         <Suspense fallback={null}>
           <AudiobookRunPill />

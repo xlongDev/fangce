@@ -23,10 +23,10 @@ import { Reveal } from "@/components/motion/Reveal";
 import { cn } from "@/lib/cn";
 import { useSavePath } from "@/hooks/useSavePath";
 import { useBatchExport } from "@/hooks/useCatalogExport";
-import { useKindleSendProgress, useSendBooksToKindle } from "@/hooks/useKindle";
 import { navigateTo } from "@/features/command/registerCoreCommands";
 import { showToast } from "@/stores/toasts";
-import type { BatchExportKind, KindleBatchSummary } from "@/lib/bindings";
+import { useKindleSend } from "@/stores/kindleSend";
+import type { BatchExportKind } from "@/lib/bindings";
 import { SPRING, useMotion } from "@/lib/motion";
 import { AiErrorCard } from "@/components/common/AiErrorCard";
 import { useAiConfig } from "@/hooks/useAi";
@@ -35,7 +35,6 @@ import { demoEnabled } from "@/lib/demo";
 import { useFillRun } from "@/stores/fillRun";
 import { useGuideBatch } from "@/stores/guideBatch";
 import { useAudiobookRun } from "@/stores/audiobookRun";
-import { KindleSendSummary } from "@/features/library/KindleSendSummary";
 import type { ShelfSelection } from "@/features/library/useShelfSelection";
 import type { AudiobookBatchTarget } from "@/features/library/AudiobookBatchDialog";
 
@@ -155,9 +154,7 @@ export function ShelfBatchBar({
   /** The Kindle sheet freezes its ids like every other batch sheet: a book
    *  ticked behind the dialog is not part of this submission. */
   const [kindleIds, setKindleIds] = useState<string[] | null>(null);
-  const [kindleSummary, setKindleSummary] = useState<KindleBatchSummary | null>(null);
-  const kindleBatch = useSendBooksToKindle();
-  const kindleProgress = useKindleSendProgress();
+  const kindleRunning = useKindleSend((s) => s.run?.status === "sending");
   const exportBatch = useBatchExport();
   const { choose: chooseExportPath, error: exportPathError } = useSavePath();
   /** 整架补全的进度。名字避开下面导读批处理那个 `run`。 */
@@ -288,7 +285,6 @@ export function ShelfBatchBar({
   const openAudiobook = () =>
     setAudiobookIds(selection.selectedBooks.map((book) => ({ id: book.id, title: book.title })));
   const openKindle = () => {
-    setKindleSummary(null);
     setKindleIds(selection.selectedBooks.map((book) => book.id));
   };
 
@@ -336,13 +332,9 @@ export function ShelfBatchBar({
 
   const confirmKindleSend = () => {
     if (!kindleIds) return;
-    kindleBatch.mutate(kindleIds, {
-      onSuccess: (summary) => {
-        setKindleIds(null);
-        setKindleSummary(summary);
-      },
-      onError: () => setKindleIds(null),
-    });
+    // 确认即关对话框：发送交给 store，进度胶囊挂在 shell 上跨页面存活。
+    setKindleIds(null);
+    void useKindleSend.getState().start(kindleIds);
   };
 
   const encryptedExport = exportKind === "encrypted";
@@ -542,7 +534,7 @@ export function ShelfBatchBar({
                             variant="subtle"
                             label="发送到 Kindle"
                             title="批量发送到 Kindle"
-                            disabled={selection.count === 0 || kindleBatch.isPending}
+                            disabled={selection.count === 0 || kindleRunning}
                             onClick={openKindle}
                           >
                             <PaperPlaneTilt size={13} />
@@ -619,7 +611,7 @@ export function ShelfBatchBar({
                             <GlassMenuItem
                               icon={<PaperPlaneTilt size={14} />}
                               label="发送到 Kindle"
-                              disabled={selection.count === 0 || kindleBatch.isPending}
+                              disabled={selection.count === 0 || kindleRunning}
                               onClick={openKindle}
                             />
                           </>
@@ -852,37 +844,21 @@ export function ShelfBatchBar({
       <GlassDialog
         open={kindleIds !== null}
         onOpenChange={(next) => {
-          if (!next && !kindleBatch.isPending) setKindleIds(null);
+          if (!next) setKindleIds(null);
         }}
         title="批量发送到 Kindle"
-        description={`选中的 ${kindleIds?.length ?? 0} 本会提交到 Kindle。每封最多 25 个附件、附件总计 50 MB，超出会自动拆分；非 EPUB、空文件或超过 50 MB 的书会跳过。`}
+        description={`选中的 ${kindleIds?.length ?? 0} 本会提交到 Kindle。每封最多 25 个附件、附件总计 50 MB，超出会自动拆分；非 EPUB、空文件或超过 50 MB 的书会跳过。发送在后台进行，可继续操作书架。`}
         widthClass="w-[min(92vw,440px)]"
       >
         <div className="flex justify-end gap-2">
-          <GlassButton
-            variant="subtle"
-            disabled={kindleBatch.isPending}
-            onClick={() => setKindleIds(null)}
-          >
+          <GlassButton variant="subtle" onClick={() => setKindleIds(null)}>
             取消
           </GlassButton>
-          <GlassButton
-            variant="primary"
-            disabled={kindleBatch.isPending}
-            onClick={confirmKindleSend}
-          >
-            {kindleBatch.isPending ? "正在发送…" : "开始发送"}
+          <GlassButton variant="primary" onClick={confirmKindleSend}>
+            开始发送
           </GlassButton>
         </div>
       </GlassDialog>
-
-      {(kindleBatch.isPending || kindleSummary !== null) && (
-        <KindleSendSummary
-          summary={kindleSummary}
-          progress={kindleProgress}
-          onClose={() => setKindleSummary(null)}
-        />
-      )}
     </>
   );
 }

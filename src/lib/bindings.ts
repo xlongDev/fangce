@@ -1274,8 +1274,12 @@ export const commands = {
    *  the attachment count or total size crosses a relay limit. Partial failures
    *  are data in the summary, not an `Err` that would hide the successful rows.
    */
-  bookSendToKindleBatch: (ids: string[], options?: InvokeOptions) =>
-    __TAURI_INVOKE<KindleBatchSummary_Serialize>("book_send_to_kindle_batch", { ids }, options),
+  bookSendToKindleBatch: (ids: string[], requestId: string, options?: InvokeOptions) =>
+    __TAURI_INVOKE<KindleBatchSummary_Serialize>(
+      "book_send_to_kindle_batch",
+      { ids, requestId },
+      options,
+    ),
   /**  `system.info` */
   systemInfo: (options?: InvokeOptions) =>
     __TAURI_INVOKE<SystemInfo_Serialize>("system_info", undefined, options),
@@ -3707,6 +3711,8 @@ export type KindleOutcomeKind =
   | "duplicate";
 
 export type KindleSendProgress = {
+  /**  Correlates events with one submit; a late event from an older batch is dropped. */
+  requestId: string;
   done: number;
   total: number;
   messages: number;
