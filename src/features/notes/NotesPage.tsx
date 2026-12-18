@@ -57,7 +57,7 @@ import { AiSpeechButton } from "@/components/common/AiSpeechButton";
 import { EmptyState } from "@/components/common/EmptyState";
 import { QueryError } from "@/components/common/QueryError";
 import { authorLine } from "@/features/library/format";
-import { useBookHandoff, type CoverBox } from "@/stores/book-handoff";
+import { boxOf, useBookHandoff, type CoverBox } from "@/stores/book-handoff";
 import {
   exportPayload,
   filterNotes,
@@ -767,12 +767,29 @@ function BookSection({
   onOpenBook: (bookId: string) => void;
 }) {
   const { book, entries } = group;
-  const openBook = () => onOpenBook(book.id);
   // The cover a reader flies home to. Only the matching section claims the
-  // flight, and it hides its own thumbnail until the flight has landed.
+  // flight, and it hides its own thumbnail until the flight has landed. It is
+  // also the thumbnail the cover takes off from when this book is opened from
+  // 笔记 — the same shared element in the other direction.
   const coverRef = useRef<HTMLButtonElement>(null);
   const flying = useBookHandoff((s) => s.id === book.id);
+  const beginHandoff = useBookHandoff((s) => s.begin);
   useLandingBox(book.id, coverRef, "shelf", coverOnScreen);
+  const openBook = () => {
+    const cover = coverRef.current;
+    if (cover) {
+      // `origin` stays null: the reader's header claims any inbound flight,
+      // and on the way back this section claims a null-origin flight. Passing
+      // a named origin would strand the cover with no landing pad here.
+      beginHandoff({
+        id: book.id,
+        coverUrl: book.coverUrl ?? null,
+        from: boxOf(cover),
+        side: "shelf",
+      });
+    }
+    onOpenBook(book.id);
+  };
   // The page uses this to find the section for the book the reader just left,
   // before the flight starts looking for a landing box.
   const recap = useAiChat();

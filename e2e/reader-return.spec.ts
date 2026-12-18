@@ -35,7 +35,10 @@ async function recordFlight(page: Page) {
     w.flightPhases = [];
     const record = () => {
       const flight = document.querySelector("[data-cover-flight]");
-      const phase = flight?.getAttribute("data-flight-phase");
+      // Opening the book now flies a cover in too; only the homeward flight
+      // lands on the notes thumbnail this helper measures.
+      if (flight?.getAttribute("data-flight-side") !== "reader") return;
+      const phase = flight.getAttribute("data-flight-phase");
       const seen = w.flightPhases ?? [];
       if (phase && seen[seen.length - 1] !== phase) seen.push(phase);
       if (phase === "landing" && !w.flightAim) {
@@ -239,6 +242,82 @@ test("a book opened from 笔记 returns with its cover landing on the 笔记 thu
   );
   expect(phases).not.toContain("dissolving");
   await expect(page.locator("[data-notes-page]").getByLabel("搜索标注")).toHaveValue("身体");
+});
+
+test("opening a book from its 笔记 cover flies that cover into the reader header", async ({
+  page,
+}) => {
+  await page.setViewportSize(VIEWPORT);
+  await page.goto("/?demo=1");
+  await expect(page.locator("[data-shelf-scroller]")).toBeVisible();
+  await page.getByRole("link", { name: "笔记", exact: true }).click();
+  const notes = page.locator("[data-notes-page]");
+  await expect(notes).toBeVisible();
+
+  const cover = notes.locator('[data-note-cover="demo-2"]');
+  await expect(cover).toBeVisible();
+
+  // Record the inbound flight as the app writes it. Without a `beginHandoff`
+  // on this path there is no flight at all, so the poll below fails; a flight
+  // that never finds the reader header dissolves instead of landing.
+  await page.evaluate(() => {
+    const w = window as unknown as {
+      inbound?: {
+        side: string | null;
+        phases: string[];
+        landingY: number | null;
+        headerY: number | null;
+      };
+    };
+    w.inbound = { side: null, phases: [], landingY: null, headerY: null };
+    const record = () => {
+      const flight = document.querySelector("[data-cover-flight]");
+      if (!flight) return;
+      const state = w.inbound!;
+      const side = flight.getAttribute("data-flight-side");
+      if (side) state.side = side;
+      const phase = flight.getAttribute("data-flight-phase");
+      if (phase && state.phases[state.phases.length - 1] !== phase) state.phases.push(phase);
+      if (phase === "landing" && state.landingY === null) {
+        state.landingY = Number(flight.getAttribute("data-flight-landing-y"));
+        const header = document.querySelector("[data-header-cover]");
+        state.headerY = header ? header.getBoundingClientRect().top : null;
+      }
+    };
+    const observer = new MutationObserver(record);
+    observer.observe(document.body, {
+      childList: true,
+      subtree: true,
+      attributes: true,
+      attributeFilter: ["data-flight-phase", "data-flight-side", "data-flight-landing-y"],
+    });
+    record();
+  });
+
+  await cover.click();
+  await expect(page.locator("[data-reader-title]")).toBeVisible();
+  await expect
+    .poll(
+      () =>
+        page.evaluate(
+          () => (window as unknown as { inbound?: { phases: string[] } }).inbound?.phases ?? [],
+        ),
+      { timeout: 2_000 },
+    )
+    .toContain("landing");
+
+  const inbound = (await page.evaluate(
+    () => (window as unknown as { inbound?: unknown }).inbound,
+  )) as {
+    side: string | null;
+    phases: string[];
+    landingY: number | null;
+    headerY: number | null;
+  };
+  expect(inbound.side, "the flight goes into the reader").toBe("shelf");
+  expect(inbound.phases, "the reader header claimed it").not.toContain("dissolving");
+  expect(inbound.landingY, "a landing was aimed").not.toBeNull();
+  expect(inbound.headerY, "the reader header is on screen").not.toBeNull();
 });
 
 test("the cover lands on a book scrolled out of sight on 笔记", async ({ page }) => {
