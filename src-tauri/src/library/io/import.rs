@@ -931,6 +931,20 @@ mod tests {
     }
 
     #[test]
+    fn a_malformed_pdf_never_reaches_the_shelf() {
+        let harness = Harness::new("import-pdf-bad");
+        let source = harness.dir.join("book.pdf");
+        std::fs::write(&source, b"definitely not a pdf").expect("write");
+
+        let outcomes = harness.import(&[source]);
+        let ImportOutcome::Failed { message, .. } = &outcomes[0] else {
+            panic!("期望导入失败，实际 {:?}", outcomes[0]);
+        };
+        assert!(message.starts_with("parse error:"), "{message}");
+        assert!(harness.shelve().is_empty(), "损坏 PDF 不应留下 0 页空书");
+    }
+
+    #[test]
     fn backfilling_a_deferred_pdf_fills_the_index_in_place() {
         // The path the importer's background task takes, without `ensure` in
         // front of it: same rows, same numbering, text added.

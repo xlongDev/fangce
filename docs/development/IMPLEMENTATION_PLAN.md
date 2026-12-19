@@ -893,6 +893,14 @@ toast，人不在屏幕前就错过完成。现在成功同样留在右下角直
 
 **证据**：独立 `FangceAcceptance`（`dev.xlong.fangce.acceptance`）+ 真实 macOS 窗口 XCUITest，**12/12 项 PASS**，日志 `/tmp/fangce-calibre-acceptance/log.txt` 跑到 `DONE_CALIBRE`；截图 `02-scan-result.png`、`02b-selected.png`、`03b-shelf.png`、`04-reader.png` 留档。测试 runner 靠手工注入 Xcode 私有框架启动，`xcodebuild test-without-building` 在 runner 建立连接前退出（exit 65），但应用侧测试体完整执行并留下逐项 PASS 与截图，不以 xcodebuild 退出码冒充通过。仍然没验的是「Calibre 桌面应用正在运行时并发打开同一个库」这一场景。
 
+### 损坏 PDF 不再静默入库 ✅（2026-12-19）
+
+`document/pdf.rs::read_metadata` 原来用 `if let Ok(bytes) && let Some(Ok(document))` 兜住一切失败，再按文件名补标题就返回 `Ok`。实测确认这不是「优雅降级」：不存在的 PDF 得到 `title: "gone"`，`definitely not a pdf` 得到 `title: "book"`、两者 `page_count: None`；导入后 `page_index(0)` 让书架多一本 0 页、打不开的书。
+
+现在 `std::fs::read(path)?` 与解析失败分别返回 `AppError::Io` / `AppError::Parse("这份 PDF 无法解析，可能已损坏或被加密")`，共享 `document::read_metadata` 再把 `NotFound` 翻成人话「书籍源文件缺失」。仍然成功的降级只有一种：**PDF 结构解析成功、只是没有 Info 字典**——这时文件名兜底照旧。三条回归测试钉住新增行为（两条元数据、一条导入级），原有「无 Info 字典」与「无文本但页数正常」测试保持通过。
+
+**证据**：先写测试复现红：`a_file_that_is_not_a_pdf_fails_metadata_read_too` 与 `a_missing_pdf_reports_source_missing_from_the_shared_reader` 均失败（实际返回 `BookMetadata { title: "book"/"gone", page_count: None }`）；改完后 `cargo fmt --all --check` / `cargo clippy --all-targets -- -D warnings` / `cargo test --lib` **1053 passed / 18 ignored**，其中 `a_malformed_pdf_never_reaches_the_shelf` 断言导入结果是 `Failed` 且书架为空。README 中英与 `ARCHITECTURE.md` 同步说明「解析失败直接报错，不落 0 页空书」。
+
 ## 1. 路线图
 
 顺序与迭代要求 §14 一致（书库 → 元数据 → MCP → 插件 → Calibre → AI 工作流），但**每阶段内部按「先数据安全、再能力」排**。
@@ -1164,7 +1172,7 @@ NeoDB 是 dalibre 用的那个联邦书目库，中文覆盖真实存在，而�
 2. **Calibre 真库验收已完成（2026-12-19，见 §0）** —— 用 Calibre 官方源码自带的 `metadata.db` 在桌面真机走通扫描 / 导入 / 阅读，12/12 PASS；数据库 SHA-256 前后一致，无 WAL/SHM。5.1 / 5.2 的 ⚠️ 段是当时的快照，已划掉销账。唯一未覆盖的是「Calibre 应用运行时并发打开同一个库」。
 3. **bundle 收口：不动** —— index 500.18 kB，超红线 0.18 kB；lazy 拆法实测负收益，CI 无硬阈值。不放宽阈值，也不为 0.18 kB 改 bindings 生成机制。
 4. **Phase 4 / 6 其他余项：没有真实需求不做** —— 4.x 已交付（4.1 权限、4.2 脚本层、4.3 Provider trait、4.4 插件页、4.5 自定义来源）；6.x 已交付 6.1 标签建议、6.2 AI 补笔记与 A1–A4。余项只有第 3 层隔离、Provider 多态、任务层等，等触发条件出现再开。
-5. **（可选补充，不阻塞）** 桌面版设置页「导出书单 CSV」真机已销账（2026-11-17：2386 本 / 512 KB，落盘 Downloads）；真机往返已用示例库走通、EPUB 导入已实测；仍可评估 `document/pdf.rs::read_metadata` 对解析失败静默降级、让损坏 PDF 也能进书架这一既有行为。
+5. **（可选补充，已闭环）** 桌面版设置页「导出书单 CSV」真机已销账（2026-11-17：2386 本 / 512 KB，落盘 Downloads）；真机往返已用示例库走通、EPUB 导入已实测。`document/pdf.rs::read_metadata` 的静默降级已在 2026-12-19 评估并修正：解析失败直接报错，不再落 0 页空书（见 §0）。
 6. **Markdown 迁移 M0–M4 与数学公式增量已完成（2026-12-19）** —— 见 §0；M4 最终验收通过（全量 Rust/前端门禁 + e2e 19 spec 146 passed + 真机独立 `FangceAcceptance` 39/39，含书档 `.ctz`/`.ctzx` 空库往返、全库检索、TTS、mock 端点 AI 摘要）；数学增量启用 KaTeX MathML（`katex-*.js` 独立 lazy chunk，comrak `math_dollars`/`math_dollars_block` + 共享语料 `math`）。记录见 `docs/development/MARKDOWN_READEST_MIGRATION.md`。
 
 **5.5 校验记录（2026-11-14）**：`cargo fmt --all --check` / `cargo clippy --all-targets -- -D warnings` / `cargo test --lib` **793 passed（14 ignored）**；`prettier --check .` / `tsc --noEmit` / `oxlint .`（464 文件 0 warning）/ `vite build --no-emptyOutDir`；全量 `vitest run --maxWorkers=2` **127 个测试文件、退出码 0**（最终统计行随会话切换没留存；vitest 有失败会非 0，所以「全过」有据，具体条数不虚报）；e2e `settings-rail` + `backup` + `smoke` 双引擎 **18 passed**。

@@ -110,7 +110,7 @@
 | Markdown                | `.md` `.markdown`             | `marked` 渲染 GFM 为内存 foliate book（标题、强调、链接、嵌套列表、表格、代码、脚注、`$…$` / `$$…$$` 数学公式经 KaTeX 输出 MathML；h1–h6 嵌套目录）；`comrak` 抽取纯文本供搜索 / AI | Frontmatter `title` / `author` / `description` / `language` / 首个标题 | 本地相对 + 绝对路径（桌面） |
 | TXT                     | `.txt`                        | `第N章` 标记切分                                                                                                                                                                    | 文件名                                                                 | ❌                          |
 
-EPUB、四种 Kindle 容器（MOBI / AZW / AZW3 / PRC）与 Markdown（经 `marked` 构造内存 foliate book）走 vendored [foliate-js](./THIRD-PARTY-NOTICES.md) 渲染，其余由 Rust 纯文本管线处理；Markdown 的渲染文本与 `comrak` 抽取的章节文本由同一份共享语料对齐。PDF 按固定版式渲染（每一页所见即所得），封面取第 1 页，提取出的逐页文本供检索、朗读与 AI 使用。
+EPUB、四种 Kindle 容器（MOBI / AZW / AZW3 / PRC）与 Markdown（经 `marked` 构造内存 foliate book）走 vendored [foliate-js](./THIRD-PARTY-NOTICES.md) 渲染，其余由 Rust 纯文本管线处理；Markdown 的渲染文本与 `comrak` 抽取的章节文本由同一份共享语料对齐。PDF 按固定版式渲染（每一页所见即所得），封面取第 1 页，提取出的逐页文本供检索、朗读与 AI 使用。结构解析失败的 PDF 会在导入时明确报错，不会以 0 页空书入库。
 
 **纯扫描件**（只有图片、没有文字层）多一条路：页面上那条提示可以识别**这一页**，也可以**识别全书**——后者先数出全书有多少页没有文字层（「756 页里有 210 页」）再决定，逐页发给设置里配好的那个 vision 模型，可以随时停止，已识别的不会白做。识别给的是文字、不是每个字的位置，所以这些页能检索、能朗读、能被 AI 引用，**划词仍然不行**。
 

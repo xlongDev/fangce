@@ -13,31 +13,34 @@ use crate::document::plain;
 use crate::error::{AppError, AppResult};
 
 pub fn read_metadata(path: &Path) -> AppResult<BookMetadata> {
-    let mut metadata = BookMetadata::default();
-    if let Ok(bytes) = std::fs::read(path)
-        // One parse answers all three questions. `load_mem` is the expensive
-        // half of this module on a large file (327 ms for 21 MB) and it used to
-        // run once per field, so reading a title and an author cost 645 ms.
-        //
-        // Through `catch`, like every other call into pdf-extract: the parse
-        // walks the same font tables the extraction does, so a file that panics
-        // one panics the other, and a metadata read is not worth more than the
-        // title fallback below.
-        && let Some(Ok(document)) = catch(|| pdf_extract::Document::load_mem(&bytes))
-    {
-        metadata.title = info_field(&document, b"Title").unwrap_or_default();
-        metadata.authors = info_field(&document, b"Author").into_iter().collect();
-        // Free from the same parse, and the importer needs it: for a PDF the
-        // page count *is* the chapter index.
-        metadata.page_count = Some(document.get_pages().len());
-    }
+    let bytes = std::fs::read(path)?;
+    // One parse answers all three questions. `load_mem` is the expensive half
+    // of this module on a large file (327 ms for 21 MB) and it used to run once
+    // per field, so reading a title and an author cost 645 ms.
+    //
+    // Through `catch`, like every other call into pdf-extract: the parse walks
+    // the same font tables the extraction does, so a file that panics one
+    // panics the other. Unlike the text pass, though, this parse also supplies
+    // the page count that becomes the chapter index. Silently degrading to a
+    // file-name title would shelve a book with zero pages — the reader cannot
+    // draw those — so a failed parse is an error here, not a fallback.
+    let document = catch(|| pdf_extract::Document::load_mem(&bytes))
+        .and_then(Result::ok)
+        .ok_or_else(|| AppError::Parse("这份 PDF 无法解析，可能已损坏或被加密".into()))?;
+
+    let title = info_field(&document, b"Title").unwrap_or_default();
     // Most PDFs carry no usable Info dictionary; the file name is the honest
     // fallback for this module's own contract (the shelf repeats the guard, but
     // `pdf::read_metadata` is also tested on its own).
-    if metadata.title.trim().is_empty() {
-        metadata.title = plain::title_from_stem(path);
-    }
-    Ok(metadata)
+    let title = if title.trim().is_empty() { plain::title_from_stem(path) } else { title };
+    Ok(BookMetadata {
+        title,
+        authors: info_field(&document, b"Author").into_iter().collect(),
+        // Free from the same parse, and the importer needs it: for a PDF the
+        // page count *is* the chapter index.
+        page_count: Some(document.get_pages().len()),
+        ..Default::default()
+    })
 }
 
 /// The chapter index for a fixed-layout book: one empty chapter per page.
@@ -236,6 +239,28 @@ mod tests {
 
         let err = read_chapters(&path).expect_err("必须报错");
         assert!(err.to_string().starts_with("parse error:"), "{err}");
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn a_file_that_is_not_a_pdf_fails_metadata_read_too() {
+        let dir = crate::document::fixture::temp_dir("pdf-bad-meta");
+        let path = dir.join("book.pdf");
+        std::fs::write(&path, b"definitely not a pdf").expect("write");
+
+        let err = read_metadata(&path).expect_err("必须报错");
+        assert!(err.to_string().starts_with("parse error:"), "{err}");
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn a_missing_pdf_reports_source_missing_from_the_shared_reader() {
+        let dir = crate::document::fixture::temp_dir("pdf-missing-meta");
+        let path = dir.join("gone.pdf");
+
+        let err = crate::document::read_metadata(&path, crate::document::BookFormat::Pdf)
+            .expect_err("必须报错");
+        assert!(err.to_string().contains("源文件缺失"), "{err}");
         std::fs::remove_dir_all(&dir).ok();
     }
 }
