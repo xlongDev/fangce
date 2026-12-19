@@ -1,4 +1,5 @@
 import { useCallback, useMemo, useRef, type RefObject } from "react";
+import * as CFI from "foliate-js/epubcfi.js";
 
 import type { FoliateHandle } from "@/features/reader/FoliateBookView";
 import type { RulerRect } from "@/features/reader/rulerPointer";
@@ -29,6 +30,9 @@ export interface FoliateReadingOptions extends Omit<FoliateBookOptions, "cfiKey"
   deepLinkTarget: Annotation | null;
   /** Stored reading anchor for the book (a CFI); `null` for the rest. */
   initialCfi: string | null;
+  /** Chapter a search hit linked to. foliate needs a CFI, so a chapter index
+   *  from the URL becomes a fake spine CFI at that section. */
+  initialChapter?: number | null;
   /** Whether the book's columns run right-to-left, top-to-bottom. */
   writingMode: WritingMode;
 }
@@ -64,6 +68,7 @@ export function useFoliateReading({
   bookId,
   deepLinkTarget,
   initialCfi,
+  initialChapter = null,
   writingMode,
   useFoliate,
   chapters,
@@ -82,8 +87,11 @@ export function useFoliateReading({
   const cfiKey = `fangce:foliate:${bookId}`;
   const startCfi = useMemo(() => {
     if (!useFoliate) return null;
-    return deepLinkTarget?.cfi ?? initialCfi ?? localStorage.getItem(cfiKey);
-  }, [deepLinkTarget, initialCfi, useFoliate, cfiKey]);
+    // A search hit carries a chapter index, not a CFI. The saved position must
+    // not win over it: arriving from a hit means "open here", not "resume".
+    const chapterCfi = initialChapter === null ? null : CFI.fake.fromIndex(initialChapter);
+    return deepLinkTarget?.cfi ?? chapterCfi ?? initialCfi ?? localStorage.getItem(cfiKey);
+  }, [deepLinkTarget, initialCfi, initialChapter, useFoliate, cfiKey]);
 
   const book = useFoliateBook({
     useFoliate,

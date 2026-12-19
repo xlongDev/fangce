@@ -1,5 +1,6 @@
 import { renderHook } from "@testing-library/react";
 import { beforeEach, describe, expect, it } from "vitest";
+import * as CFI from "foliate-js/epubcfi.js";
 
 import { useFoliateReading, type FoliateReadingOptions } from "@/features/reader/useFoliateReading";
 import type { Annotation, ChapterMeta } from "@/types/ipc";
@@ -73,6 +74,25 @@ describe("useFoliateReading", () => {
       ),
     );
 
+    expect(result.current.startCfi).toBe("epubcfi(/6/8!/4/2)");
+  });
+
+  it("opens at the chapter a search hit named instead of the saved position", () => {
+    const saved = renderHook(() =>
+      useFoliateReading(options({ initialCfi: "epubcfi(/6/4!/4/2)", initialChapter: 1 })),
+    );
+    expect(saved.result.current.startCfi).toBe(CFI.fake.fromIndex(1));
+  });
+
+  it("keeps a followed highlight's CFI over a chapter from the URL", () => {
+    const { result } = renderHook(() =>
+      useFoliateReading(
+        options({
+          deepLinkTarget: annotation("epubcfi(/6/8!/4/2)"),
+          initialChapter: 1,
+        }),
+      ),
+    );
     expect(result.current.startCfi).toBe("epubcfi(/6/8!/4/2)");
   });
 

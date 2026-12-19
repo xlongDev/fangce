@@ -521,6 +521,7 @@ export function ReaderView({
     bookId,
     deepLinkTarget,
     initialCfi,
+    initialChapter,
     writingMode: settings.writingMode,
     useFoliate,
     chapters,
