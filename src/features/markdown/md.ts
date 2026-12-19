@@ -8,35 +8,15 @@
  * (`MARKDOWN_READEST_MIGRATION.md` §9.1). Frontmatter covers are ignored too
  * (§9.5); covers stay on the Rust import side.
  */
-import { Marked } from "marked";
-import markedFootnote from "marked-footnote";
-
 import { buildHtmlBook } from "./htmlBook";
-import { loadMathExtension, type MathExtension } from "./math";
-import {
-  FOOTNOTE_PREFIX_ID,
-  expandInlineFootnotes,
-  normalizeFootnoteDefinitionIndent,
-} from "./mdFootnotes";
+import { loadMathExtension } from "./math";
 import { frontmatterToMetadata, parseFrontmatter } from "./mdFrontmatter";
+import { createMarkdownParser } from "./parser";
 import { sanitizeHtml } from "./sanitize";
 import type { BookDoc, BookMetadata } from "./types";
 
 // Render a standalone Markdown (.md) source into an in-memory foliate-js book
 // at runtime (no EPUB conversion); see htmlBook.ts for the book contract.
-
-// A scoped parser: `marked` itself is a shared singleton also imported by the
-// annotation note renderer and the export dialog, and must not gain footnote
-// parsing as a side effect.
-function createMarkdownParser(math: MathExtension | null): Marked {
-  const parser = new Marked({ gfm: true }).use(markedFootnote({ prefixId: FOOTNOTE_PREFIX_ID }), {
-    hooks: {
-      preprocess: (src) => expandInlineFootnotes(normalizeFootnoteDefinitionIndent(src)),
-    },
-  });
-  if (math) parser.use({ extensions: math.extensions });
-  return parser;
-}
 
 export interface MarkdownBookOptions {
   /** Reads an image the text links by relative path (see buildHtmlBook). */

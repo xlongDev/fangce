@@ -13,3 +13,5 @@ public/pdfjs
 src/vendor
 # pinned CDN font stylesheets — the catalogue stores their sha256, keep verbatim
 e2e/fixtures/font-catalog
+# shared Markdown corpus: sources are parsed verbatim by Rust/TS tests, keep as written
+e2e/fixtures/markdown-corpus

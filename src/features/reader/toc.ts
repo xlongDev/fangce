@@ -14,8 +14,6 @@ export interface TocChapter {
   title: string;
   /** Present on a nested TOC (foliate), absent on a flat chapter list. */
   depth?: number;
-  /** Markdown sub-headings inside the chapter, in reading order. */
-  sections?: { title: string; para: number; depth: number }[];
 }
 
 export interface TocOutlineItem {
@@ -33,8 +31,6 @@ export interface TocRow {
   depth: number;
   /** Handed back to the jump callback: a page for an outline, else a chapter. */
   target: number;
-  /** Paragraph index inside the target chapter (Markdown sub-headings). */
-  para?: number;
 }
 
 export interface TocNode {
@@ -59,33 +55,15 @@ export function tocRows(chapters: TocChapter[], outline: TocOutlineItem[]): TocR
       target: item.page,
     }));
   }
-  return chapters.flatMap((chapter) => {
-    const depth = chapter.depth ?? 0;
-    const rows: TocRow[] = [
-      {
-        marker: chapter.depth === undefined ? String(chapter.idx + 1) : "",
-        // 「节」 for the same reason the extractor uses it: an untitled section is
-        // not necessarily a chapter, and calling a cover page 第 1 章 collides with
-        // the book's own 第 1 章.
-        title: chapter.title || `第 ${chapter.idx + 1} 节`,
-        depth,
-        target: chapter.idx,
-      },
-    ];
-    // Markdown chapters carry their `##`..`######` headings: list them under
-    // the chapter row so the drawer offers a section outline and jumps to the
-    // paragraph, not just the chapter top.
-    for (const section of chapter.sections ?? []) {
-      rows.push({
-        marker: "",
-        title: section.title,
-        depth: depth + section.depth,
-        target: chapter.idx,
-        para: section.para,
-      });
-    }
-    return rows;
-  });
+  return chapters.map((chapter) => ({
+    marker: chapter.depth === undefined ? String(chapter.idx + 1) : "",
+    // 「节」 for the same reason the extractor uses it: an untitled section is
+    // not necessarily a chapter, and calling a cover page 第 1 章 collides with
+    // the book's own 第 1 章.
+    title: chapter.title || `第 ${chapter.idx + 1} 节`,
+    depth: chapter.depth ?? 0,
+    target: chapter.idx,
+  }));
 }
 
 /** Flat depth-tagged rows → tree, so each level folds as one animated track.
@@ -122,9 +100,7 @@ export function parentIndices(nodes: TocNode[]): number[] {
  * page you are on — so the current one is the last at or before the position;
  * a chapter list is one entry per chapter and matches its index exactly. */
 export function currentTocRow(rows: TocRow[], current: number, byPage: boolean): number {
-  // Section rows share their chapter's target; the chapter row comes first
-  // and is the one marked as being read.
-  if (!byPage) return rows.findIndex((row) => row.target === current && row.para === undefined);
+  if (!byPage) return rows.findIndex((row) => row.target === current);
   let active = -1;
   rows.forEach((row, index) => {
     if (row.target <= current) active = index;

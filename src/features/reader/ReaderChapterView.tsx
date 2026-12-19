@@ -1,6 +1,5 @@
-import { lazy, Suspense, type CSSProperties, type ReactNode, type RefObject } from "react";
+import { Fragment, lazy, Suspense, type CSSProperties, type RefObject } from "react";
 import { ChapterImage } from "@/features/reader/ChapterImage";
-import { openExternal } from "@/features/reader/external";
 import type {
   FoliateHandle,
   FoliateLocation,
@@ -16,7 +15,7 @@ import type { PdfSearchMark } from "@/features/reader/pdfTextSelection";
 import { cn } from "@/lib/cn";
 import { useAccentHex } from "@/hooks/useTheme";
 import { useReaderSettings, type PdfImageNight } from "@/stores/reader";
-import type { Annotation, AnnotationStyle, BookFormat, BookImage, InlineSpan } from "@/types/ipc";
+import type { Annotation, AnnotationStyle, BookFormat, BookImage } from "@/types/ipc";
 
 /** pdf.js is ~1 MB; it only ever ships inside its own lazy chunk, loaded the
     first time a PDF book is opened. */
@@ -39,8 +38,6 @@ export interface Segment {
   tts?: boolean;
   color: string | null;
   style: string | null;
-  /** The segment cut at its inline Markdown span boundaries. */
-  runs: { key: string; text: string; marks: InlineSpan[] }[];
 }
 
 /** A rendered paragraph: prose, an in-book image, or an in-book link. */
@@ -48,86 +45,8 @@ export interface RenderedParagraph {
   idx: number;
   key: string;
   imagePath: string | null;
-  imageAlt: string | null;
   link: { idx: number; text: string } | null;
-  kind: string;
-  marker: string | null;
-  /** Language tag of a fenced code block's first line. */
-  lang: string | null;
-  /** List nesting level, 0 at the top. */
-  depth: number;
   segments: Segment[];
-}
-
-/** Wraps one run of text in its inline Markdown marks (outermost first). */
-function renderMarks(
-  text: string,
-  marks: readonly InlineSpan[],
-  key: string,
-  allowLinks = true,
-): ReactNode {
-  let node: ReactNode = text;
-  for (let i = marks.length - 1; i >= 0; i -= 1) {
-    const mark = marks[i]!;
-    const markKey = `${key}-${i}`;
-    switch (mark.kind) {
-      case "strong":
-        node = (
-          <strong key={markKey} className="font-semibold">
-            {node}
-          </strong>
-        );
-        break;
-      case "em":
-        node = <em key={markKey}>{node}</em>;
-        break;
-      case "strike":
-        node = <s key={markKey}>{node}</s>;
-        break;
-      case "code":
-        node = (
-          <code key={markKey} className="prose-inline-code">
-            {node}
-          </code>
-        );
-        break;
-      case "mark":
-        node = (
-          <mark key={markKey} className="prose-mark">
-            {node}
-          </mark>
-        );
-        break;
-      case "link":
-        if (mark.href) {
-          const href = mark.href;
-          // A highlighted passage is already wrapped in the annotation's own
-          // anchor; nesting a second one is invalid HTML and steals the click
-          // from editing the highlight.
-          node = allowLinks ? (
-            <a
-              key={markKey}
-              href={href}
-              className="prose-link"
-              onClick={(event) => {
-                event.preventDefault();
-                // A drag that ends on a link is a selection, not a click.
-                if (window.getSelection()?.toString().trim()) return;
-                openExternal(href);
-              }}
-            >
-              {node}
-            </a>
-          ) : (
-            <span key={markKey} className="prose-link">
-              {node}
-            </span>
-          );
-        }
-        break;
-    }
-  }
-  return node;
 }
 
 /**
@@ -437,12 +356,8 @@ export function ReaderChapterView({
     );
   }
 
-  const renderParagraph = (
-    paragraph: RenderedParagraph,
-    paragraphIndex: number,
-    inCodeBlock = false,
-  ) => {
-    const { idx, key, imagePath, imageAlt, link, segments, kind, marker, depth } = paragraph;
+  const renderParagraph = (paragraph: RenderedParagraph) => {
+    const { idx, key, imagePath, link, segments } = paragraph;
     if (link !== null) {
       return (
         <p key={key} data-para-idx={idx} className="my-6">
@@ -463,7 +378,6 @@ export function ReaderChapterView({
           <ChapterImage
             bookId={bookId}
             path={imagePath}
-            alt={imageAlt ?? ""}
             onOpen={() => {
               const imageNo = images.findIndex(
                 (image) => image.chapterIdx === chapterIdx && image.path === imagePath,
@@ -474,44 +388,18 @@ export function ReaderChapterView({
         </p>
       );
     }
-    const nextKind = prose.paragraphs[paragraphIndex + 1]?.kind;
-    const isHeading = /^h[2-6]$/.test(kind);
-    const blockStyle: CSSProperties = {
-      ...(kind === "p"
-        ? {
-            marginBottom: `${prose.gap}em`,
-            textIndent: prose.indent ? "2em" : undefined,
-          }
-        : {}),
-      ...(kind === "code" && !inCodeBlock && nextKind !== "code"
-        ? { marginBottom: `${prose.gap}em` }
-        : {}),
-      ...(kind === "list" && depth > 0 ? { marginLeft: `${depth * 1.5}em` } : {}),
-      // Column layouts measure against real heights; dropping
-      // off-screen content corrupts the page boundaries.
-      ...(paged ? {} : { contentVisibility: "auto", containIntrinsicSize: "auto 3em" }),
-    };
-    const renderRuns = (runs: (typeof segments)[number]["runs"], allowLinks = true) =>
-      runs.map((run) => (
-        <span key={run.key} className="contents">
-          {renderMarks(run.text, run.marks, run.key, allowLinks)}
-        </span>
-      ));
     return (
       <p
         key={key}
         data-para-idx={idx}
-        data-marker={marker ?? undefined}
-        className={cn(
-          kind === "p" && "text-justify text-pretty",
-          isHeading && `prose-heading prose-${kind}`,
-          kind === "quote" && "prose-quote",
-          kind === "code" && "prose-code",
-          kind === "list" && "prose-list",
-          kind === "table" && "prose-table",
-          kind === "table-head" && "prose-table prose-table-head",
-        )}
-        style={blockStyle}
+        className="text-justify text-pretty"
+        style={{
+          marginBottom: `${prose.gap}em`,
+          textIndent: prose.indent ? "2em" : undefined,
+          // Column layouts measure against real heights; dropping
+          // off-screen content corrupts the page boundaries.
+          ...(paged ? {} : { contentVisibility: "auto", containIntrinsicSize: "auto 3em" }),
+        }}
       >
         {segments.map((segment) =>
           segment.tts ? (
@@ -522,7 +410,7 @@ export function ReaderChapterView({
             // share the tag and the class, and a test that has to find
             // where the voice is cannot go by either.
             <mark key={segment.key} data-tts-wash className="text-inherit" style={prose.ttsWash}>
-              {renderRuns(segment.runs)}
+              {segment.text}
             </mark>
           ) : segment.highlighted ? (
             segment.annotationId ? (
@@ -551,7 +439,7 @@ export function ReaderChapterView({
                   className="text-inherit"
                   style={prose.ink(segment.color, segment.style as AnnotationStyle | null)}
                 >
-                  {renderRuns(segment.runs, false)}
+                  {segment.text}
                 </mark>
               </a>
             ) : searchMark ? (
@@ -561,59 +449,27 @@ export function ReaderChapterView({
                 className={searchMarkCss ? undefined : "search-hit"}
                 style={searchMarkCss ?? undefined}
               >
-                {renderRuns(segment.runs)}
+                {segment.text}
               </mark>
             ) : (
               <span key={segment.key} data-search-hit>
-                {renderRuns(segment.runs)}
+                {segment.text}
               </span>
             )
           ) : (
-            <span key={segment.key} className="contents">
-              {renderRuns(segment.runs)}
-            </span>
+            // Plain text stays a direct text node of the paragraph: selection
+            // geometry (and the e2e selection helpers) read the paragraph's
+            // own text nodes, and a wrapper span adds nothing.
+            <Fragment key={segment.key}>{segment.text}</Fragment>
           ),
         )}
       </p>
     );
   };
 
-  // Consecutive code lines share one box (and the fence's language label):
-  // each line stays its own `<p data-para-idx>` so offsets and annotations
-  // keep addressing the same text.
-  const proseNodes: ReactNode[] = [];
-  if (!prose.pending) {
-    let i = 0;
-    while (i < prose.paragraphs.length) {
-      const paragraph = prose.paragraphs[i]!;
-      if (paragraph.kind === "code" && paragraph.imagePath === null && paragraph.link === null) {
-        const start = i;
-        while (
-          i < prose.paragraphs.length &&
-          prose.paragraphs[i]!.kind === "code" &&
-          prose.paragraphs[i]!.imagePath === null &&
-          prose.paragraphs[i]!.link === null
-        ) {
-          i += 1;
-        }
-        const group = prose.paragraphs.slice(start, i);
-        const lang = group[0]?.lang ?? null;
-        proseNodes.push(
-          <div
-            key={`code-${group[0]!.key}`}
-            className="prose-code-block"
-            data-lang={lang ?? undefined}
-            style={{ marginBottom: `${prose.gap}em` }}
-          >
-            {group.map((item, offset) => renderParagraph(item, start + offset, true))}
-          </div>,
-        );
-      } else {
-        proseNodes.push(renderParagraph(paragraph, i));
-        i += 1;
-      }
-    }
-  }
+  const proseNodes = prose.pending
+    ? null
+    : prose.paragraphs.map((paragraph) => renderParagraph(paragraph));
 
   return (
     <article

@@ -42,7 +42,7 @@ export function TocPanel({
   currentIdx: number;
   bookmarks: Bookmark[];
   busy: boolean;
-  onJump: (idx: number, para?: number) => void;
+  onJump: (idx: number) => void;
   onJumpBookmark: (bookmark: Bookmark) => void;
   onDeleteBookmark: (id: string) => void;
   onAddBookmark: () => void;
@@ -162,7 +162,7 @@ function TocBranch({
   current: number;
   expanded: Set<number>;
   currentRef: RefObject<HTMLButtonElement | null>;
-  onJump: (target: number, para?: number) => void;
+  onJump: (target: number) => void;
   onToggle: (index: number) => void;
 }) {
   const { row, index, children } = node;
@@ -190,7 +190,7 @@ function TocBranch({
         <button
           ref={atCurrent ? currentRef : undefined}
           type="button"
-          onClick={() => onJump(row.target, row.para)}
+          onClick={() => onJump(row.target)}
           style={{ paddingInlineStart: `${8 + row.depth * 14}px` }}
           className={cn(
             "focus-visible:focus-ring hover:bg-surface-1 text-text-2 hover:text-text-1 flex min-w-0 flex-1 items-baseline gap-2 rounded-lg py-1.5 pr-2 text-left text-[13px] transition-colors",

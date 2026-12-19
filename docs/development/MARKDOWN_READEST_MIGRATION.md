@@ -1,8 +1,8 @@
 # 方册 · Markdown 迁移到 Readest 路线开发文档
 
-> 状态：已定稿（待开工）
-> 日期：2026-12-18（决策定稿 2026-12-18）
-> 代码基线：`3a57720`（Markdown 绝对路径图片与自动回填已提交）
+> 状态：M0–M3 已完成（M4 最终验收待做）
+> 日期：2026-12-18（决策定稿 2026-12-18；M3 收口 2026-12-19）
+> 代码基线：`3a57720`（M0 前置；M1 已提交 `56ce066`；M2/M3 见下方实施记录）
 > 参考实现：Readest `377459a`（2026-12-18）的 Markdown 阅读实现
 > 相关文档：`docs/development/IMPLEMENTATION_PLAN.md`、`THIRD-PARTY-NOTICES.md`
 
@@ -348,18 +348,22 @@ DELETE FROM chunks WHERE book_id IN (SELECT id FROM books WHERE format = 'markdo
 
 ### M2 — 后端 comrak + `book_assets`
 
-- [ ] 实现 comrak 抽取（纯文本、H1 分章、图片引用收集），移除 Markdown 样式生成。
-- [ ] migration 39：`book_assets` 表 + Markdown 标记 pending；`backfill` 重抽取并重建 `book_assets`；pack 导出/导入改读表。
-- [ ] 新增共享语料测试（Rust comrak vs TS marked 派生文本）。
-- [ ] 浏览器端导入改为 marked 派生章节文本（与桌面文本语义对齐）。
+- [x] 实现 comrak 抽取（纯文本、H1 分章、图片引用收集），移除 Markdown 样式生成。
+- [x] migration 39：`book_assets` 表 + Markdown 标记 pending；`backfill` 重抽取并重建 `book_assets`；pack 导出/导入改读表。
+- [x] 新增共享语料测试（Rust comrak vs TS marked 派生文本）。
+- [x] 浏览器端导入改为 marked 派生章节文本（与桌面文本语义对齐）。
 - **出口**：Rust/TS 语料测试一致；全库搜索/AI 摘要/图谱在 Markdown 书上正常；书档带图片往返通过；`book_assets` 迁移通过。
+
+> M2 实施记录（2026-12-18）：新增 `src-tauri/src/document/markdown.rs`（comrak 1.4.0 · GFM：`strikethrough` / `table` / `autolink` / `tasklist` / `footnotes`；1.4.0 无 `tagfilter` 选项，未启用）。开启 `parse.leave_footnote_definitions` 让脚注定义留在原文位置、未引用定义也保留，与 `marked-footnote` 的 token 流一致。抽取只产 `RawChapter { title, paragraphs, styles: [] }`：H1 分章（前言并入首章、空标题章丢弃、无 H1 用 frontmatter title 或文件名）、段落/标题/引用/列表项（含 task/嵌套）/代码块逐行（含空行）/表格行 `a | b` / HTML 块可见文本；图片不进入正文，仅从 Markdown `Image` 节点与内联/块级 `<img>` 收集 `(alt, dest)`。`plain.rs` 删除手写 Markdown 解析器与样式生成，新增 `extract_markdown` / 新签名 `copy_markdown_assets(images, source, assets_dir) -> Vec<String>`（pack 解包暂存目录里的 `rel` 资产优先于原始绝对路径），`markdown_head` 的首个 H1 也走 comrak；`decode_text` 与 TXT 分章保持不变。代码：`chapters::{set_assets, assets}`；`book_assets` 在全新导入、重复导入刷新、`chapters::backfill` 重建时维护；`pack::markdown_assets` 改读 `book_assets`。migration 39 建表并标记现有 Markdown 书 pending、清 `chapter_summaries`/`chunks`；`forget_assets` 目录清理与 `books` 删除级联不变。按 §9.3 删除 `ChapterMeta.sections` / `ChapterSection` / `sections_of`、`tocRows` 的 Markdown 小节展开、`pendingSectionPara` 与相关测试，`bindings.ts` 重新生成。浏览器端 `src/lib/local/markdown.ts` 改为基于 `createMarkdownParser`（`features/markdown/parser.ts`，与 `md.ts` 共用）的 marked lexer 抽取，语义与 comrak 对齐，不再生成 styles；`import.ts` 改为动态 import 保持 lazy chunk。共享语料位于 `e2e/fixtures/markdown-corpus/`（headings / inline / blocks / footnotes / reference / frontmatter / images 共 7 组 `.md` + `.json`），Rust `document::markdown` 与 TS `src/lib/local/markdown.test.ts` 同时断言。验证：`pnpm verify` 全绿（tsc / oxlint 0-0 / vitest 159+ / vite build）；`pnpm verify:rust` 全绿（fmt / clippy -D warnings / **1049 tests**）；e2e `markdown-reading.spec.ts` Chromium + WebKit **8/8 通过**（先 build）。Bundle：index **435.37 kB**（gzip 125.48 kB）不变；Markdown 相关懒加载拆为 `parser-*.js` 68.30 kB + `book-*.js` 37.31 kB（合计 ≈ 旧 `book-*.js` 105.68 kB），未进首屏。
 
 ### M3 — 数据迁移与清理
 
-- [ ] migration 40：清理 Markdown 旧标注/书签（按 4.5 决策；确认同步影响）。
-- [ ] 清理旧解析器与样式渲染（4.8）；移除 `ChapterMeta.sections` 对 Markdown 的使用（按评估）。
-- [ ] 更新 README（中英）、格式表、`IMPLEMENTATION_PLAN.md` 进度、`THIRD-PARTY-NOTICES.md`。
+- [x] migration 40：清理 Markdown 旧标注/书签（按 4.5 决策；确认同步影响）。
+- [x] 清理旧解析器与样式渲染（4.8）；移除 `ChapterMeta.sections` 对 Markdown 的使用（按评估）。
+- [x] 更新 README（中英）、格式表、`IMPLEMENTATION_PLAN.md` 进度、`THIRD-PARTY-NOTICES.md`。
 - **出口**：无死代码/重复解析器；全量校验通过。
+
+> M3 实施记录（2026-12-19）：migration 40（`markdown_legacy_marks_cleanup`）删除 Markdown 书的旧 annotations / bookmarks，并在删除前为每行写入 `annotation_tombstones` / `bookmark_tombstones`（`CAST(strftime('%s','now') AS INTEGER)`）：同步合并按 `updated_at` 的 LWW 会把新墓碑上传并把远端残留的旧 live 行删掉，避免下次 WebDAV 同步把它们拉回；阅读进度不动。迁移测试覆盖只清 Markdown、保留 EPUB、墓碑时间戳晚于旧记录、进度保留。清理（§4.8）：删除 `ParagraphStyle` / `InlineSpan` 与 `RawChapter.styles` / `ChapterContent.styles`（`chapters` 表 `styles` 列作为历史列保留、不再读写），`chapters::insert/content` 去掉 JSON 列读写；前端删除 `useProseReading` 的 Markdown span/run 拆分、`ReaderChapterView` 的块级/行内 Markdown 渲染分支（纯正文段落直接输出文本节点，选择/标注几何按真实文本节点读取）、`ReaderPage` 简繁转换后的 style 修补、globals.css 的 `.prose-heading` / `.prose-quote` / `.prose-code*` / `.prose-list` / `.prose-table*` / `.prose-inline-code` / `.prose-mark` / `.prose-link` 死样式，并删去两条对应单测。README 中英格式表更新为 marked+foliate / comrak 双轨与本地相对+绝对图片；`IMPLEMENTATION_PLAN.md` §0 增补迁移记录、§4 指向 M4；`THIRD-PARTY-NOTICES.md` 更新 comrak 说明与 `parser.ts` 来源。验证：`pnpm verify` 全绿（tsc / oxlint 0-0 / vitest **1840 passed** / build；index 435.37 kB 不变）；`pnpm verify:rust` 全绿（fmt / clippy -D warnings / **1049 passed**）；e2e `markdown-reading` + `body-bold` + `reader-drawer` + `notes-page` + `notes` + `zh-convert` + `selection-toolbar` 双引擎 **62/62**；`prettier --check .` 通过。
 
 ### M4 — 最终验收
 

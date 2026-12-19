@@ -476,7 +476,6 @@ impl BodyParser {
         self.chapters.push(RawChapter {
             title: self.current_title.take(),
             paragraphs: std::mem::take(&mut self.current),
-            styles: Vec::new(),
         });
     }
 

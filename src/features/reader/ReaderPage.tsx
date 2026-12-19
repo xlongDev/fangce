@@ -662,7 +662,6 @@ export function ReaderView({
   // Offset of a search hit to reveal instead of the scroll fraction.
   const pendingFocus = useRef<number | null>(initialOffset);
   // Paragraph a TOC section jump asked for, applied once the chapter renders.
-  const pendingSectionPara = useRef<number | null>(null);
   /**
    * The write half of the slot above, handed to the hit jumps rather than the
    * ref itself: a hook must not mutate a value it does not own, and this one
@@ -860,16 +859,7 @@ export function ReaderView({
         ? zhConverter(paragraph)
         : paragraph,
     );
-    // 简繁转换 can change a phrase's length; a style span measured on the
-    // original text would then paint the wrong characters. Keep the block
-    // kind and marker, drop the inline spans for that paragraph.
-    const styles = chapterData.styles?.map((style, index) => {
-      const before = chapterData.paragraphs[index] ?? "";
-      const after = paragraphs[index] ?? "";
-      if (after.length === before.length || !style.spans?.length) return style;
-      return { kind: style.kind, ...(style.marker ? { marker: style.marker } : {}) };
-    });
-    return { ...chapterData, paragraphs, ...(styles ? { styles } : {}) };
+    return { ...chapterData, paragraphs };
   }, [chapterData, zhConverter]);
   /**
    * The page indicator, and the tally its whole-book unit is built from.
@@ -1221,15 +1211,6 @@ export function ReaderView({
       if (continueSpeech) playFromStart();
       if (speechPara !== null) {
         const node = el.querySelector(`[data-para-idx="${speechPara}"]`);
-        if (node) {
-          node.scrollIntoView({ block: "center" });
-          return;
-        }
-      }
-      const sectionPara = pendingSectionPara.current;
-      pendingSectionPara.current = null;
-      if (sectionPara !== null) {
-        const node = el.querySelector(`[data-para-idx="${sectionPara}"]`);
         if (node) {
           node.scrollIntoView({ block: "center" });
           return;
@@ -2916,20 +2897,11 @@ export function ReaderView({
             currentIdx: hasToc ? foliateTocIdx : chapterIdx,
             bookmarks: bookmarks ?? [],
             busy: createBookmark.isPending || deleteBookmark.isPending,
-            onJump: (idx, para) => {
+            onJump: (idx) => {
               setPanel("none");
               if (hasToc) {
                 foliateRef.current?.goToEntry(idx);
                 return;
-              }
-              if (para !== undefined) {
-                if (idx === chapterIdx) {
-                  scrollRef.current
-                    ?.querySelector(`[data-para-idx="${para}"]`)
-                    ?.scrollIntoView({ block: "center" });
-                  return;
-                }
-                pendingSectionPara.current = para;
               }
               goTo(idx);
             },

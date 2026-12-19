@@ -48,11 +48,7 @@ pub fn read_metadata(path: &Path) -> AppResult<BookMetadata> {
 /// the import that is not cheap.
 pub fn page_index(pages: usize) -> Vec<RawChapter> {
     (0..pages)
-        .map(|index| RawChapter {
-            title: Some(page_title(index)),
-            paragraphs: Vec::new(),
-            styles: Vec::new(),
-        })
+        .map(|index| RawChapter { title: Some(page_title(index)), paragraphs: Vec::new() })
         .collect()
 }
 
@@ -89,7 +85,6 @@ pub fn read_chapters(path: &Path) -> AppResult<Vec<RawChapter>> {
         .map(|(index, page)| RawChapter {
             title: Some(page_title(index)),
             paragraphs: paragraphs_of(&page),
-            styles: Vec::new(),
         })
         .collect())
 }

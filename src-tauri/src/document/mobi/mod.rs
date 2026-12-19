@@ -336,7 +336,6 @@ mod tests {
         let mut chapters = vec![RawChapter {
             title: Some("第一章".into()),
             paragraphs: vec![paragraph.clone(), paragraph.clone(), paragraph.clone()],
-            styles: Vec::new(),
         }];
         split_oversized(&mut chapters);
 
@@ -351,11 +350,8 @@ mod tests {
 
     #[test]
     fn short_chapters_are_left_alone() {
-        let mut chapters = vec![RawChapter {
-            title: Some("甲".into()),
-            paragraphs: vec!["短".into()],
-            styles: Vec::new(),
-        }];
+        let mut chapters =
+            vec![RawChapter { title: Some("甲".into()), paragraphs: vec!["短".into()] }];
         split_oversized(&mut chapters);
         assert_eq!(chapters.len(), 1);
         assert_eq!(chapters[0].title.as_deref(), Some("甲"));
@@ -706,7 +702,6 @@ mod tests {
         let mut chapters = vec![RawChapter {
             title: None,
             paragraphs: vec!["\u{FFFB}kindle:filepos:100\u{1F}跳转".into(), "正文".into()],
-            styles: Vec::new(),
         }];
         resolve_links(&mut chapters, &PosResolver::Filepos, &boundaries);
         assert_eq!(chapters[0].paragraphs[0], "\u{FFFB}1\u{1F}跳转");
@@ -715,7 +710,6 @@ mod tests {
         let mut chapters = vec![RawChapter {
             title: None,
             paragraphs: vec!["\u{FFFB}kindle:pos:fid:8:off:1\u{1F}未知".into()],
-            styles: Vec::new(),
         }];
         resolve_links(&mut chapters, &PosResolver::Filepos, &boundaries);
         assert_eq!(chapters[0].paragraphs[0], "未知");

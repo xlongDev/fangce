@@ -1,0 +1,21 @@
+{
+  "chapters": [
+    {
+      "title": "行内",
+      "paragraphs": [
+        "这是 重点、斜体、删除、code span、链接 与 。",
+        "A B & C 中 文 <tag> 转义 *星号* 与未闭合 ==重点==。",
+        "第一行第二行",
+        "English line wrapped",
+        "硬换行后文续行",
+        "自动链接 www.example.com 与 https://example.net。"
+      ]
+    }
+  ],
+  "images": [
+    {
+      "alt": "图",
+      "dest": "img/pic.png"
+    }
+  ]
+}

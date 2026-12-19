@@ -283,6 +283,29 @@ fn import_one(
     })
 }
 
+/// Extracts chapters and, for Markdown, copies referenced local images into
+/// `<id>.assets` and returns the portable rel paths for `book_assets`.
+fn extract_chapters_with_assets(
+    layout: &Layout,
+    id: &str,
+    path: &Path,
+    format: BookFormat,
+) -> AppResult<(Vec<document::RawChapter>, Vec<String>)> {
+    if format != BookFormat::Markdown {
+        return Ok((document::read_chapters(path, format)?, Vec::new()));
+    }
+    let extracted = document::plain::extract_markdown(path)?;
+    let assets_dir = layout.books_dir.join(format!("{id}.assets"));
+    let rels = match document::plain::copy_markdown_assets(&extracted.images, path, &assets_dir) {
+        Ok(rels) => rels,
+        Err(err) => {
+            tracing::warn!(path = %path.display(), error = %err, "复制 Markdown 图片失败");
+            Vec::new()
+        }
+    };
+    Ok((extracted.chapters, rels))
+}
+
 /// Unpacks a book pack, then runs the ordinary pipeline on what was inside.
 ///
 /// The source is staged inside the library's own book directory rather than in
@@ -359,18 +382,14 @@ fn import_book(
             // background pass replaces the text, so a parser fix still lands.
             library.with(|conn| repository::set_chapters_pending(conn, &id, true))?;
         } else {
-            match document::read_chapters(path, format) {
-                Ok(mut raw) => {
+            match extract_chapters_with_assets(layout, &id, path, format) {
+                Ok((raw, rels)) => library.with_tx(|tx| {
+                    crate::library::chapters::replace(tx, &id, &raw)?;
                     if format == BookFormat::Markdown {
-                        let assets_dir = layout.books_dir.join(format!("{id}.assets"));
-                        if let Err(err) =
-                            document::plain::copy_markdown_assets(&mut raw, path, &assets_dir)
-                        {
-                            tracing::warn!(path = %path.display(), error = %err, "复制 Markdown 图片失败");
-                        }
+                        crate::library::chapters::set_assets(tx, &id, &rels)?;
                     }
-                    library.with_tx(|tx| crate::library::chapters::replace(tx, &id, &raw))?
-                }
+                    Ok(())
+                })?,
                 Err(err) => {
                     tracing::warn!(path = %path.display(), error = %err, "重复导入时刷新章节失败");
                 }
@@ -397,26 +416,20 @@ fn import_book(
     // now, `chapters_pending` records that the text is owed, and
     // `chapters::backfill` pays it after the import has answered.
     let deferred = format == BookFormat::Pdf;
-    let mut chapters = if deferred {
-        document::pdf::page_index(metadata.page_count.unwrap_or(0))
+    // Markdown images live next to the source file (or in a pack's staging
+    // directory). Copy the referenced ones into the book's own asset directory
+    // before the source copy loses that sibling relationship; missing/unsafe
+    // images are simply skipped. Other formats have no such assets.
+    let (chapters, asset_rels) = if deferred {
+        (document::pdf::page_index(metadata.page_count.unwrap_or(0)), Vec::new())
     } else {
         // Chapter extraction is best-effort: a book can sit on the shelf even
         // if the spine is empty, and the reader will re-attempt lazily.
-        document::read_chapters(path, format).unwrap_or_else(|err| {
+        extract_chapters_with_assets(layout, &id, path, format).unwrap_or_else(|err| {
             tracing::warn!(path = %path.display(), error = %err, "章节提取失败，将以空章节入库");
-            Vec::new()
+            (Vec::new(), Vec::new())
         })
     };
-    // Markdown images live next to the source file. Copy the referenced ones
-    // into the book's own asset directory before the source copy loses that
-    // sibling relationship (or before an in-place import leaves the library
-    // directory empty); missing/unsafe images fall back to their alt text.
-    if format == BookFormat::Markdown {
-        let assets_dir = layout.books_dir.join(format!("{id}.assets"));
-        if let Err(err) = document::plain::copy_markdown_assets(&mut chapters, path, &assets_dir) {
-            tracing::warn!(path = %path.display(), error = %err, "复制 Markdown 图片失败");
-        }
-    }
 
     // The default is a copy into the library directory, so deleting or moving
     // the original never breaks the shelf. "Read in place" is the explicit
@@ -468,6 +481,9 @@ fn import_book(
             tx.execute("INSERT INTO external_books (book_id) VALUES (?1)", [id.as_str()])?;
         }
         crate::library::chapters::insert(tx, &id, &chapters)?;
+        if format == BookFormat::Markdown {
+            crate::library::chapters::set_assets(tx, &id, &asset_rels)?;
+        }
         if deferred {
             repository::set_chapters_pending(tx, &id, true)?;
         }
@@ -665,13 +681,20 @@ mod tests {
             .with(|conn| crate::library::chapters::content(conn, &id, 0))
             .expect("content")
             .expect("some");
-        assert_eq!(body.paragraphs, ["\u{FFFC}img/pic.png"]);
-        assert_eq!(body.styles[0].kind, "image");
-        assert_eq!(body.styles[0].alt.as_deref(), Some("图"));
+        assert!(
+            body.paragraphs.iter().all(String::is_empty),
+            "图片不进入章节正文：{:?}",
+            body.paragraphs
+        );
         assert_eq!(
             crate::document::plain::read_markdown_asset(&assets, "img/pic.png").expect("asset"),
             fixture::png_bytes()
         );
+        let recorded = harness
+            .library
+            .with(|conn| crate::library::chapters::assets(conn, &id))
+            .expect("assets");
+        assert_eq!(recorded, ["img/pic.png"]);
     }
 
     #[test]

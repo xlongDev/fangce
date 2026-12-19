@@ -916,6 +916,49 @@ DELETE FROM chapter_summaries WHERE book_id IN (SELECT id FROM books WHERE forma
 DELETE FROM chunks WHERE book_id IN (SELECT id FROM books WHERE format = 'markdown');
 "#,
     },
+    Migration {
+        version: 39,
+        name: "book_assets",
+        // Markdown images are no longer paragraphs in the chapter text: the
+        // importer's comrak pass collects references and copies local files
+        // into `<book>.assets`, keyed by portable `rel` paths stored here.
+        // Every existing Markdown book is re-extracted so its assets list is
+        // rebuilt from the source, and caches keyed to the old chapter text
+        // are dropped.
+        sql: r#"
+CREATE TABLE book_assets (
+  book_id TEXT NOT NULL REFERENCES books (id) ON DELETE CASCADE,
+  rel     TEXT NOT NULL,
+  PRIMARY KEY (book_id, rel)
+);
+UPDATE books SET chapters_pending = 1 WHERE format = 'markdown';
+DELETE FROM chapter_summaries WHERE book_id IN (SELECT id FROM books WHERE format = 'markdown');
+DELETE FROM chunks WHERE book_id IN (SELECT id FROM books WHERE format = 'markdown');
+"#,
+    },
+    Migration {
+        version: 40,
+        name: "markdown_legacy_marks_cleanup",
+        // Markdown moved to the foliate CFI pipeline (M1/M2): old prose-path
+        // highlights and bookmarks carry no CFI and cannot be located in the
+        // rendered book, so they would sit on the notes page as dead rows.
+        // Remove them and keep each deletion's tombstone (now) so the next
+        // WebDAV sync carries the removal instead of pulling the old rows
+        // back from another device; reading progress is global and stays.
+        sql: r#"
+INSERT OR REPLACE INTO annotation_tombstones (id, updated_at)
+  SELECT a.id, CAST(strftime('%s','now') AS INTEGER)
+  FROM annotations a JOIN books b ON b.id = a.book_id
+  WHERE b.format = 'markdown';
+DELETE FROM annotations WHERE book_id IN (SELECT id FROM books WHERE format = 'markdown');
+
+INSERT OR REPLACE INTO bookmark_tombstones (id, updated_at)
+  SELECT k.id, CAST(strftime('%s','now') AS INTEGER)
+  FROM bookmarks k JOIN books b ON b.id = k.book_id
+  WHERE b.format = 'markdown';
+DELETE FROM bookmarks WHERE book_id IN (SELECT id FROM books WHERE format = 'markdown');
+"#,
+    },
 ];
 
 /// Applies every pending migration and returns the resulting schema version.
@@ -1193,6 +1236,102 @@ mod tests {
             .query_row("SELECT COUNT(*) FROM reading_sessions", [], |row| row.get(0))
             .expect("count");
         assert_eq!(left, 0, "阅读历史必须随书一起删除");
+    }
+
+    #[test]
+    fn migration_39_creates_book_assets_and_marks_markdown_pending() {
+        let mut conn = fresh();
+        conn.pragma_update(None, "foreign_keys", "OFF").expect("pragma");
+        for migration in MIGRATIONS.iter().filter(|migration| migration.version <= 38) {
+            conn.execute_batch(migration.sql).expect("pre-39 schema");
+        }
+        conn.pragma_update(None, "user_version", 38).expect("pin version");
+        conn.pragma_update(None, "foreign_keys", "ON").expect("pragma");
+        conn.execute(
+            "INSERT INTO books (id, title, sort_title, format, content_hash, file_path, file_size, \
+             added_at, updated_at, chapters_pending) \
+             VALUES ('md', 'M', 'm', 'markdown', 'h1', 'p1', 1, 1, 1, 0)",
+            [],
+        )
+        .expect("md book");
+        conn.execute(
+            "INSERT INTO books (id, title, sort_title, format, content_hash, file_path, file_size, \
+             added_at, updated_at, chapters_pending) \
+             VALUES ('ep', 'E', 'e', 'epub', 'h2', 'p2', 1, 1, 1, 0)",
+            [],
+        )
+        .expect("epub book");
+        conn.execute(
+            "INSERT INTO chapters (book_id, idx, title, content, chars) VALUES ('md', 0, 'T', 'x', 1)",
+            [],
+        )
+        .expect("chapter");
+
+        assert_eq!(migrate(&mut conn).expect("migrate"), MIGRATIONS.len() as u32);
+
+        let pending = |id: &str| -> i64 {
+            conn.query_row("SELECT chapters_pending FROM books WHERE id = ?1", [id], |row| {
+                row.get(0)
+            })
+            .expect("pending")
+        };
+        assert_eq!(pending("md"), 1, "Markdown 书要重新抽取");
+        assert_eq!(pending("ep"), 0, "其他格式不受影响");
+        conn.execute("INSERT INTO book_assets (book_id, rel) VALUES ('md', 'img/a.png')", [])
+            .expect("book_assets table");
+        conn.execute("DELETE FROM books WHERE id = 'md'", []).expect("delete");
+        let left: i64 = conn
+            .query_row("SELECT COUNT(*) FROM book_assets", [], |row| row.get(0))
+            .expect("count");
+        assert_eq!(left, 0, "book_assets 随书级联删除");
+    }
+
+    #[test]
+    fn migration_40_cleans_markdown_marks_and_leaves_sync_tombstones() {
+        let mut conn = fresh();
+        conn.pragma_update(None, "foreign_keys", "OFF").expect("pragma");
+        for migration in MIGRATIONS.iter().filter(|migration| migration.version <= 39) {
+            conn.execute_batch(migration.sql).expect("pre-40 schema");
+        }
+        conn.pragma_update(None, "user_version", 39).expect("pin version");
+        conn.pragma_update(None, "foreign_keys", "ON").expect("pragma");
+        conn.execute_batch(
+            "INSERT INTO books (id, title, sort_title, format, content_hash, file_path, file_size, \
+             added_at, updated_at, progress) \
+             VALUES ('md', 'M', 'm', 'markdown', 'h1', 'p1', 1, 1, 1, 0.4), \
+                    ('ep', 'E', 'e', 'epub', 'h2', 'p2', 1, 1, 1, 0.2);
+             INSERT INTO annotations (id, book_id, chapter_idx, start_char, end_char, text, \
+             color, created_at, updated_at) \
+             VALUES ('a-md', 'md', 0, 0, 1, '旧', '#ffd12e', 1, 1), \
+                    ('a-ep', 'ep', 0, 0, 1, '留', '#ffd12e', 1, 1);
+             INSERT INTO bookmarks (id, book_id, chapter_idx, fraction, label, created_at, \
+             updated_at) VALUES ('k-md', 'md', 0, 0.1, '旧', 1, 1), \
+                    ('k-ep', 'ep', 0, 0.2, '留', 1, 1);",
+        )
+        .expect("seed");
+
+        assert_eq!(migrate(&mut conn).expect("migrate"), MIGRATIONS.len() as u32);
+
+        let ids = |table: &str| -> Vec<String> {
+            conn.prepare(&format!("SELECT id FROM {table} ORDER BY id"))
+                .expect("prepare")
+                .query_map([], |row| row.get(0))
+                .expect("query")
+                .collect::<rusqlite::Result<_>>()
+                .expect("rows")
+        };
+        assert_eq!(ids("annotations"), ["a-ep"], "Markdown 旧标注要清掉");
+        assert_eq!(ids("bookmarks"), ["k-ep"], "Markdown 旧书签要清掉");
+        assert_eq!(ids("annotation_tombstones"), ["a-md"], "删除要留同步墓碑");
+        assert_eq!(ids("bookmark_tombstones"), ["k-md"], "删除要留同步墓碑");
+        let tombstone_at: i64 = conn
+            .query_row("SELECT updated_at FROM annotation_tombstones", [], |row| row.get(0))
+            .expect("tombstone");
+        assert!(tombstone_at > 1, "墓碑时钟须晚于旧记录，才能压过远端 live 行");
+        let progress: f64 = conn
+            .query_row("SELECT progress FROM books WHERE id = 'md'", [], |row| row.get(0))
+            .expect("progress");
+        assert!((progress - 0.4).abs() < 1e-9, "阅读进度保留");
     }
 
     #[test]

@@ -1171,7 +1171,7 @@ export const commands = {
     __TAURI_INVOKE<number>("rag_clear_book", { bookId }, options),
   /**  `reader.toc` — chapter metadata in reading order. */
   readerToc: (bookId: string, options?: InvokeOptions) =>
-    __TAURI_INVOKE<ChapterMeta_Serialize[]>("reader_toc", { bookId }, options),
+    __TAURI_INVOKE<ChapterMeta[]>("reader_toc", { bookId }, options),
   /**
    *  `reader.reindex` — rebuild the chapter index from the book's own outline.
    *
@@ -1181,7 +1181,7 @@ export const commands = {
    *  the derived index and its now-misaligned summaries are rebuilt.
    */
   readerReindex: (bookId: string, options?: InvokeOptions) =>
-    __TAURI_INVOKE<ChapterMeta_Serialize[]>("reader_reindex", { bookId }, options),
+    __TAURI_INVOKE<ChapterMeta[]>("reader_reindex", { bookId }, options),
   /**
    *  `reader.chapter` — the body of one chapter.
    *
@@ -1189,7 +1189,7 @@ export const commands = {
    *  its extraction run here on first read, and that decodes the whole document.
    */
   readerChapter: (bookId: string, idx: number, options?: InvokeOptions) =>
-    __TAURI_INVOKE<ChapterContent_Serialize>("reader_chapter", { bookId, idx }, options),
+    __TAURI_INVOKE<ChapterContent>("reader_chapter", { bookId, idx }, options),
   /**
    *  `reader.setProgress` — records a 0..1 reading position.
    *
@@ -2722,59 +2722,18 @@ export type Change =
   | { decision: "unchanged"; title: string; progress: number | null };
 
 /**  A single chapter's body, returned by the reader. */
-export type ChapterContent = ChapterContent_Serialize | ChapterContent_Deserialize;
-
-/**  A single chapter's body, returned by the reader. */
-export type ChapterContent_Deserialize = {
+export type ChapterContent = {
   idx: number;
   title: string;
   paragraphs: string[];
-  /**
-   *  Block/inline formatting aligned with `paragraphs`. Empty for formats
-   *  with no styles of their own and for rows stored before styles existed.
-   */
-  styles?: ParagraphStyle_Deserialize[];
-};
-
-/**  A single chapter's body, returned by the reader. */
-export type ChapterContent_Serialize = {
-  idx: number;
-  title: string;
-  paragraphs: string[];
-  /**
-   *  Block/inline formatting aligned with `paragraphs`. Empty for formats
-   *  with no styles of their own and for rows stored before styles existed.
-   */
-  styles?: ParagraphStyle_Serialize[];
 };
 
 /**  One chapter row, ready to hand to the frontend without its body. */
-export type ChapterMeta = ChapterMeta_Serialize | ChapterMeta_Deserialize;
-
-/**  One chapter row, ready to hand to the frontend without its body. */
-export type ChapterMeta_Deserialize = {
+export type ChapterMeta = {
   idx: number;
   title: string;
   /**  Character count of the whole chapter, used for progress mapping. */
   chars: number;
-  /**
-   *  Sub-headings (`##`..`######`) inside a Markdown chapter, in reading
-   *  order, so the TOC can offer a section outline without loading bodies.
-   */
-  sections?: ChapterSection[];
-};
-
-/**  One chapter row, ready to hand to the frontend without its body. */
-export type ChapterMeta_Serialize = {
-  idx: number;
-  title: string;
-  /**  Character count of the whole chapter, used for progress mapping. */
-  chars: number;
-  /**
-   *  Sub-headings (`##`..`######`) inside a Markdown chapter, in reading
-   *  order, so the TOC can offer a section outline without loading bodies.
-   */
-  sections?: ChapterSection[];
 };
 
 /**  How one chapter-list call finds chapters. */
@@ -2792,15 +2751,6 @@ export type ChapterRules_Serialize = {
   list: string;
   title: string;
   url: string;
-};
-
-/**  One heading inside a chapter's body. */
-export type ChapterSection = {
-  title: string;
-  /**  Paragraph index the heading sits at, for jumping within the chapter. */
-  para: number;
-  /**  Nesting depth below the chapter: `1` for `##`, `2` for `###`, … */
-  depth: number;
 };
 
 /**  One row of the panel. */
@@ -3603,38 +3553,6 @@ export type ImportProgress = {
 };
 
 /**
- *  One inline formatting run inside a paragraph, as UTF-16 offsets (the same
- *  units JavaScript `String#slice` and annotation offsets use).
- */
-export type InlineSpan = InlineSpan_Serialize | InlineSpan_Deserialize;
-
-/**
- *  One inline formatting run inside a paragraph, as UTF-16 offsets (the same
- *  units JavaScript `String#slice` and annotation offsets use).
- */
-export type InlineSpan_Deserialize = {
-  start: number;
-  end: number;
-  /**  `strong`, `em`, `code`, `strike` or `link`. */
-  kind: string;
-  /**  Target of a `link` span; only http(s) and mailto survive parsing. */
-  href?: string | null;
-};
-
-/**
- *  One inline formatting run inside a paragraph, as UTF-16 offsets (the same
- *  units JavaScript `String#slice` and annotation offsets use).
- */
-export type InlineSpan_Serialize = {
-  start: number;
-  end: number;
-  /**  `strong`, `em`, `code`, `strike` or `link`. */
-  kind: string;
-  /**  Target of a `link` span; only http(s) and mailto survive parsing. */
-  href?: string;
-};
-
-/**
  *  One row per input id, in input order. `message` is already display text —
  *  the same string a single send would have put in its toast.
  */
@@ -4176,59 +4094,6 @@ export type Outcome = {
   duplicates: number;
   books: BookOutcome[];
   unknownTitles: string[];
-};
-
-/**  Block kind of one prose paragraph, plus its inline formatting spans. */
-export type ParagraphStyle = ParagraphStyle_Serialize | ParagraphStyle_Deserialize;
-
-/**  Block kind of one prose paragraph, plus its inline formatting spans. */
-export type ParagraphStyle_Deserialize = {
-  /**
-   *  `p`, `h2`..`h6`, `quote`, `code`, `list`, `table`, `table-head` or
-   *  `image`.
-   */
-  kind: string;
-  /**  Marker drawn before a list item (`•`, `1.`, `☐`, `☑`) via CSS. */
-  marker?: string | null;
-  /**
-   *  Alt text of a Markdown image, kept for accessibility and as the
-   *  fallback when the referenced file cannot be read.
-   */
-  alt?: string | null;
-  /**
-   *  Language tag from a fenced code block's info string (`bash`, `ts`),
-   *  carried on the block's first line so the reader can label the box.
-   */
-  lang?: string | null;
-  /**  Nesting level of a list item (`None` for top level / non-list blocks). */
-  depth?: number | null;
-  /**  Inline formatting spans, UTF-16 offsets into the paragraph's text. */
-  spans?: InlineSpan_Deserialize[];
-};
-
-/**  Block kind of one prose paragraph, plus its inline formatting spans. */
-export type ParagraphStyle_Serialize = {
-  /**
-   *  `p`, `h2`..`h6`, `quote`, `code`, `list`, `table`, `table-head` or
-   *  `image`.
-   */
-  kind: string;
-  /**  Marker drawn before a list item (`•`, `1.`, `☐`, `☑`) via CSS. */
-  marker?: string;
-  /**
-   *  Alt text of a Markdown image, kept for accessibility and as the
-   *  fallback when the referenced file cannot be read.
-   */
-  alt?: string;
-  /**
-   *  Language tag from a fenced code block's info string (`bash`, `ts`),
-   *  carried on the block's first line so the reader can label the box.
-   */
-  lang?: string;
-  /**  Nesting level of a list item (`None` for top level / non-list blocks). */
-  depth?: number;
-  /**  Inline formatting spans, UTF-16 offsets into the paragraph's text. */
-  spans?: InlineSpan_Serialize[];
 };
 
 /**

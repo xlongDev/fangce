@@ -1,0 +1,34 @@
+{
+  "chapters": [
+    {
+      "title": "图",
+      "paragraphs": []
+    }
+  ],
+  "images": [
+    {
+      "alt": "相对",
+      "dest": "img/a.png"
+    },
+    {
+      "alt": "带空格",
+      "dest": "img/my%20pic.png"
+    },
+    {
+      "alt": "绝对",
+      "dest": "/tmp/cover.jpg"
+    },
+    {
+      "alt": "远程",
+      "dest": "https://example.com/x.png"
+    },
+    {
+      "alt": "标签图",
+      "dest": "img/c.png"
+    },
+    {
+      "alt": "列表图",
+      "dest": "img/d.png"
+    }
+  ]
+}

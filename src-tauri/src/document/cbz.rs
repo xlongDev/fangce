@@ -53,7 +53,6 @@ pub fn read_chapters(path: &Path) -> AppResult<Vec<RawChapter>> {
         .map(|(index, entry)| RawChapter {
             title: Some(format!("第 {} 页", index + 1)),
             paragraphs: vec![format!("{IMAGE_PARAGRAPH_PREFIX}{entry}")],
-            styles: Vec::new(),
         })
         .collect())
 }

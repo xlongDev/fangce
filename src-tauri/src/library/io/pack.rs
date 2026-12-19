@@ -15,7 +15,6 @@
 //! from a password with Argon2id. Every primitive comes from a RustCrypto
 //! crate; nothing here invents one.
 
-use std::collections::HashSet;
 use std::io::{Cursor, Read, Write};
 use std::path::Path;
 
@@ -256,43 +255,28 @@ pub fn archive(
     })
 }
 
-/// Collects the local images a Markdown book's chapters point at, keyed by
-/// the relative path stored in the image paragraphs. Missing asset files are
-/// skipped rather than failing the export: the chapter already fell back to
-/// its alt text or the file was deleted by hand.
+/// Collects the local images recorded in a Markdown book's `book_assets`
+/// table. Missing asset files are skipped rather than failing the export: the
+/// file may have been deleted by hand.
 fn markdown_assets(
     library: &Library,
     books_dir: &Path,
     book_id: &str,
 ) -> AppResult<Vec<(String, Vec<u8>)>> {
-    let contents: Vec<String> = library.with(|conn| {
-        let mut stmt =
-            conn.prepare("SELECT content FROM chapters WHERE book_id = ?1 ORDER BY idx")?;
-        let rows = stmt.query_map(params![book_id], |row| row.get(0))?;
-        Ok(rows.collect::<rusqlite::Result<Vec<String>>>()?)
-    })?;
+    let rels = library.with(|conn| crate::library::chapters::assets(conn, book_id))?;
     let assets_dir = books_dir.join(format!("{book_id}.assets"));
-    let mut seen = HashSet::new();
     let mut assets = Vec::new();
-    for content in contents {
-        for line in content.lines() {
-            let Some(rel) = line.strip_prefix(crate::document::IMAGE_PARAGRAPH_PREFIX) else {
-                continue;
-            };
-            if !crate::document::plain::is_safe_asset_path(rel) {
-                continue;
-            }
-            let Some(key) = crate::document::plain::asset_key(rel) else { continue };
-            if !seen.insert(rel.to_string()) {
-                continue;
-            }
-            let path = assets_dir.join(key);
-            let Ok(meta) = std::fs::metadata(&path) else { continue };
-            if meta.len() > crate::document::MAX_ASSET_BYTES {
-                continue;
-            }
-            assets.push((rel.to_string(), std::fs::read(&path)?));
+    for rel in rels {
+        if !crate::document::plain::is_safe_asset_path(&rel) {
+            continue;
         }
+        let Some(key) = crate::document::plain::asset_key(&rel) else { continue };
+        let path = assets_dir.join(key);
+        let Ok(meta) = std::fs::metadata(&path) else { continue };
+        if meta.len() > crate::document::MAX_ASSET_BYTES {
+            continue;
+        }
+        assets.push((rel, std::fs::read(&path)?));
     }
     Ok(assets)
 }
@@ -944,12 +928,21 @@ mod tests {
             .with(|conn| crate::library::chapters::content(conn, &target_id, 0))
             .expect("content")
             .expect("some");
-        assert_eq!(body.paragraphs, ["\u{FFFC}img/pic.png"], "图片不能退回 alt 文本");
+        assert!(
+            body.paragraphs.iter().all(String::is_empty),
+            "图片不进入章节正文：{:?}",
+            body.paragraphs
+        );
         let assets = target.layout.books_dir.join(format!("{target_id}.assets"));
         assert_eq!(
             crate::document::plain::read_markdown_asset(&assets, "img/pic.png").expect("asset"),
             bytes
         );
+        let recorded = target
+            .library
+            .with(|conn| crate::library::chapters::assets(conn, &target_id))
+            .expect("assets");
+        assert_eq!(recorded, ["img/pic.png"], "导入要重建 book_assets");
         // The staging directory is removed once the pack has landed.
         let leftovers: Vec<_> = std::fs::read_dir(&target.layout.books_dir)
             .expect("read books dir")
@@ -990,10 +983,24 @@ mod tests {
             .with(|conn| crate::library::chapters::content(conn, &target_id, 0))
             .expect("content")
             .expect("some");
-        assert_eq!(body.paragraphs, [format!("\u{FFFC}{rel}")]);
+        assert!(body.paragraphs.iter().all(String::is_empty));
         let assets = target.layout.books_dir.join(format!("{target_id}.assets"));
         assert_eq!(
             crate::document::plain::read_markdown_asset(&assets, rel).expect("asset"),
+            bytes
+        );
+        let recorded = target
+            .library
+            .with(|conn| crate::library::chapters::assets(conn, &target_id))
+            .expect("assets");
+        assert_eq!(recorded.len(), 1);
+        assert_eq!(&recorded[0], rel);
+        // The rendered HTML still carries the original absolute path; on the
+        // new machine it resolves through the portable external asset.
+        let image = target.layout.books_dir.join(format!("{target_id}.assets"));
+        let source_abs = elsewhere.join("pic.png").to_string_lossy().to_string();
+        assert_eq!(
+            crate::document::plain::read_markdown_image(&image, &source_abs).expect("image"),
             bytes
         );
     }

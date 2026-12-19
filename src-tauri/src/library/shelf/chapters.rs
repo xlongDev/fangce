@@ -10,7 +10,7 @@ use rusqlite::{Connection, Transaction, params};
 use serde::Serialize;
 
 use crate::db::Library;
-use crate::document::{self, BookFormat, ParagraphStyle, RawChapter};
+use crate::document::{self, BookFormat, RawChapter};
 use crate::error::AppResult;
 use crate::library::repository;
 
@@ -22,21 +22,6 @@ pub struct ChapterMeta {
     pub title: String,
     /// Character count of the whole chapter, used for progress mapping.
     pub chars: usize,
-    /// Sub-headings (`##`..`######`) inside a Markdown chapter, in reading
-    /// order, so the TOC can offer a section outline without loading bodies.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub sections: Vec<ChapterSection>,
-}
-
-/// One heading inside a chapter's body.
-#[derive(specta::Type, Debug, Clone, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct ChapterSection {
-    pub title: String,
-    /// Paragraph index the heading sits at, for jumping within the chapter.
-    pub para: usize,
-    /// Nesting depth below the chapter: `1` for `##`, `2` for `###`, …
-    pub depth: u8,
 }
 
 /// A single chapter's body, returned by the reader.
@@ -46,10 +31,6 @@ pub struct ChapterContent {
     pub idx: usize,
     pub title: String,
     pub paragraphs: Vec<String>,
-    /// Block/inline formatting aligned with `paragraphs`. Empty for formats
-    /// with no styles of their own and for rows stored before styles existed.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub styles: Vec<ParagraphStyle>,
 }
 
 /// One in-book image: the chapter it sits in and its archive entry path.
@@ -71,15 +52,10 @@ pub fn insert(tx: &Transaction<'_>, book_id: &str, chapters: &[RawChapter]) -> A
             .unwrap_or_else(|| crate::document::untitled_section(index + 1));
         let content = chapter.paragraphs.join("\n");
         let chars = content.chars().count();
-        let styles = if chapter.styles.is_empty() {
-            None
-        } else {
-            Some(serde_json::to_string(&chapter.styles)?)
-        };
         tx.execute(
-            "INSERT INTO chapters (book_id, idx, title, content, chars, styles) \
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
-            params![book_id, index as i64, title, content, chars as i64, styles],
+            "INSERT INTO chapters (book_id, idx, title, content, chars) \
+             VALUES (?1, ?2, ?3, ?4, ?5)",
+            params![book_id, index as i64, title, content, chars as i64],
         )?;
     }
     Ok(())
@@ -100,92 +76,52 @@ pub fn replace(tx: &Transaction<'_>, book_id: &str, chapters: &[RawChapter]) -> 
 
 /// Chapter metadata in reading order, without the bodies.
 pub fn list(conn: &Connection, book_id: &str) -> AppResult<Vec<ChapterMeta>> {
-    // Read the light columns first, then fetch bodies only for chapters that
-    // actually carry Markdown styles — a novel's text never has to be pulled
-    // into memory just to build the table of contents.
-    let raw: Vec<(usize, String, usize, Option<String>)> = {
-        let mut stmt = conn.prepare(
-            "SELECT idx, title, chars, styles FROM chapters WHERE book_id = ?1 ORDER BY idx",
-        )?;
-        let mut rows = stmt.query(params![book_id])?;
-        let mut raw = Vec::new();
-        while let Some(row) = rows.next()? {
-            raw.push((
-                row.get::<_, i64>(0)? as usize,
-                row.get(1)?,
-                row.get::<_, i64>(2)? as usize,
-                row.get(3)?,
-            ));
-        }
-        raw
-    };
-    let mut chapters = Vec::with_capacity(raw.len());
-    for (idx, title, chars, styles) in raw {
-        let sections = match styles.as_deref().map(serde_json::from_str::<Vec<ParagraphStyle>>) {
-            Some(Ok(styles)) if styles.iter().any(|style| is_section_kind(&style.kind)) => {
-                let content: Option<String> = conn
-                    .query_row(
-                        "SELECT content FROM chapters WHERE book_id = ?1 AND idx = ?2",
-                        params![book_id, idx as i64],
-                        |row| row.get(0),
-                    )
-                    .ok();
-                sections_of(&styles, content.as_deref().unwrap_or(""))
-            }
-            _ => Vec::new(),
-        };
-        chapters.push(ChapterMeta { idx, title, chars, sections });
+    let mut stmt =
+        conn.prepare("SELECT idx, title, chars FROM chapters WHERE book_id = ?1 ORDER BY idx")?;
+    let mut rows = stmt.query(params![book_id])?;
+    let mut chapters = Vec::new();
+    while let Some(row) = rows.next()? {
+        chapters.push(ChapterMeta {
+            idx: row.get::<_, i64>(0)? as usize,
+            title: row.get(1)?,
+            chars: row.get::<_, i64>(2)? as usize,
+        });
     }
     Ok(chapters)
 }
 
-fn is_section_kind(kind: &str) -> bool {
-    matches!(kind, "h2" | "h3" | "h4" | "h5" | "h6")
+/// Replaces the portable asset paths recorded for a Markdown book.
+pub fn set_assets(tx: &Transaction<'_>, book_id: &str, rels: &[String]) -> AppResult<()> {
+    tx.execute("DELETE FROM book_assets WHERE book_id = ?1", params![book_id])?;
+    for rel in rels {
+        tx.execute(
+            "INSERT OR IGNORE INTO book_assets (book_id, rel) VALUES (?1, ?2)",
+            params![book_id, rel],
+        )?;
+    }
+    Ok(())
 }
 
-/// Turns a chapter's style list into the headings the TOC shows.
-fn sections_of(styles: &[ParagraphStyle], content: &str) -> Vec<ChapterSection> {
-    let paragraphs: Vec<&str> = content.split('\n').collect();
-    styles
-        .iter()
-        .enumerate()
-        .filter_map(|(para, style)| {
-            let level: u8 = match style.kind.as_str() {
-                "h2" => 2,
-                "h3" => 3,
-                "h4" => 4,
-                "h5" => 5,
-                "h6" => 6,
-                _ => return None,
-            };
-            let title = paragraphs.get(para).map(|text| text.trim()).unwrap_or("");
-            if title.is_empty() {
-                return None;
-            }
-            Some(ChapterSection { title: title.to_string(), para, depth: level - 1 })
-        })
-        .collect()
+/// Portable asset paths (`img/pic.png`, `external/<sha256>.<ext>`) for a book.
+pub fn assets(conn: &Connection, book_id: &str) -> AppResult<Vec<String>> {
+    let mut stmt = conn.prepare("SELECT rel FROM book_assets WHERE book_id = ?1 ORDER BY rel")?;
+    let rows = stmt.query_map(params![book_id], |row| row.get(0))?;
+    Ok(rows.collect::<rusqlite::Result<Vec<String>>>()?)
 }
 
 /// The body of one chapter, split back into paragraphs, or `None` when the
 /// book or chapter does not exist.
 pub fn content(conn: &Connection, book_id: &str, idx: usize) -> AppResult<Option<ChapterContent>> {
-    let found: Option<(String, String, Option<String>)> = conn
+    let found: Option<(String, String)> = conn
         .query_row(
-            "SELECT title, content, styles FROM chapters WHERE book_id = ?1 AND idx = ?2",
+            "SELECT title, content FROM chapters WHERE book_id = ?1 AND idx = ?2",
             params![book_id, idx as i64],
-            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+            |row| Ok((row.get(0)?, row.get(1)?)),
         )
         .ok();
-    let Some((title, content, styles)) = found else { return Ok(None) };
+    let Some((title, content)) = found else { return Ok(None) };
     let paragraphs = content.split('\n').map(str::to_string).collect();
-    // A malformed style blob must never stop the text from being read; the
-    // chapter simply falls back to plain paragraphs.
-    let styles = styles
-        .as_deref()
-        .and_then(|raw| serde_json::from_str::<Vec<ParagraphStyle>>(raw).ok())
-        .unwrap_or_default();
-    Ok(Some(ChapterContent { idx, title, paragraphs, styles }))
+    Ok(Some(ChapterContent { idx, title, paragraphs }))
 }
 
 /// Every image in a book, in reading order: one row per image marker line.
@@ -256,18 +192,31 @@ pub fn backfill(library: &Library, book_id: &str) -> AppResult<()> {
     }
 
     let (path, format) = library.with(|conn| repository::source(conn, book_id))?;
-    let mut raw = document::read_chapters(Path::new(&path), format)?;
-    if format == BookFormat::Markdown {
+    let source = Path::new(&path);
+    let (raw, rels) = if format == BookFormat::Markdown {
+        let extracted = document::plain::extract_markdown(source)?;
         let assets_dir = library.books_dir().join(format!("{book_id}.assets"));
-        if let Err(err) =
-            document::plain::copy_markdown_assets(&mut raw, Path::new(&path), &assets_dir)
-        {
-            tracing::warn!(book = %book_id, error = %err, "重建章节时复制 Markdown 图片失败");
-        }
-    }
+        let rels = match document::plain::copy_markdown_assets(
+            &extracted.images,
+            source,
+            &assets_dir,
+        ) {
+            Ok(rels) => rels,
+            Err(err) => {
+                tracing::warn!(book = %book_id, error = %err, "重建章节时复制 Markdown 图片失败");
+                Vec::new()
+            }
+        };
+        (extracted.chapters, rels)
+    } else {
+        (document::read_chapters(source, format)?, Vec::new())
+    };
 
     library.with_tx(|tx| {
         replace(tx, book_id, &raw)?;
+        if format == BookFormat::Markdown {
+            set_assets(tx, book_id, &rels)?;
+        }
         repository::set_chapters_pending(tx, book_id, false)
     })
 }
@@ -385,12 +334,8 @@ mod tests {
 
     fn chapters() -> Vec<RawChapter> {
         vec![
-            RawChapter {
-                title: Some("甲".into()),
-                paragraphs: vec!["一".into(), "二".into()],
-                styles: Vec::new(),
-            },
-            RawChapter { title: None, paragraphs: vec!["三".into()], styles: Vec::new() },
+            RawChapter { title: Some("甲".into()), paragraphs: vec!["一".into(), "二".into()] },
+            RawChapter { title: None, paragraphs: vec!["三".into()] },
         ]
     }
 
@@ -462,21 +407,9 @@ mod tests {
             })
             .expect("insert book");
         let stale = vec![
-            RawChapter {
-                title: Some("第 1 节".into()),
-                paragraphs: vec!["封面".into()],
-                styles: Vec::new(),
-            },
-            RawChapter {
-                title: Some("第 2 节".into()),
-                paragraphs: vec!["CIP".into()],
-                styles: Vec::new(),
-            },
-            RawChapter {
-                title: Some("第 3 节".into()),
-                paragraphs: vec!["正文".into()],
-                styles: Vec::new(),
-            },
+            RawChapter { title: Some("第 1 节".into()), paragraphs: vec!["封面".into()] },
+            RawChapter { title: Some("第 2 节".into()), paragraphs: vec!["CIP".into()] },
+            RawChapter { title: Some("第 3 节".into()), paragraphs: vec!["正文".into()] },
         ];
         library
             .with_tx(|tx| {
@@ -546,21 +479,9 @@ mod tests {
             })
             .expect("insert book");
         let stale = vec![
-            RawChapter {
-                title: Some("第 1 节".into()),
-                paragraphs: vec!["开场白".into()],
-                styles: Vec::new(),
-            },
-            RawChapter {
-                title: Some("**一篇长文**".into()),
-                paragraphs: vec![],
-                styles: Vec::new(),
-            },
-            RawChapter {
-                title: Some("**小节**".into()),
-                paragraphs: vec!["正文".into()],
-                styles: Vec::new(),
-            },
+            RawChapter { title: Some("第 1 节".into()), paragraphs: vec!["开场白".into()] },
+            RawChapter { title: Some("**一篇长文**".into()), paragraphs: vec![] },
+            RawChapter { title: Some("**小节**".into()), paragraphs: vec!["正文".into()] },
         ];
         library.with_tx(|tx| insert(tx, "b", &stale)).expect("seed stale");
 
@@ -569,14 +490,61 @@ mod tests {
         assert_eq!(meta[0].title, "一篇长文");
         let body = content_ready(&library, "b", 0).expect("body").expect("some");
         assert_eq!(body.paragraphs, ["开场白", "小节", "正文"]);
-        assert_eq!(
-            body.styles.iter().map(|style| style.kind.as_str()).collect::<Vec<_>>(),
-            ["p", "h2", "p"],
-            "重建后的 Markdown 要带上块级样式"
-        );
         let pending = library.with(|conn| repository::chapters_pending(conn, "b")).expect("flag");
         assert!(!pending, "重建完成后要清掉 pending，避免每次开目录都重算");
 
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn backfill_rebuilds_book_assets_without_losing_copied_images() {
+        let dir = fixture::temp_dir("markdown-backfill-assets");
+        let source = dir.join("book.md");
+        std::fs::write(&source, "# 章\n\n正文\n\n![图](img/pic.png)\n").expect("write md");
+        let layout = crate::db::Layout::create(dir.join("data")).expect("layout");
+        let library = Library::open(&layout.data_dir).expect("open");
+        let assets_dir = layout.books_dir.join("b.assets");
+        let bytes = fixture::png_bytes();
+        std::fs::create_dir_all(&assets_dir).expect("assets dir");
+        let key = document::plain::asset_key("img/pic.png").expect("key");
+        std::fs::write(assets_dir.join(key), &bytes).expect("old asset");
+        library
+            .with(|conn| {
+                conn.execute(
+                    "INSERT INTO books (id, title, sort_title, format, content_hash, file_path, \
+                     file_size, added_at, updated_at, chapters_pending) \
+                     VALUES ('b', 'T', 't', 'markdown', 'h', ?1, 1, 1, 1, 1)",
+                    params![source.to_string_lossy().to_string()],
+                )?;
+                Ok(())
+            })
+            .expect("insert book");
+        library
+            .with_tx(|tx| {
+                insert(
+                    tx,
+                    "b",
+                    &[RawChapter {
+                        title: Some("旧".into()),
+                        paragraphs: vec!["\u{FFFC}img/pic.png".into()],
+                    }],
+                )?;
+                tx.execute("INSERT INTO book_assets (book_id, rel) VALUES ('b', 'stale.png')", [])?;
+                Ok(())
+            })
+            .expect("seed stale");
+
+        let meta = ensure(&library, "b").expect("ensure");
+        assert_eq!(meta.len(), 1);
+        let body = content_ready(&library, "b", 0).expect("body").expect("some");
+        assert_eq!(body.paragraphs, ["正文"]);
+        let recorded = library.with(|conn| assets(conn, "b")).expect("assets");
+        assert_eq!(recorded, ["img/pic.png"], "旧资产标记要被重建为 book_assets");
+        assert_eq!(
+            document::plain::read_markdown_asset(&assets_dir, "img/pic.png").expect("asset"),
+            bytes,
+            "原图已不在源目录，已复制的资产必须保留"
+        );
         std::fs::remove_dir_all(&dir).ok();
     }
 
@@ -590,7 +558,6 @@ mod tests {
         let fresh = vec![RawChapter {
             title: Some("新".into()),
             paragraphs: vec!["\u{FFFC}images/p.png".into()],
-            styles: Vec::new(),
         }];
         let tx = conn.transaction().expect("tx");
         replace(&tx, "b", &fresh).expect("replace");
@@ -604,68 +571,6 @@ mod tests {
     }
 
     #[test]
-    fn chapter_meta_lists_markdown_sections_with_paragraph_indices() {
-        let mut conn = seed();
-        let styles = vec![
-            ParagraphStyle { kind: "h2".into(), ..Default::default() },
-            ParagraphStyle { kind: "p".into(), ..Default::default() },
-            ParagraphStyle { kind: "h3".into(), ..Default::default() },
-        ];
-        let tx = conn.transaction().expect("tx");
-        insert(
-            &tx,
-            "b",
-            &[RawChapter {
-                title: Some("甲".into()),
-                paragraphs: vec!["小节一".into(), "正文".into(), "子节".into()],
-                styles,
-            }],
-        )
-        .expect("insert");
-        tx.commit().expect("commit");
-
-        let meta = list(&conn, "b").expect("list");
-        assert_eq!(
-            meta[0].sections,
-            [
-                ChapterSection { title: "小节一".into(), para: 0, depth: 1 },
-                ChapterSection { title: "子节".into(), para: 2, depth: 2 },
-            ]
-        );
-    }
-
-    #[test]
-    fn styles_round_trip_through_the_database() {
-        use crate::document::InlineSpan;
-
-        let mut conn = seed();
-        let styles = vec![ParagraphStyle {
-            kind: "list".into(),
-            marker: Some("•".into()),
-            alt: None,
-            lang: None,
-            depth: Some(1),
-            spans: vec![InlineSpan { start: 0, end: 2, kind: "strong".into(), href: None }],
-        }];
-        let tx = conn.transaction().expect("tx");
-        insert(
-            &tx,
-            "b",
-            &[RawChapter {
-                title: Some("甲".into()),
-                paragraphs: vec!["重点".into()],
-                styles: styles.clone(),
-            }],
-        )
-        .expect("insert");
-        tx.commit().expect("commit");
-
-        let body = content(&conn, "b", 0).expect("content").expect("some");
-        assert_eq!(body.paragraphs, ["重点"]);
-        assert_eq!(body.styles, styles);
-    }
-
-    #[test]
     fn images_lists_every_marker_line_in_reading_order() {
         let mut conn = seed();
         let tx = conn.transaction().expect("tx");
@@ -676,12 +581,9 @@ mod tests {
                 RawChapter {
                     title: Some("甲".into()),
                     paragraphs: vec!["一".into(), "\u{FFFC}a.png".into()],
-                    styles: Vec::new(),
                 },
                 RawChapter {
-                    title: None,
-                    paragraphs: vec!["\u{FFFC}b/b.jpg".into(), "二".into()],
-                    styles: Vec::new(),
+                    title: None, paragraphs: vec!["\u{FFFC}b/b.jpg".into(), "二".into()]
                 },
             ],
         )

@@ -1,0 +1,22 @@
+{
+  "chapters": [
+    {
+      "title": "引用",
+      "paragraphs": [
+        "见 链接、折叠 与 快捷，https://direct.example/x。",
+        "[未定义][nope]",
+        "[site]: https://wrong.example"
+      ]
+    }
+  ],
+  "images": [
+    {
+      "alt": "山景",
+      "dest": "img/pic.png"
+    },
+    {
+      "alt": "远程",
+      "dest": "https://example.com/a.png"
+    }
+  ]
+}

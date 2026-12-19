@@ -40,33 +40,6 @@ describe("tocRows", () => {
     expect(rows[1]!.title).toBe("第 2 节");
   });
 
-  it("lists Markdown chapter sections under their chapter and jumps to a paragraph", () => {
-    const rows = tocRows(
-      [
-        {
-          idx: 0,
-          title: "第一章",
-          sections: [
-            { title: "第一节", para: 1, depth: 1 },
-            { title: "小节", para: 3, depth: 2 },
-          ],
-        },
-        { idx: 1, title: "第二章" },
-      ],
-      [],
-    );
-
-    expect(rows.map((row) => [row.title, row.depth, row.target, row.para])).toEqual([
-      ["第一章", 0, 0, undefined],
-      ["第一节", 1, 0, 1],
-      ["小节", 2, 0, 3],
-      ["第二章", 0, 1, undefined],
-    ]);
-    expect(rows[0]!.marker).toBe("1");
-    expect(rows[1]!.marker).toBe("");
-    expect(currentTocRow(rows, 0, false), "当前行仍标在章节上").toBe(0);
-  });
-
   it("marks a PDF outline by page and prefers it over the chapter list", () => {
     const rows = tocRows(
       [{ idx: 0, title: "第 1 页" }],

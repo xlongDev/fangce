@@ -177,7 +177,6 @@ mod tests {
             .map(|(idx, text)| crate::document::RawChapter {
                 title: Some(format!("第 {} 章", idx + 1)),
                 paragraphs: vec![(*text).into()],
-                styles: Vec::new(),
             })
             .collect();
         library.with_tx(|tx| crate::library::chapters::insert(tx, id, &raw)).expect("chapters");

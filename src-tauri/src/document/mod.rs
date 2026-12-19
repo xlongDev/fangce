@@ -10,6 +10,7 @@ pub mod fb2;
 #[cfg(test)]
 pub mod fixture;
 pub mod html;
+pub mod markdown;
 pub mod mobi;
 pub mod pdf;
 pub mod plain;
@@ -169,51 +170,6 @@ pub struct RawChapter {
     pub title: Option<String>,
     /// Plain-text paragraphs, one per entry, already whitespace-normalised.
     pub paragraphs: Vec<String>,
-    /// Block and inline formatting for Markdown paragraphs, aligned with
-    /// `paragraphs` (empty for formats that have no formatting of their own).
-    /// Text stays plain so annotations, search, read-aloud and AI never see
-    /// markup; the reader only paints these styles over it.
-    pub styles: Vec<ParagraphStyle>,
-}
-
-/// Block kind of one prose paragraph, plus its inline formatting spans.
-#[derive(specta::Type, Serialize, Deserialize, Clone, Debug, PartialEq, Eq, Default)]
-#[serde(rename_all = "camelCase")]
-pub struct ParagraphStyle {
-    /// `p`, `h2`..`h6`, `quote`, `code`, `list`, `table`, `table-head` or
-    /// `image`.
-    pub kind: String,
-    /// Marker drawn before a list item (`•`, `1.`, `☐`, `☑`) via CSS.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub marker: Option<String>,
-    /// Alt text of a Markdown image, kept for accessibility and as the
-    /// fallback when the referenced file cannot be read.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub alt: Option<String>,
-    /// Language tag from a fenced code block's info string (`bash`, `ts`),
-    /// carried on the block's first line so the reader can label the box.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub lang: Option<String>,
-    /// Nesting level of a list item (`None` for top level / non-list blocks).
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub depth: Option<u8>,
-    /// Inline formatting spans, UTF-16 offsets into the paragraph's text.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub spans: Vec<InlineSpan>,
-}
-
-/// One inline formatting run inside a paragraph, as UTF-16 offsets (the same
-/// units JavaScript `String#slice` and annotation offsets use).
-#[derive(specta::Type, Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
-#[serde(rename_all = "camelCase")]
-pub struct InlineSpan {
-    pub start: usize,
-    pub end: usize,
-    /// `strong`, `em`, `code`, `strike` or `link`.
-    pub kind: String,
-    /// Target of a `link` span; only http(s) and mailto survive parsing.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub href: Option<String>,
 }
 
 /// Everything the library stores about a book before it is ever opened.

@@ -220,7 +220,6 @@ mod tests {
             .map(|(idx, paragraphs)| RawChapter {
                 title: Some(crate::document::untitled_section(idx + 1)),
                 paragraphs: paragraphs.iter().map(|p| p.to_string()).collect(),
-                styles: Vec::new(),
             })
             .collect();
         let tx = conn.transaction().expect("tx");

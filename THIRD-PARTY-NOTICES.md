@@ -41,6 +41,7 @@ The Markdown reading path also adapts these readest source files (AGPL-3.0-or-la
 each carrying a provenance header and modified for 方册's types and scope:
 
 - `src/features/markdown/md.ts` ← `apps/readest-app/src/utils/md.ts`
+- `src/features/markdown/parser.ts` ← scoped `Marked` parser setup extracted from `md.ts`
 - `src/features/markdown/htmlBook.ts` ← `apps/readest-app/src/utils/htmlBook.ts`
 - `src/features/markdown/mdFootnotes.ts` ← `apps/readest-app/src/utils/mdFootnotes.ts`
 - `src/features/markdown/mdFrontmatter.ts` ← `apps/readest-app/src/utils/mdFrontmatter.ts`
@@ -62,8 +63,9 @@ assets are not used.
 - License: BSD-2-Clause — `COPYING` in the crate package
 - Copyright (c) 2017–2025, Comrak contributors
 
-Markdown AST / plain-text extraction on the Rust side (wired in from M2; M0
-locks the dependency).
+Markdown AST / plain-text chapter extraction on the Rust side
+(`src-tauri/src/document/markdown.rs`, wired in from M2; M0 locks the
+dependency) and the comrak half of the shared corpus.
 
 ## marked — MIT
 

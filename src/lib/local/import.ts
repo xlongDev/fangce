@@ -17,7 +17,6 @@ import { makeBook } from "foliate-js/view.js";
 import { decodeText } from "@/lib/textDecoding";
 
 import { chapterFromBlocks, countChars, textBlocks } from "@/lib/local/blocks";
-import { parseMarkdown } from "@/lib/local/markdown";
 import { authorNames } from "@/lib/local/rows";
 import type { BookFormat, ChapterContent, ChapterMeta } from "@/lib/bindings";
 import type { BookImage } from "@/types/ipc";
@@ -288,6 +287,9 @@ export async function readBook(file: File): Promise<ParsedBook> {
   const stem = file.name.replace(/\.[^.]+$/, "");
 
   if (format === "markdown") {
+    // marked stays in the lazy Markdown chunk: the shelf bundle must not pull
+    // the parser in for readers who never import a .md file.
+    const { parseMarkdown } = await import("@/lib/local/markdown");
     const parsed = parseMarkdown(decodeText(await file.arrayBuffer()), stem);
     return {
       format,
@@ -302,11 +304,6 @@ export async function readBook(file: File): Promise<ParsedBook> {
         idx: chapter.idx,
         title: chapter.title,
         chars: countChars(chapter.paragraphs),
-        sections: (chapter.styles ?? []).flatMap((style, para) => {
-          const match = /^h([2-6])$/.exec(style.kind);
-          const title = chapter.paragraphs[para]?.trim() ?? "";
-          return match && title ? [{ title, para, depth: Number(match[1]) - 1 }] : [];
-        }),
       })),
       chapters: parsed.chapters,
       images: [],
