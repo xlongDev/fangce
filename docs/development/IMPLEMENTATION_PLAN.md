@@ -196,7 +196,7 @@ Phase 4/5/6 一直全空，这一刀开在提示词 Phase 5 的第 1 步。边�
 
 **明确未做（5.2 起）**：导入预览 UI、书籍导入、多格式与元数据映射、`data.name` 拼出文件真实路径、浏览器端入口（需要文件系统，按 `DuplicateDialog` 的先例只在桌面版可用）。**5.1 只有后端、暂时没有调用者**，这是刻意的切片边界，不是「只有接口没有实现」——它真的读了 SQLite。
 
-⚠️ **验收缺口（不假装完成）**：本机没有 Calibre 书库，GitHub raw 在当前环境不通，所以夹具是**按 Calibre 常见四表结构手造的 `metadata.db`**，**没有拿 calibre 自己生成的真库验过**。提示词「能识别真实 Calibre 书库」这一条仍待读者拿真库点一次。schema 只校验用到的列，正是为了把版本差异变成明确错误而不是崩溃。
+~~⚠️ 验收缺口（当时不假装完成）：夹具按 Calibre 常见四表结构手造，尚未拿真库点过。~~ **已销账（2026-12-19）**：用 Calibre 官方源码自带的 `metadata.db` 在桌面真机跑通扫描、导入、阅读三连，数据库前后 SHA-256 不变，详见 §0「Calibre 官方真库桌面验收」。schema 只校验用到的列，正是为了把版本差异变成明确错误而不是崩溃。
 
 ### Phase 5.2 — Calibre 预览入口 ✅（2026-11-13 下午）
 
@@ -215,7 +215,7 @@ Phase 4/5/6 一直全空，这一刀开在提示词 Phase 5 的第 1 步。边�
 
 **证据**：`CalibreDialog.test.tsx` 6 passed（浏览器闸门、扫描结果、无导入按钮、后端错误、取消选择、空库）；`e2e/calibre-scan.spec.ts` + `shelf-reflow.spec.ts` 双引擎 **8 passed**；prettier / tsc / oxlint（461 文件 0 warning）/ vite build 全绿。
 
-⚠️ **真库验收缺口仍在**：本机没有 Calibre 库，GitHub raw 与 jsdelivr 在当前环境都不通（curl `HTTP 000` / WebFetch 失败），夹具仍是手造的 `metadata.db`。这个入口的真实用途之一就是让读者拿真库点一次；在点上之前，「能识别真实 Calibre 书库」不算过。
+~~⚠️ 真库验收缺口仍在（当时的快照）：手造 `metadata.db`，尚未拿真库点过。~~ **已销账（2026-12-19）**：官方 `metadata.db` 真库已在这个入口上完成扫描 + 导入，12/12 项通过，见 §0「Calibre 官方真库桌面验收」。
 
 **明确未做（5.3 起）**：导入按钮与选择、拼出文件真实路径（`data.name`）、多格式映射、元数据映射、导出。
 
@@ -298,7 +298,7 @@ Phase 4/5/6 一直全空，这一刀开在提示词 Phase 5 的第 1 步。边�
 
 **证据**：Rust **773 passed**（新增「非 ISBN 标识符不算 ISBN」；夹具改官方列名并断言 8 字段全到、简介去 HTML）/ clippy / fmt；`CalibreDialog.test.tsx` 21 passed；prettier / tsc / oxlint / vite build / 双引擎 e2e 8 passed。
 
-**仍未做**：5.4 写入半、导出、增量同步；**Calibre 桌面应用生成的真库**仍待读者点一次（自定义列、OPF、真实数据分布是官方 schema 库没有的）。
+**写这段时仍未做**：5.4 写入半、导出、增量同步；当时**Calibre 桌面应用生成的真库**仍待读者点一次。前三项已在 5.4d / 5.5 收口；真库已用 Calibre 官方源码自带的 `metadata.db`（含自定义列）在桌面验收，见 §0。
 
 ### Phase 5.4c — 没有真库也能自验 ✅（2026-11-14）
 
@@ -317,7 +317,7 @@ Phase 4/5/6 一直全空，这一刀开在提示词 Phase 5 的第 1 步。边�
 
 **证据**：Rust **775 passed**（+2）/ clippy / fmt；prettier / tsc / oxlint；`CalibreDialog.test.tsx` 21 passed；vite build / 双引擎 e2e 8 passed；脚本 `ast.parse` 通过。
 
-**验收结论**：现在能说「按 Calibre 官方 schema 与目录规则生成的库，识别、字段、路径、可导入文件都已验证」。🔴 **自验不了的只剩两条**：Calibre 桌面应用正在运行时并发打开同一个库（只读句柄 + `busy_timeout=3000` + 明确报错），以及 GUI 产出的库里真实数据分布；都不是阻塞项。**EPUB 导入本身未实测**（脚本只保证文件结构合法）。5.4 写入半的前置已满足。
+**验收结论**：现在能说「按 Calibre 官方 schema 与目录规则生成的库，识别、字段、路径、可导入文件都已验证」。2026-12-19 补上官方真库桌面验收后，GUI 产出的数据分布与 EPUB 导入本身也已实测（见 §0）。🔴 **自验不了的只剩一条**：Calibre 桌面应用正在运行时并发打开同一个库（只读句柄 + `busy_timeout=3000` + 明确报错）；不是阻塞项。5.4 写入半的前置已满足。
 
 ### Phase 5.4d — 扩展元数据：写入半 ✅（2026-11-14）
 
@@ -880,6 +880,19 @@ toast，人不在屏幕前就错过完成。现在成功同样留在右下角直
 - **验证**：`vitest run --maxWorkers=2` **1844 passed / 180 files**（含 MathML、复杂公式白名单、坏 TeX、标题公式）；Rust `fmt --check` / `clippy --all-targets -- -D warnings` / `cargo test --lib` **1050 passed / 18 ignored**（含 `markdown_keeps_math_source_in_plain_text`）；e2e `markdown-reading.spec.ts` 双引擎 **10 passed**（新数学用例断言 `math`/`annotation`/`display="block"`/渲染宽度 > 0/价格文本）；独立 `FangceAcceptance` XCUITest 真机 **7/7**（WKWebView 公式字形与排版、价格文本、目录 `标题 x^2`、全库检索 `\frac{a}{b}` 命中）；`prettier --check .`、`tsc --noEmit`、`oxlint .` 0-0、build 通过。Bundle：index 435.37 kB 不变，`book` 37.52 kB、`parser` 69.76 kB、新增独立 `katex-*.js` 259.10 kB（gzip 77.72 kB）。
 - 已知边界：跨行行内 `$a\nb$` 与段落中间跨行的 `$$…$$`，comrak 视作数学、前端保持字面量（Readest 行内规则不允许换行）；未做 KaTeX 样式/字体、自动编号/引用。
 
+### Calibre 官方真库桌面验收 ✅（2026-12-19）
+
+5.1 / 5.2 留下的「本机没有 Calibre 书库、夹具是手造的」缺口已销账。这次不再手造 DB：从 Calibre 官方源码 `kovidgoyal/calibre` 的 GitHub codeload zip 取 `resources/test-data/metadata.db`（`user_version 28`，3 本书、56 张表、12 行 `custom_columns`，含 composite / bool / float 等真实类型），在 `/tmp/fangce-calibre-real` 按 `books.path` 建目录；三本 EPUB 改成不同标题 / 作者 / 内容哈希并同步 `data.uncompressed_size`，避免同一字节连导三次被 hash 判重吞掉。
+
+| 验收项   | 实测结果                                                                                                                                                                                                                                            |
+| -------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 只读扫描 | 对话框显示「共 3 本 · EPUB 3」，列出 `Title One` / `Title Two` / `Author One, Author Two` / `Unknown`；「扩展元数据：读到 ISBN、出版日期、出版社、标签、系列、评分、语言、简介」；`metadata.db` 里的 `custom_columns` 不进 UI，只验证它们不打断扫描 |
+| 导入     | 勾选「选中筛选结果中可导入的 3 本」→ 按钮变「导入选中的 3 本」→ 结果「3 本已导入」；关闭对话框后书架三本书都在，作者与 `#Tag One` / `#Tag Two` / `#Never` 等标签按 5.4d 的「只填空 + 标签追加」落库                                                 |
+| 阅读     | 点 `Title One` 进阅读器，显示「第 1 / 2 章 · 第一章 三张图」，正文与图片正常                                                                                                                                                                        |
+| 只读性   | `metadata.db` 前后 SHA-256 都是 `f153a0d842f11d78d9e0668be6488d1932fe4ee98d9b3c1d8c3182b5e38f99f6`；目录没有 `metadata.db-wal` / `metadata.db-shm`                                                                                                  |
+
+**证据**：独立 `FangceAcceptance`（`dev.xlong.fangce.acceptance`）+ 真实 macOS 窗口 XCUITest，**12/12 项 PASS**，日志 `/tmp/fangce-calibre-acceptance/log.txt` 跑到 `DONE_CALIBRE`；截图 `02-scan-result.png`、`02b-selected.png`、`03b-shelf.png`、`04-reader.png` 留档。测试 runner 靠手工注入 Xcode 私有框架启动，`xcodebuild test-without-building` 在 runner 建立连接前退出（exit 65），但应用侧测试体完整执行并留下逐项 PASS 与截图，不以 xcodebuild 退出码冒充通过。仍然没验的是「Calibre 桌面应用正在运行时并发打开同一个库」这一场景。
+
 ## 1. 路线图
 
 顺序与迭代要求 §14 一致（书库 → 元数据 → MCP → 插件 → Calibre → AI 工作流），但**每阶段内部按「先数据安全、再能力」排**。
@@ -1143,12 +1156,12 @@ NeoDB 是 dalibre 用的那个联邦书目库，中文覆盖真实存在，而�
 | Calibre 适配破坏原库                 | 图省事复用 calibre 的 schema     | 只读优先；写只写方册自己的目录                                       |
 | 大书库变慢                           | 一次取全量 + 每次筛选重算 facets | Phase 1.3 分页；facets 走 SQL `GROUP BY`                             |
 
-## 4. 下一步（2026-11-30 复核，A1–A4 收口）
+## 4. 下一步（2026-12-19 复核，A1–A4 与 Calibre 真库已收口）
 
-🔴 本节原写「Phase 6 余项（按需）」，那是 6.2 之后、A1–A4 之前的快照；A1–A4 已随 `45b0437` 交付（见 §0），**不要再按旧口径重做**。§0 各段里的「仍未做」是写下那一刻的快照，**当前真实待办以本节为准**：
+🔴 本节原写「Phase 6 余项（按需）」，那是 6.2 之后、A1–A4 之前的快照；A1–A4 已随 `45b0437` 交付，Calibre 真库也已验收（见 §0），**不要再按旧口径重做**。§0 各段里的「仍未做」是写下那一刻的快照，**当前真实待办以本节为准**：
 
 1. **A1 / A4 真机终验已完成（2026-12-19，见 §0）** —— 入口切换、防剧透文案、缺索引空态、命中跳转（含 foliate 跳章缺陷修复）、结构化笔记生成 / 停止 / 朗读、导出 AI 节默认关与 Markdown/CSV 差异均已在独立验收 app 上验证；A2 / A3 此前已按截图反馈闭环。
-2. **Calibre 真库验收缺口仍在** —— 当前只有手造 `metadata.db` 夹具；真库能识别才算销账，见 5.1 / 5.2 的 ⚠️ 段。
+2. **Calibre 真库验收已完成（2026-12-19，见 §0）** —— 用 Calibre 官方源码自带的 `metadata.db` 在桌面真机走通扫描 / 导入 / 阅读，12/12 PASS；数据库 SHA-256 前后一致，无 WAL/SHM。5.1 / 5.2 的 ⚠️ 段是当时的快照，已划掉销账。唯一未覆盖的是「Calibre 应用运行时并发打开同一个库」。
 3. **bundle 收口：不动** —— index 500.18 kB，超红线 0.18 kB；lazy 拆法实测负收益，CI 无硬阈值。不放宽阈值，也不为 0.18 kB 改 bindings 生成机制。
 4. **Phase 4 / 6 其他余项：没有真实需求不做** —— 4.x 已交付（4.1 权限、4.2 脚本层、4.3 Provider trait、4.4 插件页、4.5 自定义来源）；6.x 已交付 6.1 标签建议、6.2 AI 补笔记与 A1–A4。余项只有第 3 层隔离、Provider 多态、任务层等，等触发条件出现再开。
 5. **（可选补充，不阻塞）** 桌面版设置页「导出书单 CSV」真机已销账（2026-11-17：2386 本 / 512 KB，落盘 Downloads）；真机往返已用示例库走通、EPUB 导入已实测；仍可评估 `document/pdf.rs::read_metadata` 对解析失败静默降级、让损坏 PDF 也能进书架这一既有行为。
