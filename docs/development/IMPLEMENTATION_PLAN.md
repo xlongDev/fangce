@@ -855,9 +855,9 @@ toast，人不在屏幕前就错过完成。现在成功同样留在右下角直
 - 基线（《绝对笑喷之弃业医生日志》第 6 章前 25 句，真实 `tts::speak`）：avg latency 1.76s、avg audio 9.10s、`latency > audio` 0/25 → 常规正文无短句欠载；真机验收首句后无 loading 闪烁、无句间卡顿。
 - 决策：**朗读合批（chunk 级 IPC + sentenceBoundary 切片调度）暂不做**，成本高且当前无实测痛点；仅当出现对话极短句书或弱网欠载时再评估，先试按句长自适应加大 AHEAD / 缓存预暖。
 
-### Markdown 迁移 M0–M3 ✅（2026-12-19）
+### Markdown 迁移 M0–M4 ✅（2026-12-19）
 
-按 `docs/development/MARKDOWN_READEST_MIGRATION.md` 走完设计、渲染接入、后端 comrak + `book_assets` 与清理；M4 最终验收待做。
+按 `docs/development/MARKDOWN_READEST_MIGRATION.md` 走完设计、渲染接入、后端 comrak + `book_assets`、清理与 M4 最终验收。
 
 | 阶段 | 内容                                          | 关键落地                                                                                                                                                                                                                                                                                                            |
 | ---- | --------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -865,8 +865,9 @@ toast，人不在屏幕前就错过完成。现在成功同样留在右下角直
 | M1   | 桌面 Markdown 走 foliate 渲染（`56ce066`）    | `features/markdown/book.ts` + `ipc.markdownImage` + `book_markdown_image`；`FOLIATE_FORMATS` 加 `markdown`；`htmlBook` 本地图失败回退 alt；`format.test` / notes 单位改「节」；`external-link` 监听修复；桌面真机 1–15 项验收                                                                                       |
 | M2   | comrak 抽取 + `book_assets`                   | `document/markdown.rs`（GFM 纯文本、H1 分章、图片引用）；`plain.rs` 删手写解析器；migration 39 `book_assets` + backfill/导入/书档改读表；`chapters::{set_assets, assets}`；`ChapterMeta.sections` 等按 §9.3 删除；`local/markdown.ts` 改 marked lexer；共享语料 `e2e/fixtures/markdown-corpus/` 7 组 Rust/TS 双断言 |
 | M3   | 数据清理 + 死代码移除 + 文档收口              | migration 40 清 Markdown 旧标注/书签并留同步墓碑（保留进度）；删除 `ParagraphStyle` / `InlineSpan` / `ChapterContent.styles` 与 prose Markdown 样式渲染/CSS（`chapters.styles` 列保留历史）；README 中英、格式表、notices、本计划同步                                                                               |
+| M4   | 最终验收                                      | Rust fmt/clippy/1049 tests、前端 prettier/tsc/oxlint/vitest 1840/build、e2e 19 spec 双引擎 146 passed；真机 XCUITest 39/39（真实 MD + 相对/绝对图片、目录/简繁/书签/标注/进度恢复、`.ctz`/`.ctzx` 导出与空库往返、TTS、全库检索、mock AI 摘要）；bundle index 435.37 kB 未含 Markdown 渲染                          |
 
-**证据**：`pnpm verify` 全绿（vitest 1840 / 180 files、oxlint 0-0；index 435.37 kB，懒加载 `parser` 68.30 + `book` 37.31 kB）；`pnpm verify:rust` 全绿（1049 passed）；e2e 双引擎 62/62；`prettier --check .` 全绿。**M4 待做**：全量 Rust/前端/e2e 最终验收、真机 Markdown 复核与书档 `.ctz` 往返（见 `MARKDOWN_READEST_MIGRATION.md` M4）。
+**证据**：`pnpm verify` 全绿（vitest 1840 / 180 files、oxlint 0-0；index 435.37 kB，懒加载 `parser` 68.30 + `book` 37.31 kB）；`pnpm verify:rust` 全绿（1049 passed）；e2e 双引擎 62/62；`prettier --check .` 全绿。**M4 验收（2026-12-19）**：`cargo fmt --check` / `clippy --all-targets -- -D warnings` / `cargo test --lib` 1049 passed（18 ignored）；`prettier --check .` / `tsc --noEmit` / `oxlint .` / `vitest run --maxWorkers=2` 1840 passed / 180 files / `vite build --no-emptyOutDir`；e2e Markdown 相关 + 回归 19 spec 双引擎 146 passed（未跑全量 522 条）；真机独立 `FangceAcceptance` XCUITest 39/39（含 `.ctz` 2523 B / `.ctzx` 2805 B 往返、空库恢复 2 张图与标注、TTS、全库检索、本地 mock 端点 AI 摘要）；`dist/assets/index-*.js` 无 `marked` / `DOMPurify` / `buildHtmlBook`。
 
 ## 1. 路线图
 
@@ -1140,7 +1141,7 @@ NeoDB 是 dalibre 用的那个联邦书目库，中文覆盖真实存在，而�
 3. **bundle 收口：不动** —— index 500.18 kB，超红线 0.18 kB；lazy 拆法实测负收益，CI 无硬阈值。不放宽阈值，也不为 0.18 kB 改 bindings 生成机制。
 4. **Phase 4 / 6 其他余项：没有真实需求不做** —— 4.x 已交付（4.1 权限、4.2 脚本层、4.3 Provider trait、4.4 插件页、4.5 自定义来源）；6.x 已交付 6.1 标签建议、6.2 AI 补笔记与 A1–A4。余项只有第 3 层隔离、Provider 多态、任务层等，等触发条件出现再开。
 5. **（可选补充，不阻塞）** 桌面版设置页「导出书单 CSV」真机已销账（2026-11-17：2386 本 / 512 KB，落盘 Downloads）；真机往返已用示例库走通、EPUB 导入已实测；仍可评估 `document/pdf.rs::read_metadata` 对解析失败静默降级、让损坏 PDF 也能进书架这一既有行为。
-6. **Markdown 迁移 M0–M3 已完成（2026-12-19）** —— 见 §0；剩 M4 最终验收（全量门禁 + 真机书档往返/全库检索/AI 摘要对照），清单见 `docs/development/MARKDOWN_READEST_MIGRATION.md`。
+6. **Markdown 迁移 M0–M4 已完成（2026-12-19）** —— 见 §0；M4 最终验收通过（全量 Rust/前端门禁 + e2e 19 spec 146 passed + 真机独立 `FangceAcceptance` 39/39，含书档 `.ctz`/`.ctzx` 空库往返、全库检索、TTS、mock 端点 AI 摘要），记录见 `docs/development/MARKDOWN_READEST_MIGRATION.md`。
 
 **5.5 校验记录（2026-11-14）**：`cargo fmt --all --check` / `cargo clippy --all-targets -- -D warnings` / `cargo test --lib` **793 passed（14 ignored）**；`prettier --check .` / `tsc --noEmit` / `oxlint .`（464 文件 0 warning）/ `vite build --no-emptyOutDir`；全量 `vitest run --maxWorkers=2` **127 个测试文件、退出码 0**（最终统计行随会话切换没留存；vitest 有失败会非 0，所以「全过」有据，具体条数不虚报）；e2e `settings-rail` + `backup` + `smoke` 双引擎 **18 passed**。
 

@@ -1,8 +1,8 @@
 # 方册 · Markdown 迁移到 Readest 路线开发文档
 
-> 状态：M0–M3 已完成（M4 最终验收待做）
-> 日期：2026-12-18（决策定稿 2026-12-18；M3 收口 2026-12-19）
-> 代码基线：`3a57720`（M0 前置；M1 已提交 `56ce066`；M2/M3 见下方实施记录）
+> 状态：M0–M4 已完成（M4 最终验收 2026-12-19 通过）
+> 日期：2026-12-18（决策定稿 2026-12-18；M3/M4 收口 2026-12-19）
+> 代码基线：`3a57720`（M0 前置；M1 `56ce066`；M2/M3 `50b6ddb`；M4 见下方实施记录）
 > 参考实现：Readest `377459a`（2026-12-18）的 Markdown 阅读实现
 > 相关文档：`docs/development/IMPLEMENTATION_PLAN.md`、`THIRD-PARTY-NOTICES.md`
 
@@ -365,13 +365,19 @@ DELETE FROM chunks WHERE book_id IN (SELECT id FROM books WHERE format = 'markdo
 
 > M3 实施记录（2026-12-19）：migration 40（`markdown_legacy_marks_cleanup`）删除 Markdown 书的旧 annotations / bookmarks，并在删除前为每行写入 `annotation_tombstones` / `bookmark_tombstones`（`CAST(strftime('%s','now') AS INTEGER)`）：同步合并按 `updated_at` 的 LWW 会把新墓碑上传并把远端残留的旧 live 行删掉，避免下次 WebDAV 同步把它们拉回；阅读进度不动。迁移测试覆盖只清 Markdown、保留 EPUB、墓碑时间戳晚于旧记录、进度保留。清理（§4.8）：删除 `ParagraphStyle` / `InlineSpan` 与 `RawChapter.styles` / `ChapterContent.styles`（`chapters` 表 `styles` 列作为历史列保留、不再读写），`chapters::insert/content` 去掉 JSON 列读写；前端删除 `useProseReading` 的 Markdown span/run 拆分、`ReaderChapterView` 的块级/行内 Markdown 渲染分支（纯正文段落直接输出文本节点，选择/标注几何按真实文本节点读取）、`ReaderPage` 简繁转换后的 style 修补、globals.css 的 `.prose-heading` / `.prose-quote` / `.prose-code*` / `.prose-list` / `.prose-table*` / `.prose-inline-code` / `.prose-mark` / `.prose-link` 死样式，并删去两条对应单测。README 中英格式表更新为 marked+foliate / comrak 双轨与本地相对+绝对图片；`IMPLEMENTATION_PLAN.md` §0 增补迁移记录、§4 指向 M4；`THIRD-PARTY-NOTICES.md` 更新 comrak 说明与 `parser.ts` 来源。验证：`pnpm verify` 全绿（tsc / oxlint 0-0 / vitest **1840 passed** / build；index 435.37 kB 不变）；`pnpm verify:rust` 全绿（fmt / clippy -D warnings / **1049 passed**）；e2e `markdown-reading` + `body-bold` + `reader-drawer` + `notes-page` + `notes` + `zh-convert` + `selection-toolbar` 双引擎 **62/62**；`prettier --check .` 通过。
 
-### M4 — 最终验收
+### M4 — 最终验收 ✅ 2026-12-19
 
-- 全量 Rust：`cargo test --lib`、`cargo clippy --all-targets -- -D warnings`、`cargo fmt --check`。
-- 前端：`prettier --check .`、`tsc --noEmit`、`oxlint .`、`vitest run --maxWorkers=2`、`vite build --no-emptyOutDir`（注意 `npm run build` 会触发 safe-delete 守卫）。
-- E2E：`playwright test` Markdown 相关 + 回归（chromium + webkit），先 build 再跑。
-- 真机桌面验收：真实 MD（含绝对路径图片、表格、脚注、数学若启用）、书档 `.ctz`/`.ctzx` 往返、标注/书签/进度、TTS、全库搜索、AI 摘要、简繁/校对。
-- Bundle：记录 index 与新增 chunk，确认未把 Markdown 渲染进 index。
+- [x] 全量 Rust：`cargo test --lib`（1049 passed / 18 ignored）、`cargo clippy --all-targets -- -D warnings`（干净）、`cargo fmt --check`（通过）。
+- [x] 前端：`prettier --check .`、`tsc --noEmit`、`oxlint .`（595 文件 / 230 规则，0 warning / 0 error）、`vitest run --maxWorkers=2`（**1840 passed / 180 files**）、`vite build --no-emptyOutDir`。
+- [x] E2E：先 build，Markdown 相关 + 回归 19 个 spec 双引擎 **146 passed**（chromium 73 + webkit 73，7.1m）：`markdown-reading` / `body-bold` / `reader-drawer` / `notes-page` / `notes` / `notes-draft` / `notes-export` / `zh-convert` / `selection-toolbar` / `book-import` / `book-meta` / `smoke` / `ai-scope` / `backup` / `reader-position` / `reader-return` / `tts-pill` / `tts-wash` / `import-shortcut`。（未跑全量 522 条单 worker 套件——预计 1.5h+；按 M4「Markdown 相关 + 回归」口径执行。）
+- [x] 真机桌面验收：XCUITest 驱动独立 `FangceAcceptance`（`dev.xlong.fangce.acceptance` + 独立数据目录，不碰真实书库）**39/39 检查通过**，见下方记录。
+- [x] Bundle：index **435.37 kB**（gzip 125.47 kB）不变；Markdown 渲染全部懒加载——`book-*.js` 37.31 kB（gzip 15.14 kB，DOMPurify + htmlBook）、`parser-*.js` 68.30 kB（gzip 21.48 kB，marked lexer），`FoliateBookView` 55.17 kB；`dist/assets/index-*.js` 中检索 `marked` / `DOMPurify` / `buildHtmlBook` 为 0 命中，未进首屏。
+
+> M4 实施记录（2026-12-19）：
+>
+> - **门禁**：Rust `fmt --check` / `clippy --all-targets -- -D warnings` / `test --lib` 全绿（1049 passed / 18 ignored；`cargo test` 重写 `bindings.ts` 后 `prettier --write` 无 diff）；前端 `prettier --check .` / `tsc --noEmit` / `oxlint .` / `vitest run --maxWorkers=2`（1840 passed / 180 files）/ `vite build --no-emptyOutDir` 全绿。
+> - **真机桌面验收**：新建独立验收数据目录与真实样张 `acceptance.md`（frontmatter、h1–h3、粗体/斜体/删除线/行内代码、引用、嵌套列表、表格、Python 代码块、相对图片 `img/rel.png` + 绝对路径图片 `/tmp/fangce-m4-abs/abs.png`、脚注、`$E = mc^2$`、内部锚点、外链、第二个 H1）。逐项通过：导入后书架卡与元数据正确；首屏 `/ 7 章`（h1–h6 嵌套目录），正文/表格/代码/脚注文本正确，数学保持 `$E = mc^2$` 原文，两张图片经 `book.markdown_image` 加载（AX 中「相对图片」241×160、「绝对图片」321×180）；目录跳到「第二章 归来」→ 第 7 / 7 章并跳回第一章；简繁转换显示「出發」并可还原「第一章 出发」；添加书签（取消本书签）；双击选词 → 记笔记「M4 验收笔记」→ 标注面板 1 条；退出重启恢复到「第二章 归来」且标注仍在。UI 导出书档 `迁移验收.ctz`（2523 B）与加密书档 `迁移验收.ctzx`（2805 B，密码 `m4-pass`）；删除两张源图片并把书库目录移走后，在空书库导入 `.ctz`：正文/表格/代码/2 张图片（AX）与标注均随书档恢复，进度 100% 直接落在「第二章 归来」；TTS 从当前位置起播（出现「暂停朗读」，真实 Edge TTS）；配置本地 mock OpenAI 兼容端点后「章节摘要 → 补齐」写入 2 章摘要并显示（共 2 章 · 2 章有摘要）；全库检索「下山比上山更费膝盖」命中并跳到「第 7 / 7 章 · 第二章 归来」；`.ctzx` 导入弹密码框，输入密码后正常打开。核对库内状态：`book_assets` 两条（`img/rel.png`、`external/<sha256(abs)>.png`），`books/<id>.assets/` 下两个 PNG 均在，`chapters_pending = 0`，`annotations = 1`，`chapter_summaries = 2`。日志与截图在 `/tmp/fangce-m4/`（`runner-log.txt`、`01`–`16-*.png`）。
+> - **口径说明**：AI 摘要用本地 mock SSE 端点验证链路（验收环境无真实模型 Key）；数学按 §9.1 未启用 KaTeX；「校对规则」入口在代码库中不存在（仅 `transformTarget` 管线单测，同 M1）；窗口边沿拖拽 resize 无辅助功能权限无法脚本化（同 M1）。
 
 ---
 
