@@ -52,6 +52,21 @@ const slugify = (text: string): string =>
 
 const isExternalUri = (uri: string): boolean => /^(?:https?|mailto|tel):/i.test(uri);
 
+/**
+ * Heading text for slugs and TOC labels. KaTeX MathML carries the rendered
+ * glyphs *and* a TeX annotation, so plain `textContent` would read `x^2` as
+ * `x2x^2`; a heading containing math uses the TeX source instead.
+ */
+const headingText = (heading: Element): string => {
+  if (!heading.querySelector("math")) return (heading.textContent ?? "").trim();
+  const clone = heading.cloneNode(true) as Element;
+  for (const math of Array.from(clone.querySelectorAll("math"))) {
+    const tex = math.querySelector("annotation")?.textContent ?? math.textContent ?? "";
+    math.replaceWith(tex);
+  }
+  return (clone.textContent ?? "").trim();
+};
+
 const IMG_SRC = /(<img\b[^>]*?\ssrc=")([^"]*)(")/g;
 const IMG_TAG = /<img\b[^>]*>/g;
 // Relative paths and absolute filesystem paths are local; a scheme or `//`
@@ -123,7 +138,7 @@ export function buildHtmlBook(
   // and deep headings stay linkable by anchor.
   const headingEls = Array.from(docBody.querySelectorAll("h1, h2, h3, h4, h5, h6"));
   for (const h of headingEls) {
-    if (!h.id) h.id = uniqueId(slugify(h.textContent ?? ""));
+    if (!h.id) h.id = uniqueId(slugify(headingText(h)));
   }
 
   // Split the top-level nodes into sections at <h1> boundaries. Content before
@@ -172,7 +187,7 @@ export function buildHtmlBook(
   const root: TocNode[] = [];
   const stack: { level: number; subitems: TocNode[] }[] = [{ level: 0, subitems: root }];
   for (const h of headingEls) {
-    const label = (h.textContent ?? "").trim();
+    const label = headingText(h);
     if (!label) continue;
     const level = Number(h.tagName.slice(1));
     const item: TocNode = { label, href: `${idMap.get(h.id) ?? 0}#${h.id}`, subitems: [] };

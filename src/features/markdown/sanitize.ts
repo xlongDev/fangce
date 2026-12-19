@@ -2,8 +2,8 @@
  * Adapted from Readest (AGPL-3.0-or-later), commit 377459ac1c786304b93ceae2b0da07963b388a14.
  * Source: apps/readest-app/src/utils/sanitize.ts — Copyright (c) Readest contributors.
  *
- * 方册 adaptation: formatting only; the MathML whitelist stays gated behind
- * `mathMl` because the first version does not enable KaTeX.
+ * 方册 adaptation: formatting only; the MathML whitelist is gated behind
+ * `mathMl` so callers without math rendering still strip raw `<math>` markup.
  */
 import DOMPurify from "dompurify";
 
@@ -16,7 +16,7 @@ import DOMPurify from "dompurify";
  * Runs against the real DOM, so callers must be on the client (browser or Tauri
  * webview), both of which provide `window`/`DOMParser`.
  */
-// The MathML KaTeX emits for Markdown math (deferred; see md.ts).
+// The MathML KaTeX emits for Markdown math (`output: "mathml"`).
 const MATHML_TAGS = [
   "math",
   "semantics",

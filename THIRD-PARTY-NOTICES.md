@@ -46,13 +46,16 @@ each carrying a provenance header and modified for 方册's types and scope:
 - `src/features/markdown/mdFootnotes.ts` ← `apps/readest-app/src/utils/mdFootnotes.ts`
 - `src/features/markdown/mdFrontmatter.ts` ← `apps/readest-app/src/utils/mdFrontmatter.ts`
 - `src/features/markdown/sanitize.ts` ← `apps/readest-app/src/utils/sanitize.ts`
+- `src/features/markdown/math.ts` ← the Pandoc-style inline math rule and the
+  MathML-only KaTeX options in `apps/readest-app/src/utils/md.ts`
 - `src/features/markdown/md.test.ts`, `mdFootnotes.test.ts`, `mdFrontmatter.test.ts`
   ← the corresponding tests in `apps/readest-app/src/__tests__/utils/`
 
 方册 adaptations: the book builder takes decoded Markdown text + filename and
-uses Fangce's `BookDoc` types; KaTeX math is deferred (the `enableMath` switch
-is reserved, math stays literal text for now); frontmatter covers are ignored
-(covers remain owned by the Rust import side); language detection is a small
+uses Fangce's `BookDoc` types; KaTeX and `marked-katex-extension` are imported
+lazily in `math.ts` (MathML output, `enableMath` defaults on, `$…$` stays
+literal only when it is switched off); frontmatter covers are ignored (covers
+remain owned by the Rust import side); language detection is a small
 script-based helper rather than franc. readest names, logos, brand copy and UI
 assets are not used.
 
@@ -65,7 +68,9 @@ assets are not used.
 
 Markdown AST / plain-text chapter extraction on the Rust side
 (`src-tauri/src/document/markdown.rs`, wired in from M2; M0 locks the
-dependency) and the comrak half of the shared corpus.
+dependency) and the comrak half of the shared corpus. `math_dollars` and
+`math_dollars_block` are enabled so `$…$` / `$$…$$` math reaches the corpus as
+its TeX source.
 
 ## marked — MIT
 
@@ -87,6 +92,28 @@ chunk.
 
 `[^label]` footnote support for `marked`, aligned with comrak's `footnotes`
 extension. Lazy-loaded with the Markdown feature.
+
+## marked-katex-extension — MIT
+
+- Project: <https://github.com/bent10/marked-extensions> (`marked-katex-extension`)
+- Version: `marked-katex-extension@5.1.13` (npm dependency; not vendored)
+- License: MIT — `node_modules/marked-katex-extension/LICENSE`
+- Copyright (c) 2021 @markedjs
+
+Block-level `$$` math for `marked` (its `blockKatex` extension). The inline
+dollar rule is 方册's own adaptation from readest's `md.ts`. Lazy-loaded in a
+separate chunk with KaTeX, only when a Markdown book's body contains `$`.
+
+## KaTeX — MIT
+
+- Project: <https://github.com/KaTeX/KaTeX>
+- Version: `katex@0.18.11` (npm dependency; not vendored)
+- License: MIT — `node_modules/katex/LICENSE`
+- Copyright (c) 2013-2020 Khan Academy and other contributors
+
+Renders `$…$` / `$$…$$` to MathML (`output: "mathml"`, `throwOnError: false`);
+no KaTeX stylesheet or webfonts ship with Fangce. Lazy-loaded in its own chunk
+(`katex-*.js`) on the first Markdown book whose body contains `$`.
 
 ## DOMPurify — Apache-2.0 OR MPL-2.0
 

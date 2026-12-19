@@ -4,9 +4,9 @@
  *
  * 方册 adaptation: calls `makeMarkdownBook(source, filename, options)` instead
  * of passing a File; drops the DocumentLoader routing test (Fangce has no
- * DocumentLoader); replaces KaTeX math expectations with the first-version
- * contract (`$…$` stays literal text) and franc language detection with the
- * script-based detector.
+ * DocumentLoader); renders math as MathML through KaTeX (with an `enableMath`
+ * off-switch) and replaces franc language detection with the script-based
+ * detector.
  */
 import { describe, it, expect, vi } from "vitest";
 import * as CFI from "foliate-js/epubcfi.js";
@@ -169,10 +169,61 @@ describe("makeMarkdownBook", () => {
     expect(doc.querySelector("h1")?.getAttribute("id")).toBeTruthy();
   });
 
-  it("keeps dollar math as literal text while the KaTeX increment is deferred", async () => {
+  it("renders dollar math as MathML and keeps prices as text", async () => {
+    const source =
+      "是 $\\sqrt{12}$ 倍（记为 $N_T$）。价格 $5 and $10 不是公式。\n\n$$\n\\text{年化} = \\sqrt{N_T} \\times x\n$$\n";
+    const book = await make(source);
+    const doc = await book.sections[0]!.createDocument();
+    expect(doc.querySelector("parsererror")).toBeNull();
+    const math = Array.from(
+      doc.getElementsByTagNameNS("http://www.w3.org/1998/Math/MathML", "math"),
+    );
+    expect(math.map((el) => el.querySelector("annotation")?.textContent)).toEqual([
+      "\\sqrt{12}",
+      "N_T",
+      "\\text{年化} = \\sqrt{N_T} \\times x",
+    ]);
+    expect(math[0]!.getAttribute("display")).toBeNull();
+    expect(math[2]!.getAttribute("display")).toBe("block");
+    expect(doc.body.textContent).toContain("价格 $5 and $10 不是公式。");
+    expect(doc.body.textContent).not.toContain("$\\sqrt{12}$");
+  });
+
+  it("keeps KaTeX MathML across fractions, roots, matrices, accents and colours", async () => {
+    const formulas = [
+      "\\frac{a}{b}",
+      "\\sqrt[3]{x}",
+      "\\sum_{i=1}^{n} x_i",
+      "\\begin{pmatrix}a&b\\\\c&d\\end{pmatrix}",
+      "\\hat{x}+\\bar{y}+\\vec{v}",
+      "\\text{中文}",
+      "\\left(\\frac{1}{2}\\right)",
+      "\\boxed{E=mc^2}",
+      "\\color{red}{x}",
+    ];
+    const source = formulas.map((tex, i) => `行${i} $${tex}$`).join("\n\n") + "\n";
+    const book = await make(source);
+    const doc = await book.sections[0]!.createDocument();
+    expect(doc.querySelector("parsererror")).toBeNull();
+    const math = Array.from(
+      doc.getElementsByTagNameNS("http://www.w3.org/1998/Math/MathML", "math"),
+    );
+    expect(math.map((el) => el.querySelector("annotation")?.textContent)).toEqual(formulas);
+  });
+
+  it("renders broken TeX as visible text instead of failing the whole book", async () => {
+    const book = await make("# 坏公式\n\n前文 $\\frac{$ 后文\n");
+    const doc = await book.sections[0]!.createDocument();
+    expect(doc.querySelector("parsererror")).toBeNull();
+    expect(doc.body.textContent).toContain("前文");
+    expect(doc.body.textContent).toContain("后文");
+    expect(doc.body.textContent).toContain("\\frac{");
+  });
+
+  it("keeps dollar math as literal text when math rendering is disabled", async () => {
     const source =
       "是 $\\sqrt{12}$ 倍（记为 $N_T$）。然后有：\n\n$$\n\\text{年化} = \\sqrt{N_T} \\times x\n$$\n";
-    const book = await make(source);
+    const book = await make(source, "note.md", { enableMath: false });
     const doc = await book.sections[0]!.createDocument();
     expect(doc.querySelector("parsererror")).toBeNull();
     expect(doc.getElementsByTagNameNS("http://www.w3.org/1998/Math/MathML", "math").length).toBe(0);
@@ -187,7 +238,15 @@ describe("makeMarkdownBook", () => {
     const doc = await book.sections[0]!.createDocument();
     expect(doc.querySelector("script")).toBeNull();
     expect(doc.querySelector("[onclick]")).toBeNull();
-    expect(doc.querySelector("math")).toBeNull();
+    // MathML is allowed once math rendering is on, so hand-written <math> keeps
+    // its safe parts; KaTeX's own output is covered by the test above.
+    expect(doc.querySelector("math")).toBeTruthy();
+  });
+
+  it("uses the TeX source for TOC labels of headings containing math", async () => {
+    const book = await make("# 公式 $x^2$\n\nbody\n");
+    expect(book.toc[0]!.label).toBe("公式 x^2");
+    expect(book.toc[0]!.href).toBe("0#x2");
   });
 
   it("resolves the title from frontmatter, then the filename", async () => {

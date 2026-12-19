@@ -657,6 +657,26 @@ mod tests {
     }
 
     #[test]
+    fn markdown_keeps_math_source_in_plain_text() {
+        let dir = fixture::temp_dir("md-math");
+        let path = dir.join("book.md");
+        std::fs::write(
+            &path,
+            "# 公式\n\n行内 $\\sqrt{12}$ 与价格 $5 and $10。\n\n$$\na = b\n\n*c* 不是强调\n$$\n",
+        )
+        .expect("write");
+
+        let chapters = read_chapters(&path, BookFormat::Markdown).expect("read");
+        assert_eq!(chapters.len(), 1, "{chapters:?}");
+        assert_eq!(
+            texts(&chapters[0]),
+            ["行内 \\sqrt{12} 与价格 $5 and $10。", "a = b\n\n*c* 不是强调"]
+        );
+
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
     fn markdown_keeps_code_fences_verbatim_and_unsplit() {
         let dir = fixture::temp_dir("md-fence");
         let path = dir.join("book.md");

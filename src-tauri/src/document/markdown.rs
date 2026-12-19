@@ -70,6 +70,11 @@ fn options() -> Options<'static> {
     options.extension.autolink = true;
     options.extension.tasklist = true;
     options.extension.footnotes = true;
+    // `$…$` / `$$…$$` math, matching the Pandoc-style rule `math.ts` uses for
+    // the rendered view. The block fence form (`$$` on its own lines) keeps
+    // blank lines and Markdown syntax literal, like marked-katex-extension.
+    options.extension.math_dollars = true;
+    options.extension.math_dollars_block = true;
     // Keep definitions where they are written (and keep unreferenced ones),
     // the way marked-footnote emits them as `footnote` tokens in source order.
     options.parse.leave_footnote_definitions = true;
@@ -160,6 +165,11 @@ fn walk_blocks<'a>(node: &'a AstNode<'a>, writer: &mut Writer, footnotes: &mut V
                     }
                 }
             }
+            NodeValue::MathBlock(block) => {
+                // Display math is corpus text as its trimmed TeX source — the
+                // same string marked's `blockKatex` token carries.
+                writer.paragraph(block.literal.trim());
+            }
             NodeValue::BlockQuote | NodeValue::List(_) => {
                 drop(data);
                 walk_blocks(child, writer, footnotes);
@@ -220,6 +230,12 @@ fn collect_plain_blocks<'a>(node: &'a AstNode<'a>, out: &mut Vec<String>) {
                     for line in body.split('\n') {
                         out.push(line.strip_suffix('\r').unwrap_or(line).to_string());
                     }
+                }
+            }
+            NodeValue::MathBlock(block) => {
+                let text = block.literal.trim();
+                if !text.is_empty() {
+                    out.push(text.to_string());
                 }
             }
             NodeValue::Table(_) => {
@@ -321,6 +337,7 @@ fn walk_inline<'a>(node: &'a AstNode<'a>, buffer: &mut InlineBuffer) {
     match &data.value {
         NodeValue::Text(text) => buffer.push_text(text),
         NodeValue::Code(code) => buffer.push_segment(&code.literal),
+        NodeValue::Math(math) => buffer.push_segment(math.literal.trim()),
         NodeValue::SoftBreak | NodeValue::LineBreak => buffer.break_line(),
         NodeValue::FootnoteReference(reference) => {
             buffer.push_segment(&format!("[{}]", reference.ix));

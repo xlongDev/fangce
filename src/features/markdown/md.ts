@@ -3,10 +3,10 @@
  * Source: apps/readest-app/src/utils/md.ts — Copyright (c) Readest contributors.
  *
  * 方册 adaptation: takes decoded Markdown text + filename + options (rather
- * than a File), uses Fangce's `BookDoc` types, and leaves KaTeX out of this
- * version — `enableMath` is reserved and `math.ts` is the dynamic-import seam
- * (`MARKDOWN_READEST_MIGRATION.md` §9.1). Frontmatter covers are ignored too
- * (§9.5); covers stay on the Rust import side.
+ * than a File), uses Fangce's `BookDoc` types, renders math through the lazy
+ * KaTeX seam in `math.ts` (on by default; `enableMath: false` keeps `$…$`
+ * literal), and ignores frontmatter covers (§9.5) — covers stay on the Rust
+ * import side.
  */
 import { buildHtmlBook } from "./htmlBook";
 import { loadMathExtension } from "./math";
@@ -22,10 +22,9 @@ export interface MarkdownBookOptions {
   /** Reads an image the text links by relative path (see buildHtmlBook). */
   loadImage?: (src: string) => Promise<Blob | null>;
   /**
-   * Reserved switch for the deferred KaTeX increment (§9.1). Off by default:
-   * `$…$` / `$$…$$` stay literal text and the sanitizer runs without MathML.
-   * Flipping it on routes through `loadMathExtension()` in `math.ts`, which
-   * is where the lazy `import()` for the optional KaTeX packages belongs.
+   * Renders `$…$` / `$$…$$` through KaTeX (MathML output) when the body can
+   * contain math. Default on; `false` keeps the dollar syntax as literal text
+   * and runs the sanitizer without MathML.
    */
   enableMath?: boolean;
 }
@@ -33,13 +32,14 @@ export interface MarkdownBookOptions {
 export async function makeMarkdownBook(
   source: string,
   filename: string,
-  { loadImage, enableMath = false }: MarkdownBookOptions = {},
+  { loadImage, enableMath = true }: MarkdownBookOptions = {},
 ): Promise<BookDoc> {
-  const math = enableMath ? await loadMathExtension() : null;
   // The frontmatter block is stripped before rendering so it does not show up
   // as a stray `<hr>` + text; its keys become the book's metadata.
   const { body, fields } = parseFrontmatter(source);
   const frontmatter = frontmatterToMetadata(fields);
+  // No `$`, no math: a book without dollar signs never fetches the KaTeX chunk.
+  const math = enableMath && body.includes("$") ? await loadMathExtension() : null;
   const rawHtml = await createMarkdownParser(math).parse(body);
 
   // The filename is the title unless frontmatter — an explicit metadata block —

@@ -869,6 +869,15 @@ toast，人不在屏幕前就错过完成。现在成功同样留在右下角直
 
 **证据**：`pnpm verify` 全绿（vitest 1840 / 180 files、oxlint 0-0；index 435.37 kB，懒加载 `parser` 68.30 + `book` 37.31 kB）；`pnpm verify:rust` 全绿（1049 passed）；e2e 双引擎 62/62；`prettier --check .` 全绿。**M4 验收（2026-12-19）**：`cargo fmt --check` / `clippy --all-targets -- -D warnings` / `cargo test --lib` 1049 passed（18 ignored）；`prettier --check .` / `tsc --noEmit` / `oxlint .` / `vitest run --maxWorkers=2` 1840 passed / 180 files / `vite build --no-emptyOutDir`；e2e Markdown 相关 + 回归 19 spec 双引擎 146 passed（未跑全量 522 条）；真机独立 `FangceAcceptance` XCUITest 39/39（含 `.ctz` 2523 B / `.ctzx` 2805 B 往返、空库恢复 2 张图与标注、TTS、全库检索、本地 mock 端点 AI 摘要）；`dist/assets/index-*.js` 无 `marked` / `DOMPurify` / `buildHtmlBook`。
 
+### Markdown 数学公式增量 ✅（2026-12-19）
+
+按 `MARKDOWN_READEST_MIGRATION.md` §9.1 的预留接入点启用 `$…$` / `$$…$$` 数学公式：
+
+- **前端**：`features/markdown/math.ts` 动态加载 `katex@0.18.11` + `marked-katex-extension@5.1.13`（独立 `katex-*.js` chunk，MathML 输出、无 KaTeX 样式表/字体）；行内规则取 Readest 的 Pandoc 规则（价格 `$5 and $10` 保持文本），块规则沿用 `blockKatex`；`md.ts` 的 `enableMath` 默认开、正文无 `$` 不加载 KaTeX；`sanitize.ts` MathML 白名单放行 KaTeX 输出；`htmlBook.ts` 标题含公式时 TOC 标签取 TeX 源码；浏览器导入 `lib/local/markdown.ts` 用无 KaTeX 的 `lexerMathExtension()` 把公式以去空白 TeX 源码写入章节文本。
+- **后端**：`document/markdown.rs` 开启 comrak `math_dollars` + `math_dollars_block`，`Math` / `MathBlock` 输出 TeX 源码；共享语料新增 `e2e/fixtures/markdown-corpus/math.md/json`。
+- **验证**：`vitest run --maxWorkers=2` **1844 passed / 180 files**（含 MathML、复杂公式白名单、坏 TeX、标题公式）；Rust `fmt --check` / `clippy --all-targets -- -D warnings` / `cargo test --lib` **1050 passed / 18 ignored**（含 `markdown_keeps_math_source_in_plain_text`）；e2e `markdown-reading.spec.ts` 双引擎 **10 passed**（新数学用例断言 `math`/`annotation`/`display="block"`/渲染宽度 > 0/价格文本）；独立 `FangceAcceptance` XCUITest 真机 **7/7**（WKWebView 公式字形与排版、价格文本、目录 `标题 x^2`、全库检索 `\frac{a}{b}` 命中）；`prettier --check .`、`tsc --noEmit`、`oxlint .` 0-0、build 通过。Bundle：index 435.37 kB 不变，`book` 37.52 kB、`parser` 69.76 kB、新增独立 `katex-*.js` 259.10 kB（gzip 77.72 kB）。
+- 已知边界：跨行行内 `$a\nb$` 与段落中间跨行的 `$$…$$`，comrak 视作数学、前端保持字面量（Readest 行内规则不允许换行）；未做 KaTeX 样式/字体、自动编号/引用。
+
 ## 1. 路线图
 
 顺序与迭代要求 §14 一致（书库 → 元数据 → MCP → 插件 → Calibre → AI 工作流），但**每阶段内部按「先数据安全、再能力」排**。
@@ -1141,7 +1150,7 @@ NeoDB 是 dalibre 用的那个联邦书目库，中文覆盖真实存在，而�
 3. **bundle 收口：不动** —— index 500.18 kB，超红线 0.18 kB；lazy 拆法实测负收益，CI 无硬阈值。不放宽阈值，也不为 0.18 kB 改 bindings 生成机制。
 4. **Phase 4 / 6 其他余项：没有真实需求不做** —— 4.x 已交付（4.1 权限、4.2 脚本层、4.3 Provider trait、4.4 插件页、4.5 自定义来源）；6.x 已交付 6.1 标签建议、6.2 AI 补笔记与 A1–A4。余项只有第 3 层隔离、Provider 多态、任务层等，等触发条件出现再开。
 5. **（可选补充，不阻塞）** 桌面版设置页「导出书单 CSV」真机已销账（2026-11-17：2386 本 / 512 KB，落盘 Downloads）；真机往返已用示例库走通、EPUB 导入已实测；仍可评估 `document/pdf.rs::read_metadata` 对解析失败静默降级、让损坏 PDF 也能进书架这一既有行为。
-6. **Markdown 迁移 M0–M4 已完成（2026-12-19）** —— 见 §0；M4 最终验收通过（全量 Rust/前端门禁 + e2e 19 spec 146 passed + 真机独立 `FangceAcceptance` 39/39，含书档 `.ctz`/`.ctzx` 空库往返、全库检索、TTS、mock 端点 AI 摘要），记录见 `docs/development/MARKDOWN_READEST_MIGRATION.md`。
+6. **Markdown 迁移 M0–M4 与数学公式增量已完成（2026-12-19）** —— 见 §0；M4 最终验收通过（全量 Rust/前端门禁 + e2e 19 spec 146 passed + 真机独立 `FangceAcceptance` 39/39，含书档 `.ctz`/`.ctzx` 空库往返、全库检索、TTS、mock 端点 AI 摘要）；数学增量启用 KaTeX MathML（`katex-*.js` 独立 lazy chunk，comrak `math_dollars`/`math_dollars_block` + 共享语料 `math`）。记录见 `docs/development/MARKDOWN_READEST_MIGRATION.md`。
 
 **5.5 校验记录（2026-11-14）**：`cargo fmt --all --check` / `cargo clippy --all-targets -- -D warnings` / `cargo test --lib` **793 passed（14 ignored）**；`prettier --check .` / `tsc --noEmit` / `oxlint .`（464 文件 0 warning）/ `vite build --no-emptyOutDir`；全量 `vitest run --maxWorkers=2` **127 个测试文件、退出码 0**（最终统计行随会话切换没留存；vitest 有失败会非 0，所以「全过」有据，具体条数不虚报）；e2e `settings-rail` + `backup` + `smoke` 双引擎 **18 passed**。
 

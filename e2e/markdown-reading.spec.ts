@@ -216,3 +216,47 @@ test("Markdown local images fall back to alt text where the browser cannot resol
   ).toBe(false);
   expect(snap.images).toContainEqual({ src: "https://example.com/a.png", alt: "远程" });
 });
+
+/** MathML formulas inside the rendered section iframes. */
+function readMath() {
+  const view = document.querySelector("foliate-view");
+  const paginator = view?.shadowRoot?.querySelector("foliate-paginator");
+  const docs = Array.from(paginator?.shadowRoot?.querySelectorAll("iframe") ?? [])
+    .map((frame) => (frame as HTMLIFrameElement).contentDocument)
+    .filter((doc): doc is Document => doc !== null && doc.body !== null);
+  const maths = docs.flatMap((doc) => Array.from(doc.querySelectorAll("math")));
+  return {
+    text: docs.map((doc) => doc.body.textContent ?? "").join("\n"),
+    math: maths.map((el) => ({
+      annotation: el.querySelector("annotation")?.textContent ?? "",
+      display: el.getAttribute("display"),
+      width: el.getBoundingClientRect().width,
+    })),
+  };
+}
+
+test("Markdown math renders as MathML while prices stay text", async ({ page }) => {
+  const source =
+    "---\ntitle: 公式笔记\n---\n\n# 公式\n\n行内 $E = mc^2$ 与价格 $5 and $10。\n\n$$\n\\frac{a}{b} + \\sqrt{12}\n$$\n";
+  await page.goto("/");
+  await importMarkdown(page, {
+    name: "公式笔记.md",
+    mimeType: "text/markdown",
+    buffer: Buffer.from(source, "utf8"),
+  });
+  await openReader(page, /公式笔记/);
+
+  await expect
+    .poll(async () => (await page.evaluate(readMath)).math.length, { timeout: 15_000 })
+    .toBe(2);
+  const snap = await page.evaluate(readMath);
+  expect(snap.math.map((m) => m.annotation)).toEqual(["E = mc^2", "\\frac{a}{b} + \\sqrt{12}"]);
+  expect(snap.math[0]!.display).toBeNull();
+  expect(snap.math[1]!.display).toBe("block");
+  expect(
+    snap.math.every((m) => m.width > 0),
+    "MathML 公式要真正排出版面",
+  ).toBe(true);
+  expect(snap.text).toContain("价格 $5 and $10。");
+  expect(snap.text).not.toContain("$E = mc^2$");
+});

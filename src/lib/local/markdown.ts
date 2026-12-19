@@ -8,14 +8,16 @@
  * - chapters split on top-level `#` headings only; content before the first H1
  *   stays in the first chapter, heading-only chapters are dropped, and a
  *   document with no H1 is one chapter named by frontmatter or the file stem;
- * - paragraphs hold plain text: emphasis/links/code fold to their text, block
- *   quotes, list items, code lines (blank lines kept) and table rows (`a | b`)
- *   each become paragraphs, HTML blocks contribute their visible text;
+ * - paragraphs hold plain text: emphasis/links/code fold to their text, math
+ *   (`$…$` / `$$…$$`) contributes its trimmed TeX source, block quotes, list
+ *   items, code lines (blank lines kept) and table rows (`a | b`) each become
+ *   paragraphs, HTML blocks contribute their visible text;
  * - images never enter the paragraphs — only their references are collected;
  * - formatting styles are no longer produced: rendering lives in the foliate
  *   path (`src/features/markdown/`).
  */
 import type { ChapterContent } from "@/lib/bindings";
+import { lexerMathExtension } from "@/features/markdown/math";
 import { frontmatterToMetadata, parseFrontmatter } from "@/features/markdown/mdFrontmatter";
 import { createMarkdownParser } from "@/features/markdown/parser";
 import type { Token } from "marked";
@@ -153,6 +155,11 @@ function inlineText(tokens: Token[] | undefined, images: MarkdownImageRef[] | nu
         case "codespan":
           buffer.pushSegment(typeof t.text === "string" ? t.text : "");
           break;
+        case "inlineMath":
+          // Math joins the corpus as its TeX source (trimmed), matching comrak's
+          // `math_dollars` literal.
+          buffer.pushSegment(String(t.text ?? "").trim());
+          break;
         case "br":
           buffer.breakLine();
           break;
@@ -262,6 +269,11 @@ function walkBlocks(tokens: Token[] | undefined, writer: Writer, images: Markdow
         }
         break;
       }
+      case "blockKatex":
+        // Display math block: one paragraph, TeX source trimmed (comrak's
+        // `math_dollars_block` literal).
+        writer.paragraph(String(t.text ?? "").trim());
+        break;
       case "blockquote":
       case "list_item":
         walkBlocks(nested, writer, images);
@@ -328,7 +340,7 @@ export function extractMarkdown(source: string, fallbackTitle: string): Markdown
   const text = prepare(source);
   const { body, fields } = parseFrontmatter(text);
   const metadata = frontmatterToMetadata(fields);
-  const tokens = createMarkdownParser().lexer(body);
+  const tokens = createMarkdownParser(lexerMathExtension()).lexer(body);
   const writer = new Writer();
   const images: MarkdownImageRef[] = [];
   walkBlocks(tokens, writer, images);
@@ -340,7 +352,7 @@ export function parseMarkdown(source: string, fallbackTitle: string): ParsedMark
   const text = prepare(source);
   const { body, fields } = parseFrontmatter(text);
   const metadata = frontmatterToMetadata(fields);
-  const tokens = createMarkdownParser().lexer(body);
+  const tokens = createMarkdownParser(lexerMathExtension()).lexer(body);
   const writer = new Writer();
   const images: MarkdownImageRef[] = [];
   walkBlocks(tokens, writer, images);

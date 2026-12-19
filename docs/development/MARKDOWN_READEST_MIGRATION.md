@@ -1,7 +1,7 @@
 # 方册 · Markdown 迁移到 Readest 路线开发文档
 
-> 状态：M0–M4 已完成（M4 最终验收 2026-12-19 通过）
-> 日期：2026-12-18（决策定稿 2026-12-18；M3/M4 收口 2026-12-19）
+> 状态：M0–M4 已完成（M4 最终验收 2026-12-19 通过）；数学公式增量已启用（2026-12-19）
+> 日期：2026-12-18（决策定稿 2026-12-18；M3/M4 与数学增量 2026-12-19）
 > 代码基线：`3a57720`（M0 前置；M1 `56ce066`；M2/M3 `50b6ddb`；M4 见下方实施记录）
 > 参考实现：Readest `377459a`（2026-12-18）的 Markdown 阅读实现
 > 相关文档：`docs/development/IMPLEMENTATION_PLAN.md`、`THIRD-PARTY-NOTICES.md`
@@ -113,13 +113,13 @@
 
 ### 3.1 新增依赖（版本在实施时锁定并写入 lockfile）
 
-| 依赖                                           | 用途                        | 许可（以安装包 LICENSE 为准） | 备注                                                                                                               |
-| ---------------------------------------------- | --------------------------- | ----------------------------- | ------------------------------------------------------------------------------------------------------------------ |
-| `comrak`（Rust）                               | GFM Markdown → AST / 纯文本 | BSD-2-Clause                  | 开启 `strikethrough`、`table`、`tasklist`、`autolink`、`footnotes`、`tagfilter`；数学看版本是否支持 `math_dollars` |
-| `marked`（JS）                                 | Markdown → HTML             | MIT                           | GFM 模式                                                                                                           |
-| `marked-footnote`（JS）                        | `[^label]` 脚注             | MIT                           | 与 comrak footnotes 对齐                                                                                           |
-| `marked-katex-extension` + `katex`（JS，可选） | `$...$` / `$$...$$`         | MIT                           | 先作为可选阶段，避免 bundle 膨胀                                                                                   |
-| `dompurify`（JS）                              | HTML 白名单净化             | Apache-2.0 / MPL-2.0 双许可   | 需允许 MathML 标签/属性（启用数学时）                                                                              |
+| 依赖                                     | 用途                         | 许可（以安装包 LICENSE 为准） | 备注                                                                                                                                           |
+| ---------------------------------------- | ---------------------------- | ----------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------- |
+| `comrak`（Rust）                         | GFM Markdown → AST / 纯文本  | BSD-2-Clause                  | 开启 `strikethrough`、`table`、`tasklist`、`autolink`、`footnotes`（1.4.0 无 `tagfilter`）；数学增量开启 `math_dollars` + `math_dollars_block` |
+| `marked`（JS）                           | Markdown → HTML              | MIT                           | GFM 模式                                                                                                                                       |
+| `marked-footnote`（JS）                  | `[^label]` 脚注              | MIT                           | 与 comrak footnotes 对齐                                                                                                                       |
+| `marked-katex-extension` + `katex`（JS） | `$...$` / `$$...$$` → MathML | MIT                           | 已启用：`marked-katex-extension@5.1.13` + `katex@0.18.11`；`output: "mathml"`，无 KaTeX 样式表/字体；独立 lazy chunk                           |
+| `dompurify`（JS）                        | HTML 白名单净化              | Apache-2.0 / MPL-2.0 双许可   | 需允许 MathML 标签/属性（启用数学时）                                                                                                          |
 
 ### 3.2 Readest 代码借鉴
 
@@ -142,6 +142,7 @@
 
 - 现状 index 约 500.18 kB（既有红线 500 kB，CI 只报告不硬卡）。Markdown 渲染模块（marked、DOMPurify、htmlBook、KaTeX 若启用）必须 **lazy load**，随 `FoliateBookView`/Markdown 书首次打开按需加载，不能进 index。
 - 实施后记录 index 与新增 chunk 的体积；KaTeX 体积大，若启用则放进独立动态 chunk，或延后到「数学支持」阶段。
+- 数学增量后（2026-12-19）：index **435.37 kB**（gzip 125.48 kB）不变；`book-*.js` 37.52 kB（gzip 15.21 kB）、`parser-*.js` 69.76 kB（gzip 22.10 kB，含无 KaTeX 的 math tokenizer）、`katex-*.js` **259.10 kB**（gzip 77.72 kB，独立动态 chunk）。`index` / `book` / `parser` chunk 内无 KaTeX 渲染代码，只有 `loadMathExtension()` 里的动态 `import("katex")`；正文不含 `$` 的 Markdown 书不会加载 `katex-*.js`。
 
 ---
 
@@ -244,11 +245,12 @@ DELETE FROM chunks WHERE book_id IN (SELECT id FROM books WHERE format = 'markdo
 - CSP 已核对：`img-src` 包含 `blob:` 与 `data:`，`frame-src` 包含 `blob:`，与 Readest 的 blob URL 方案兼容。
 - 性能：同一本书的图片解析结果做内存缓存（按 `src`）；`unload()` 时 revoke 对应 blob URL。
 
-**数学（可选，默认延后）**
+**数学（已启用 2026-12-19）**
 
-- 若启用：`marked-katex-extension` + `katex`（`output: 'mathml'`，Readest 做法），`sanitize.ts` 放行 MathML；依赖放独立 lazy chunk。
-- 后端 comrak 纯文本保留 `$...$` 原文（若 comrak 版本支持 `math_dollars` 可开启对齐，否则接受显示/文本差异，写入对照测试豁免说明）。
-- 若不启用：`$...$` 作为普通文本显示，文档记录限制。
+- 渲染：`math.ts` 的 `loadMathExtension()` 动态加载 `katex` + `marked-katex-extension`（独立 `katex-*.js` chunk）；`output: "mathml"`、`throwOnError: false`，不引 KaTeX 样式表/字体（MathML 由 WebKit/Chromium 原生排版）。`$$` 块沿用 marked-katex-extension 的 `blockKatex`，行内 `$…$` / `$$…$$` 用 Readest 的 Pandoc 规则（`$5 and $10` 保持文本、CJK 紧邻可用、闭合 `$` 后不能紧跟数字）。`md.ts` 的 `enableMath` 默认开；正文不含 `$` 时不加载 KaTeX chunk；`enableMath: false` 保持字面量并关闭 MathML 白名单。
+- 净化：`sanitize.ts` 现有 MathML 标签/属性白名单放行 KaTeX 输出（`math` / `semantics` / `annotation` / `mfrac` / `mtable` … 与 `display` / `encoding` / `mathvariant` / `fence` / `columnalign` 等），`script` / `onclick` 仍被剥除。
+- 后端：comrak 开启 `math_dollars` + `math_dollars_block`；`NodeValue::Math` / `MathBlock` 的 TeX 源码去空白后进入纯文本语料（与前端 `inlineMath` / `blockKatex` token 的 `text.trim()` 对齐），共享语料新增 `math.md/json`。标题含公式时 TOC 标签与锚点取 TeX 源码（否则 `textContent` 会把渲染字形与 `annotation` 读两遍，如 `x2x^2`）。
+- 已知边界：跨行行内 `$a\nb$` 与段落中间跨行的 `$$…$$`，comrak 视为数学、前端按字面量显示（Readest 的行内规则不允许换行；共享语料不覆盖这两种写法）。
 
 ### 4.4 前端：接入 foliate 路径
 
@@ -379,6 +381,16 @@ DELETE FROM chunks WHERE book_id IN (SELECT id FROM books WHERE format = 'markdo
 > - **真机桌面验收**：新建独立验收数据目录与真实样张 `acceptance.md`（frontmatter、h1–h3、粗体/斜体/删除线/行内代码、引用、嵌套列表、表格、Python 代码块、相对图片 `img/rel.png` + 绝对路径图片 `/tmp/fangce-m4-abs/abs.png`、脚注、`$E = mc^2$`、内部锚点、外链、第二个 H1）。逐项通过：导入后书架卡与元数据正确；首屏 `/ 7 章`（h1–h6 嵌套目录），正文/表格/代码/脚注文本正确，数学保持 `$E = mc^2$` 原文，两张图片经 `book.markdown_image` 加载（AX 中「相对图片」241×160、「绝对图片」321×180）；目录跳到「第二章 归来」→ 第 7 / 7 章并跳回第一章；简繁转换显示「出發」并可还原「第一章 出发」；添加书签（取消本书签）；双击选词 → 记笔记「M4 验收笔记」→ 标注面板 1 条；退出重启恢复到「第二章 归来」且标注仍在。UI 导出书档 `迁移验收.ctz`（2523 B）与加密书档 `迁移验收.ctzx`（2805 B，密码 `m4-pass`）；删除两张源图片并把书库目录移走后，在空书库导入 `.ctz`：正文/表格/代码/2 张图片（AX）与标注均随书档恢复，进度 100% 直接落在「第二章 归来」；TTS 从当前位置起播（出现「暂停朗读」，真实 Edge TTS）；配置本地 mock OpenAI 兼容端点后「章节摘要 → 补齐」写入 2 章摘要并显示（共 2 章 · 2 章有摘要）；全库检索「下山比上山更费膝盖」命中并跳到「第 7 / 7 章 · 第二章 归来」；`.ctzx` 导入弹密码框，输入密码后正常打开。核对库内状态：`book_assets` 两条（`img/rel.png`、`external/<sha256(abs)>.png`），`books/<id>.assets/` 下两个 PNG 均在，`chapters_pending = 0`，`annotations = 1`，`chapter_summaries = 2`。日志与截图在 `/tmp/fangce-m4/`（`runner-log.txt`、`01`–`16-*.png`）。
 > - **口径说明**：AI 摘要用本地 mock SSE 端点验证链路（验收环境无真实模型 Key）；数学按 §9.1 未启用 KaTeX；「校对规则」入口在代码库中不存在（仅 `transformTarget` 管线单测，同 M1）；窗口边沿拖拽 resize 无辅助功能权限无法脚本化（同 M1）。
 
+### 数学公式增量 ✅ 2026-12-19
+
+- **依赖**：`katex@0.18.11` + `marked-katex-extension@5.1.13`（MIT，登记进 `THIRD-PARTY-NOTICES.md`）；`math.ts` 头部补 Readest `md.ts` 来源（行内规则与 MathML 选项）。
+- **前端**：`math.ts` 重写为三部分——`lexerMathExtension()`（无 KaTeX 的 tokenizer，浏览器导入用）、`loadMathExtension()`（动态 `import("katex")` + `import("marked-katex-extension")`，保留其 `blockKatex` 块规则、替换行内规则）、`INLINE_MATH` Pandoc 规则；`md.ts` 默认 `enableMath = true` 且正文无 `$` 不加载 KaTeX；`lib/local/markdown.ts` 用 `lexerMathExtension()` 并把 `inlineMath` / `blockKatex` 以去空白 TeX 源码写入章节文本；`htmlBook.ts` 标题含 `<math>` 时 TOC 标签与锚点取 `annotation` 的 TeX 源码。
+- **后端**：`document/markdown.rs` 开启 `math_dollars` + `math_dollars_block`；`Math` / `MathBlock` 输出去空白 TeX 源码（`walk_inline`、`walk_blocks`、脚注定义 `collect_plain_blocks`）。
+- **语料/测试**：共享语料新增 `e2e/fixtures/markdown-corpus/math.md/json`（行内/块级/价格/转义/空行/标题公式）；`md.test.ts` 覆盖 MathML 渲染、价格保持文本、`enableMath: false`、复杂公式（分式/根式/矩阵/重音/颜色/框）经白名单后 `annotation` 完整、坏 TeX 不拖垮整本书、标题公式 TOC；`plain.rs` 新增 `markdown_keeps_math_source_in_plain_text`；`e2e/markdown-reading.spec.ts` 新增「Markdown math renders as MathML while prices stay text」（双引擎，断言 `math` 数量、`annotation`、`display="block"`、宽度 > 0、价格文本保留）。
+- **验证**：`prettier --check .`、`tsc --noEmit`、`oxlint .`（0/0）、`vitest run --maxWorkers=2` **1844 passed / 180 files**、`vite build --no-emptyOutDir`；e2e `markdown-reading.spec.ts` 双引擎 **10 passed**（含新数学用例）；Rust `fmt --check`、`clippy --all-targets -- -D warnings`、`cargo test --lib` **1050 passed / 18 ignored**（新增 `markdown_keeps_math_source_in_plain_text`）。
+- **真机桌面验收（2026-12-19）**：用独立 `FangceAcceptance`（`dev.xlong.fangce.acceptance` + 独立数据目录，不碰真实书库）重建 app 后，XCUITest 导入 `math.md`（行内 `$E = mc^2$`、块级 `$$\frac{a}{b}+\sqrt{12}$$`、价格 `$5 and $10`、带公式的小标题），WKWebView 实测 **7/7 检查通过**：价格文本保持原样；行内公式的 AX 字形 `E = m c 2` 与块级公式的 `a b + 12` 均可见且 `E` 的字形宽 12 px（截图 `/tmp/fangce-m4/01-math-reader.png` 可见真正的分数/根号排版）；目录项显示「标题 x^2」（TeX 源码，不是 `x2x^2`）；全库检索 `\frac{a}{b}` 命中「数学验收」且片段含 `frac`，证明 comrak 的 TeX 源码真正进入章节语料。
+- **Bundle**：index 435.37 kB 不变；`book-*.js` 37.52 kB（+0.21）、`parser-*.js` 69.76 kB（+1.46，math tokenizer）、新增 `katex-*.js` 259.10 kB（gzip 77.72 kB，独立动态 chunk）。
+
 ---
 
 ## 6. 测试矩阵
@@ -421,7 +433,7 @@ DELETE FROM chunks WHERE book_id IN (SELECT id FROM books WHERE format = 'markdo
 
 ## 9. 已定稿决策（2026-12-18）
 
-1. **数学公式**：**第一版不启用 KaTeX**，延后为独立增量。`md.ts` 预留 `enableMath` 开关与动态 import 入口；启用时再放开 DOMPurify 的 MathML 白名单，并与 comrak 的 `math_dollars` 对齐。后端 comrak 纯文本保留 `$...$` 原文。
+1. **数学公式**：第一版不启用 KaTeX（原决策）；**2026-12-19 增量已启用**——`enableMath` 默认开，`math.ts` 动态加载 KaTeX（MathML 输出、独立 chunk），DOMPurify 放开 MathML 白名单，comrak 开启 `math_dollars` + `math_dollars_block` 且纯文本改存去空白的 TeX 源码（与前端抽取一致，见 §4.3 与数学增量记录）。
 2. **旧 Markdown 标注/书签**：**清理**。migration 40 删除 Markdown 书的 annotations 与 bookmarks，保留进度（全局 fraction 通用）。依据：决策时书库中 4 本 Markdown 书、0 条标注、0 个书签，清理无当前损失；不做文本重锚。若其他设备通过 WebDAV 同步过 Markdown 标注，实施前确认删除传播影响。
 3. **`ChapterMeta.sections`**：**M2 一并删除**。连同 `ChapterSection`、`sections_of`、`tocRows` 的章节小节展开与相关测试一起移除；foliate 的 `depth` 嵌套保留（供 EPUB/MOBI 等 foliate TOC）。
 4. **浏览器端图片**：**第一版维持 alt 文本**，不做 zip/目录打包。`loadImage` 返回 `null`，未解析的本地 `<img>` 替换为 alt/占位；zip/目录打包作为后续独立需求，届时复用同一 `loadImage` 接口。
