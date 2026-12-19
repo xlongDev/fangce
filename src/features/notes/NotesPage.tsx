@@ -230,7 +230,10 @@ export function NotesPage() {
     if (!target) return;
     const pane = scroller.getBoundingClientRect();
     const cover = target.getBoundingClientRect();
-    const margin = 12;
+    // Same visibility test the landing box uses: a cover flush with the pane's
+    // top edge is still on screen. A 12px inset here re-centred a list that had
+    // not changed at all, losing the offset the book was opened from.
+    const margin = 0;
     if (cover.top >= pane.top + margin && cover.bottom <= pane.bottom - margin) return;
     scroller.scrollTop += cover.top + cover.height / 2 - (pane.top + pane.height / 2);
   }, [handoffId, shown]);

@@ -75,6 +75,14 @@ test("a large greyscale plate stays published while its white callout follows ni
   await page.getByRole("button", { name: "夜间反色", exact: true }).click();
   await page.keyboard.press("Escape");
 
+  // A theme flip re-rasterises the page: `PdfPageView` clears
+  // `data-pdf-raster` until the re-inked bitmap lands. Sampling immediately
+  // reads the day canvas on a loaded runner, so wait for the paper itself to
+  // take the night axis before taking the rest of the samples.
+  await expect
+    .poll(async () => brightness(await readPixel(page, PAPER.fx, PAPER.fy)), { timeout: 15_000 })
+    .toBeLessThan(60);
+
   const plateNight = await readPixel(page, PLATE.fx, PLATE.fy);
   const collarNight = await readPixel(page, COLLAR.fx, COLLAR.fy);
   const figureNight = await readPixel(page, FIGURE.fx, FIGURE.fy);

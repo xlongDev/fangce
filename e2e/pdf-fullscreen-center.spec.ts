@@ -65,13 +65,23 @@ test("a fullscreen spread centres its letterboxing on both axes", async ({ page 
   }
 
   // Wait for the resize-driven relayout rather than guessing when the browser
-  // has finished entering fullscreen.
+  // has finished entering fullscreen. One centred read can be a frame of the
+  // transition: WebKit has been seen centred and then 62px off on the next
+  // sample, and once still drifting 4px after two agreeing reads. Require three
+  // consecutive readings to agree before treating the layout as settled.
+  let centredInARow = 0;
   await expect
     .poll(
-      async () =>
-        (await verticalGaps(page)).every(
-          (gap) => gap.top > 0 && gap.bottom > 0 && Math.abs(gap.top - gap.bottom) < 0.5,
-        ),
+      async () => {
+        const gaps = await verticalGaps(page);
+        const centred =
+          gaps.length === 2 &&
+          gaps.every(
+            (gap) => gap.top > 0 && gap.bottom > 0 && Math.abs(gap.top - gap.bottom) < 0.5,
+          );
+        centredInARow = centred ? centredInARow + 1 : 0;
+        return centredInARow >= 3;
+      },
       { timeout: 15_000 },
     )
     .toBe(true);

@@ -901,6 +901,20 @@ toast，人不在屏幕前就错过完成。现在成功同样留在右下角直
 
 **证据**：先写测试复现红：`a_file_that_is_not_a_pdf_fails_metadata_read_too` 与 `a_missing_pdf_reports_source_missing_from_the_shared_reader` 均失败（实际返回 `BookMetadata { title: "book"/"gone", page_count: None }`）；改完后 `cargo fmt --all --check` / `cargo clippy --all-targets -- -D warnings` / `cargo test --lib` **1053 passed / 18 ignored**，其中 `a_malformed_pdf_never_reaches_the_shelf` 断言导入结果是 `Failed` 且书架为空。README 中英与 `ARCHITECTURE.md` 同步说明「解析失败直接报错，不落 0 页空书」。
 
+### CI e2e 分片修复（2026-12-19）
+
+Push 后 `e2e (1/3)` 与 `e2e (3/3)` 红，`(2/3)` / Frontend / Rust / Deploy 全绿；同一分支上一笔 `c27dc40` 也已红在 `(3/3)`，所以不是 PDF 改动引入。Annotations 给出两条起点：
+
+- `reader-return.spec.ts` 的「封面回到滚出视野的书」：用例在 `cover.click()` **之前**记下 `scrollTop`，但 Playwright 点击前自己还会把卡片滚进视口，产品记的是真正打开那一刻的位置；CI 上差 **81 px**。改成先把封面在窗格里居中、点击**之后**再记录起点。
+- `pdf-night-archival-photo.spec.ts`：夜间切换会重新栅格化 canvas，用例在关闭设置面板后立刻读像素；慢一点的 WebKit runner 还没重画，纸面仍是白天值 **255**（期望 < 60）。改成先 poll 纸面亮度降下来，再取其余样本。
+
+继续复跑又暴露两处只在慢 runner / 并发下显形的时序：
+
+- 封面飞行落点在慢 runner 上可比最终封面顶边差 **5–10 px**。一度让有落点的飞行等「连续两帧不变」并撤掉 200ms 兜底，但桌面复验发现封面会停在笔记页原位等 ReaderHeader 入场结束，**肉眼可见卡住一会儿**——这是回归，已撤回。最终产品行为仍是**落点上报后下一帧起飞 + 200ms dissolve 兜底 + 2s 绝对兜底**，`useLandingBox` 注释一并还原。笔记页恢复位置的可见余量从 12px 改回 0，避免把已经贴边可见的封面重新居中。测试改为比较**同一条落点决策**里的 aim 与目标封面：observer 回调里 landing 属性与封面 rect 之间仍可能有布局抖动，故用 **16px** 容差（小于 36px 封面高度的一半，远小于到另一本书封面的距离）；滚动恢复轮询放宽到 15s——12 worker 下 WebKit 曾超过默认 5s。
+- `pdf-fullscreen-center.spec.ts`：WebKit 全屏切换中会先给一帧「居中」，随后再偏 **62 px**；即使已有两帧一致采样，也还见过后续 4px 沉降。改为连续三次采样都居中才断言，不改产品布局。
+
+**证据**：飞行相关单测 **14/14**；定向双引擎（均 `retries=0`）`reader-return` **144 passed**、`reader-return + notes` **128 passed**、`pdf-night-archival-photo` **8/8**、`pdf-fullscreen-center` **12/12**。本地按 CI 分片全量复跑：`1/3` **177 passed + 1 flaky**（`book-import` 的 IndexedDB 30s 超时，重试通过）、`2/3` **178 passed**、`3/3` **168 passed**，三个分片均退出 0。前端门禁 `prettier --check` / `tsc --noEmit` / `oxlint`（0 warning）与全量 `vitest run --maxWorkers=2` **180 files / 1846 tests passed**；产物用 `vite build --no-emptyOutDir` 重建。
+
 ## 1. 路线图
 
 顺序与迭代要求 §14 一致（书库 → 元数据 → MCP → 插件 → Calibre → AI 工作流），但**每阶段内部按「先数据安全、再能力」排**。
