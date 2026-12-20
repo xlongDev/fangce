@@ -180,6 +180,9 @@ export function ReaderChapterView({
   const searchMarkCss = searchMarkCustom
     ? washCss(searchMarkStyle, searchMarkColor, prose.darkSurface, accent)
     : null;
+  // 荧光笔 + 跟随主题色是唯一走 `.search-hit` 玻璃细带的情况。正文里给它更实
+  // 的底色（`.search-hit-body`），结果列表仍用原强度，书页上才找得到。
+  const searchThemeBand = searchMark && !searchMarkCustom;
   if (isPdf) {
     // One page per chapter, drawn by pdf.js: fixed layout, real fonts
     // and illustrations. Deliberately outside the multicol prose
@@ -446,7 +449,9 @@ export function ReaderChapterView({
               <mark
                 key={segment.key}
                 data-search-hit
-                className={searchMarkCss ? undefined : "search-hit"}
+                className={
+                  searchMarkCss ? undefined : cn("search-hit", searchThemeBand && "search-hit-body")
+                }
                 style={searchMarkCss ?? undefined}
               >
                 {segment.text}

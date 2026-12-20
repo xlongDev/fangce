@@ -50,7 +50,7 @@ export function parseWashHex(text: string): string | null {
 }
 
 /** The `--accent` values in `globals.css`, for callers with no live setting. */
-const FALLBACK_ACCENT = { dark: "#e9a13b", light: "#96591a" } as const;
+const FALLBACK_ACCENT = { dark: "#e9a13b", light: "#c98a2e" } as const;
 const SURFACE: Record<"dark" | "light", [number, number, number]> = {
   dark: [22, 25, 31],
   light: [251, 251, 253],
@@ -121,6 +121,21 @@ const OVERLAYER_OPACITY = 0.3;
  * reason.
  */
 const MARKER_ALPHA = { dark: 0.26, light: 0.36 } as const;
+
+/**
+ * Search hits on the theme ink, in 荧光笔 shape, carry more ink than the
+ * read-aloud wash — a word being looked for has to be found on the page. Only
+ * this one combination (highlight + `null`) is strengthened; every custom ink,
+ * every line shape, and the spoken wash keep their own strength. Shared so the
+ * foliate painter, the prose class and the PDF rule stay in step; the two CSS
+ * paths carry the same literal in `globals.css`.
+ */
+export const SEARCH_THEME_BAND_ALPHA = 0.45;
+
+/** The fixed ink every search hit shares, in both themes. Kept here beside
+ *  the band alpha so the foliate painter reads the same pair; the prose and
+ *  PDF paths carry the same literal as `--search-hit-rgb` in `globals.css`. */
+export const SEARCH_HIT_HEX = "#f9ab3a";
 
 /**
  * The ink a line is drawn in. Lines are drawn at full strength, the way an

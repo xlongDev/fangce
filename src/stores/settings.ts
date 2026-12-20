@@ -13,7 +13,7 @@ export type ShelfLayout = "grid" | "list";
 
 /** One hue, with a lighter step for night and a darker one for paper. */
 export const ACCENT_PRESETS = [
-  { id: "amber", label: "琥珀", dark: "#e9a13b", light: "#96591a" },
+  { id: "amber", label: "琥珀", dark: "#e9a13b", light: "#c98a2e" },
   { id: "jade", label: "青玉", dark: "#5cc28a", light: "#267a55" },
   { id: "lake", label: "湖蓝", dark: "#79aee0", light: "#2f648f" },
   { id: "coral", label: "朱砂", dark: "#ec856f", light: "#a64234" },

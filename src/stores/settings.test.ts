@@ -60,7 +60,7 @@ describe("useSettings", () => {
   it("keeps one accent for both themes, with a step for each preset", () => {
     expect(useSettings.getState().accent).toEqual(DEFAULT_SETTINGS.accent);
     expect(accentHex({ kind: "preset", id: "amber" }, "dark")).toBe("#e9a13b");
-    expect(accentHex({ kind: "preset", id: "amber" }, "light")).toBe("#96591a");
+    expect(accentHex({ kind: "preset", id: "amber" }, "light")).toBe("#c98a2e");
 
     useSettings.getState().setAccent({ kind: "custom", hex: "56A" });
     expect(useSettings.getState().accent).toEqual({ kind: "custom", hex: "#5566aa" });

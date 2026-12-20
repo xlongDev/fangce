@@ -21,7 +21,9 @@ const alphaOf = (rgba: string) => Number(rgba.slice(0, -1).split(", ")[3]);
 describe("the read-aloud wash", () => {
   it("falls back to the theme ink per surface, and lends it to a line", () => {
     expect(washInk(null, true)).toBe("#e9a13b");
-    expect(washInk(null, false)).toBe("#96591a");
+    // A line-style wash is nudged toward black for contrast on white paper;
+    // the accent itself stays #c98a2e everywhere else.
+    expect(washInk(null, false)).toBe("#976823");
     expect(washInk(MARKER, true)).toBe(MARKER);
     expect(washCss("underline", null, true).textDecorationColor).toBe(washInk(null, true));
   });

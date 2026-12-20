@@ -52,7 +52,7 @@ import {
 } from "@/features/reader/theme";
 import { SPEECH_GRANULARITIES, SPEECH_PLAYER_STYLES } from "@/features/reader/speech";
 import { ColorPicker } from "@/features/reader/ColorPicker";
-import { TTS_WASH_STYLES, parseWashHex, washInk } from "@/features/reader/ttsWash";
+import { TTS_WASH_STYLES, SEARCH_HIT_HEX, parseWashHex } from "@/features/reader/ttsWash";
 import { SPRING } from "@/lib/motion";
 
 /** The colour a first custom pick starts from — the palette's own green, so the
@@ -600,7 +600,7 @@ export function SettingsPanel({
                 </div>
                 <ColorField
                   value={settings.searchMarkColor}
-                  display={washInk(null, pageNight, accent)}
+                  display={SEARCH_HIT_HEX}
                   onChange={(hex) => update({ searchMarkColor: hex })}
                   onReset={() => update({ searchMarkColor: null })}
                 />
@@ -872,7 +872,7 @@ export function SettingsPanel({
         <Group label="高亮颜色">
           <ColorField
             value={wash}
-            display={washInk(null, pageNight, accent)}
+            display={accent}
             onChange={(hex) => update({ speechWashColor: hex })}
             onReset={() => update({ speechWashColor: null })}
           />

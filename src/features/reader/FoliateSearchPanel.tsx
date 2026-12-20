@@ -43,9 +43,21 @@ export function FoliateSearchPanel({
   // a slow earlier run from overwriting a newer result set.
   const generation = useRef(0);
   const search = useRef(onSearch);
+  const inputRef = useRef<HTMLInputElement>(null);
   useEffect(() => {
     search.current = onSearch;
   }, [onSearch]);
+
+  // The panel opens straight into typing: the query is this drawer's whole
+  // purpose, so the caret belongs in the field from the first frame. The
+  // short defer lets the drawer's slide-in start first. `preventScroll` is
+  // not cosmetic: the sheet is still translated off-screen at that moment,
+  // and a plain focus makes the reading viewport scroll the field into view
+  // — the whole panel flashes to the middle and back as it lands.
+  useEffect(() => {
+    const id = window.setTimeout(() => inputRef.current?.focus({ preventScroll: true }), 30);
+    return () => window.clearTimeout(id);
+  }, []);
 
   const trimmed = needle.trim();
   const settled = outcome !== null && outcome.query === trimmed;
@@ -90,6 +102,7 @@ export function FoliateSearchPanel({
             className="text-text-3 pointer-events-none absolute top-1/2 left-3 -translate-y-1/2"
           />
           <GlassInput
+            ref={inputRef}
             value={needle}
             onChange={(event) => setNeedle(event.target.value)}
             placeholder="搜索正文"
@@ -112,7 +125,7 @@ export function FoliateSearchPanel({
       <div className="min-h-0 flex-1 overflow-y-auto px-4 pb-4">
         {trimmed.length === 0 ? (
           <p className="text-text-3 text-[13px] leading-relaxed">
-            输入关键词，在整本书里查找。命中会在正文里高亮，点击结果直接跳到那一页。
+            输入关键词检索当前书籍，匹配内容将在正文中高亮显示；点击检索结果可定位至对应位置。
           </p>
         ) : pending ? (
           <p className="text-text-3 text-[13px]">正在检索…</p>
@@ -132,7 +145,7 @@ export function FoliateSearchPanel({
                   {hit.label !== "" && <p className="text-text-3 text-xs">{hit.label}</p>}
                   <p className="text-text-1 mt-1 text-[13px] leading-relaxed">
                     {hit.pre}
-                    <mark className="bg-accent-soft rounded-[2px] text-inherit">{hit.match}</mark>
+                    <mark className="search-hit">{hit.match}</mark>
                     {hit.post}
                   </p>
                 </button>

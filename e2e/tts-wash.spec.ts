@@ -72,13 +72,17 @@ test("the wash's shape and ink are the reader's, and they outlive the session", 
   await expect(shape).toHaveValue("highlight");
   await expect(page.getByRole("button", { name: "跟随主题色" })).toHaveCount(0);
 
+  // The field shows the accent itself, not a line-ink copy darkened for paper.
+  const theme = await page.evaluate(() => document.documentElement.dataset.theme);
+  const hex = page.getByLabel("高亮颜色十六进制值");
+  await expect(hex).toHaveValue(theme === "light" ? "#c98a2e" : "#e9a13b");
+
   // 快速颜色 leads with the palette the selection toolbar already shows.
   await page.getByRole("button", { name: "高亮颜色 #56aee2" }).click();
   await expect(page.getByRole("button", { name: "跟随主题色" })).toBeVisible();
 
   // And any hex the reader already has — off a design tool, off another app's
   // picker — not only the five in the row.
-  const hex = page.getByLabel("高亮颜色十六进制值");
   await hex.fill("#FF69B4");
   await hex.press("Enter");
   await expect(hex).toHaveValue("#ff69b4");

@@ -96,14 +96,16 @@ describe("the accent's own ink", () => {
 
   it("picks the ink by contrast, not by theme", () => {
     expect(inkOn("#e9a13b")).toBe("#17120a");
+    expect(inkOn("#c98a2e")).toBe("#17120a");
     expect(inkOn("#96591a")).toBe("#fff8ec");
     expect(inkOn("nope")).toBe("#17120a");
   });
 
   it("reads the glass ink on the composite, not on the raw accent", () => {
-    // Light amber wants light ink as a solid fill, but over the pale glass
-    // pane the 70% tint is light enough for the dark ink instead.
+    // The 70% tint over the pale glass pane is lighter than the solid accent,
+    // so the dark ink stays readable even where the raw fill would not take it.
     expect(inkOnGlass("#96591a", "light")).toBe("#17120a");
+    expect(inkOnGlass("#c98a2e", "light")).toBe("#17120a");
     expect(inkOnGlass("#e9a13b", "dark")).toBe("#17120a");
     expect(inkOnGlass("nope", "dark")).toBe("#17120a");
   });

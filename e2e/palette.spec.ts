@@ -320,3 +320,47 @@ test("a hit's term is visibly marked in the chapter it opens", async ({ page }) 
   expect(ink.outline, "the default 方框 outlines the glyphs").not.toBe("none");
   expect(ink.background, "no wash under the outline shape").toBe("rgba(0, 0, 0, 0)");
 });
+
+/**
+ * 荧光笔 + 跟随主题色 is the one search mark that gets more ink on the page:
+ * it has to be found. Only the body hit is strengthened; the result list's
+ * `.search-hit` keeps its thinner glass band, and a custom ink is untouched.
+ */
+test("主题色荧光笔的正文命中在深浅主题下都更实", async ({ page }) => {
+  await page.addInitScript(() => {
+    localStorage.setItem(
+      "fangce.reader",
+      JSON.stringify({
+        state: { searchMark: true, searchMarkStyle: "highlight", searchMarkColor: null },
+        version: 14,
+      }),
+    );
+  });
+  await page.goto("/?demo=1");
+  await expect(page.locator("[data-shelf-scroller]")).toBeVisible();
+  await page.evaluate(() =>
+    window.dispatchEvent(
+      new CustomEvent("fangce:navigate", {
+        detail: "/reader?book=demo-1&chapter=0&q=%E8%BA%AB%E4%BD%93&at=0",
+      }),
+    ),
+  );
+
+  const marks = page.locator("[data-reading-content] mark[data-search-hit]");
+  await expect(marks.first()).toBeVisible();
+
+  // The search hit has its own fixed amber, shared by both papers: the body
+  // band is 0.45 strong and the result list's glass band is 0.26, both #f9ab3a.
+  for (const theme of ["light", "dark"] as const) {
+    await page.evaluate(
+      (value) => document.documentElement.setAttribute("data-theme", value),
+      theme,
+    );
+    const background = await marks.first().evaluate((el) => getComputedStyle(el).backgroundColor);
+    expect(background, `theme ${theme}`).toBe("rgba(249, 171, 58, 0.45)");
+    const hitRgb = await page.evaluate(() =>
+      getComputedStyle(document.documentElement).getPropertyValue("--search-hit-rgb").trim(),
+    );
+    expect(hitRgb, `theme ${theme}`).toBe("249 171 58");
+  }
+});

@@ -82,6 +82,12 @@
    (surface-3 over app-bg ≈ #161922), not against app-bg alone.
      text-1 0.92 → ~14.0:1 · text-2 0.64 → ~7.7:1 · text-3 0.52 → ~5.1:1
    text-3 carries 12px meta copy, so it still has to clear AA 4.5:1. --------- */
+:root {
+  /* 搜索命中的专用色：与主题强调色解耦，深浅两套纸面都用它。用户指定的
+     固定琥珀色，只有搜索命中读它；按钮、焦点环、朗读高亮仍读 --accent。 */
+  --search-hit-rgb: 249 171 58;
+}
+
 :root,
 [data-theme="dark"] {
   --app-bg: #090b10;
@@ -184,8 +190,8 @@
 /* -- light ----------------------------------------------------------
    Same check against surface-3 over app-bg ≈ #fdfeff (L ≈ 0.83):
      text-1 0.90 → ~13:1 · text-2 0.70 → ~5.3:1 · text-3 0.62 → ~4.5:1
-   accent #96591a keeps white-on-accent label copy at ~5.4:1; the lighter
-   #a9671b it replaced only reached 3.9:1 and failed AA for button text. ---- */
+   accent #c98a2e keeps dark-on-accent label copy at ~6.4:1; the darker
+   #96591a it replaced forced white ink and read as brown on white paper. ---- */
 [data-theme="light"] {
   --app-bg: #d9dde7;
   /* 🔴 Elevation 1 has to be *brighter* than elevation 2 on light, not dimmer.
@@ -215,12 +221,12 @@
   --text-1: rgba(11, 13, 17, 0.9);
   --text-2: rgba(11, 13, 17, 0.7);
   --text-3: rgba(11, 13, 17, 0.62);
-  --accent-rgb: var(--accent-rgb-custom, 150 89 26);
+  --accent-rgb: var(--accent-rgb-custom, 201 138 46);
   --accent: rgb(var(--accent-rgb));
   --accent-soft: rgb(var(--accent-rgb) / 0.12);
   --accent-quiet: rgb(var(--accent-rgb) / 0.16);
   --accent-quiet-hover: rgb(var(--accent-rgb) / 0.24);
-  --on-accent: var(--on-accent-custom, #fff8ec);
+  --on-accent: var(--on-accent-custom, #17120a);
   /* The raw accent wants light ink here, but the primary's glass is tinted
      over a pale pane; its ink is measured on that composite instead. */
   --on-accent-glass: var(--on-accent-glass-custom, #17120a);
@@ -414,23 +420,59 @@ button {
   font-family: inherit;
 }
 
-/* A search hit — the same word in the results list and in the chapter it came
-   from. One device, not two: the earlier wash + solid underline + weight stack
-   read as a muddy block the eye snagged on rather than a marked run, so the
-   underline is gone and the wash sits between the too-faint `--accent-soft`
-   and the too-heavy 38%. `color: inherit` is deliberate: the list wants the
-   shell's ink, the chapter wants the reading paper's. */
+/* A search hit — a thin accent pane, not a colour block. The flat wash read as
+   a sticker pasted on the card; the same cues the panes use (a soft fill, a
+   top-left specular, four inset rims) make it read as a sliver of glass lying
+   on the text. No backdrop-filter: an inline mark wraps across lines, and a
+   blur on every fragment costs more than it shows — the sheen and rims carry
+   the material on their own. `box-decoration-break` keeps those rims on every
+   line of a wrapped hit instead of only the first one. */
 .search-hit {
-  background-color: color-mix(in srgb, var(--accent) 25%, transparent);
-  color: inherit;
-  font-weight: 600;
-  border-radius: 2px;
+  background-color: rgb(var(--search-hit-rgb) / 0.26);
+  background-image:
+    radial-gradient(120% 140% at 16% -12%, var(--glass-sheen) 0%, transparent 52%),
+    linear-gradient(148deg, var(--glass-sheen-soft) 0%, transparent 58%);
+  border-radius: 3px;
+  box-shadow:
+    inset 0 1px 0 var(--highlight),
+    inset 0 -1px 0 var(--glass-edge),
+    inset 1px 0 0 var(--glass-side),
+    inset -1px 0 0 var(--glass-side);
+  box-decoration-break: clone;
+  -webkit-box-decoration-break: clone;
+  color: rgb(var(--search-hit-rgb));
+  font-weight: 650;
+  padding: 0 2px;
 }
 
-/* In the chapter the ink must not change the measure: a bold word reflows the
-   line, and justified prose would jump as the matches are painted. */
+/* Reduced transparency is an honest tint, not a pane pretending to be one. */
+@media (prefers-reduced-transparency: reduce) {
+  .search-hit {
+    background-color: rgb(var(--search-hit-rgb) / 0.12);
+    background-image: none;
+    box-shadow: none;
+  }
+}
+[data-transparency="reduced"] .search-hit {
+  background-color: rgb(var(--search-hit-rgb) / 0.12);
+  background-image: none;
+  box-shadow: none;
+}
+
+/* In the chapter neither the ink nor the measure may change: a bold word
+   reflows the line, and justified prose would jump as the matches are painted;
+   the mark's side padding would do the same. The glass edges stay — they are
+   the one part that marks the hit without moving the text. */
 [data-reading-content] .search-hit {
+  color: inherit;
   font-weight: inherit;
+  padding: 0;
+}
+
+/* 荧光笔 + 跟随主题色的正文命中：书页上要找得到，所以底色比结果列表的细带
+   更实一点，但高光和四边玻璃边缘原样保留。自定义色和线形样式都不走这里。 */
+[data-reading-content] .search-hit.search-hit-body {
+  background-color: rgb(var(--search-hit-rgb) / 0.45);
 }
 
 /* The notes page keeps a row's actions quiet until that row is the one under
@@ -753,6 +795,22 @@ button {
   backdrop-filter: none !important;
   -webkit-backdrop-filter: none !important;
   color: var(--on-accent) !important;
+}
+
+/* The travelling segment is the pane that carries `glass-accent-liquid`, but
+   its label is a sibling and cannot inherit the material's ink. Mirror both
+   states here: composite ink over the glass, raw ink over the solid that the
+   transparency opt-out turns it into. */
+.segment-ink {
+  color: var(--on-accent-glass);
+}
+@media (prefers-reduced-transparency: reduce) {
+  .segment-ink {
+    color: var(--on-accent);
+  }
+}
+[data-transparency="reduced"] .segment-ink {
+  color: var(--on-accent);
 }
 
 /* The quiet accent: the shelf's import entry is a toolbar action, not a
@@ -1527,11 +1585,12 @@ input[type="range"].range-hue::-moz-range-thumb {
   background-color: var(--accent-soft);
 }
 
-/* Search hits on a PDF page: the same 25% accent wash the results list and
-   the prose body paint with. A custom ink gets its own dynamic rule — see
-   `pdfTextSelection.ts::ensureSearchRule`. */
+/* Search hits on a PDF page. The theme ink rides this static rule; a custom
+   ink gets its own dynamic rule from `pdfTextSelection.ts::ensureSearchRule`
+   and keeps the ordinary 25% wash. Only the theme's 荧光笔 is strengthened,
+   matching the prose body's `.search-hit-body`. */
 ::highlight(pdf-search) {
-  background-color: color-mix(in srgb, var(--accent) 25%, transparent);
+  background-color: rgb(var(--search-hit-rgb) / 0.45);
 }
 
 /* The read-aloud wash. Its rule is built at runtime from the reader's own

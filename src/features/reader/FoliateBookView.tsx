@@ -27,7 +27,7 @@ import { resolveNextChapterSection } from "./foliateChapters";
 import { DEFAULT_MARGIN_X } from "@/stores/reader";
 import { SPEECH_UNIT_MAX_CHARS, speechUnits, unitsFromOffset } from "./speech";
 import type { SpeechUnit, Span } from "./speech";
-import { foliateWash } from "./ttsWash";
+import { foliateWash, SEARCH_HIT_HEX, SEARCH_THEME_BAND_ALPHA } from "./ttsWash";
 import type { TtsWashStyle } from "./ttsWash";
 import { applyNightBackgrounds, buildStyleSheet, verticalQuotes } from "./foliateStyle";
 import { openExternal } from "./external";
@@ -1417,12 +1417,20 @@ const FoliateBookView = forwardRef<FoliateHandle, Props>(function FoliateBookVie
    * book again.
    */
   const searchMarkPainter = useCallback<FoliateOverlayerDraw>((rects, options) => {
-    const wash = foliateWash(
-      searchMarkStyleRef.current,
-      searchMarkColorRef.current,
-      styleRef.current.dark,
-      ttsAccentRef.current,
-    );
+    const markStyle = searchMarkStyleRef.current;
+    const color = searchMarkColorRef.current;
+    // 主题色荧光笔：朗读高亮留在原来的淡色带，搜索命中要能在书页上找到。
+    // vendor 的 highlight 组固定乘 0.3，这里覆盖为 1 让 0.45 真正落地；
+    // 自定义色和其它形状照旧走 foliateWash，不被动过。
+    if (markStyle === "highlight" && color === null) {
+      const group = SEARCH_PAINTERS.highlight(rects, {
+        ...options,
+        color: inkWash(SEARCH_HIT_HEX, SEARCH_THEME_BAND_ALPHA),
+      });
+      group.style.opacity = "1";
+      return group;
+    }
+    const wash = foliateWash(markStyle, color, styleRef.current.dark, ttsAccentRef.current);
     return SEARCH_PAINTERS[wash.draw](rects, { ...options, color: wash.color });
   }, []);
 
