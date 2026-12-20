@@ -13,6 +13,9 @@ import { expect, test, type Locator } from "@playwright/test";
  *
  * `?demo=1` supplies the sample books, so this runs without the Tauri backend.
  */
+/** The design reference is 18px on a 138px cover, not the rendered grid column. */
+const REFERENCE_RATIO = 18 / 138;
+
 const size = (cover: Locator) =>
   cover.evaluate((el) => {
     const box = el.getBoundingClientRect();
@@ -31,8 +34,11 @@ test("every cover keeps the shelf tile's corner ratio", async ({ page }) => {
   await expect(shelf).toBeVisible();
 
   const tile = await size(page.locator("[data-book-cover]").first());
-  const ratio = tile.radius / tile.w;
-  expect(ratio, "the tile is the reference, 18px on a 138px cover").toBeCloseTo(0.13, 2);
+  // The corner is the fixed token (--radius-md = 18px); the grid column width
+  // moves with the viewport, so comparing the smaller covers to *this* tile's
+  // measured width would make the contract fail whenever auto-fill picks a
+  // different column count. They are cornered to the same design ratio.
+  expect(tile.radius, "the tile's corner comes from --radius-md").toBe(18);
 
   // The 续读 card's cover: the other origin a flight can start from. It carries
   // no `data-book-cover` (a name match would land on it before the grid tile),
@@ -40,8 +46,8 @@ test("every cover keeps the shelf tile's corner ratio", async ({ page }) => {
   const carriedCover = shelf.locator("button").first().locator("img").first().locator("xpath=..");
   const carried = await size(carriedCover);
   expect(
-    Math.abs(carried.radius / carried.w - ratio),
-    `the 续读 cover is cornered to ${carried.radius} on ${Math.round(carried.w)} (tile ratio ${ratio.toFixed(3)})`,
+    Math.abs(carried.radius / carried.w - REFERENCE_RATIO),
+    `the 续读 cover is cornered to ${carried.radius} on ${Math.round(carried.w)} (reference ${REFERENCE_RATIO.toFixed(3)})`,
   ).toBeLessThan(0.01);
 
   await page.locator("[data-book-cover]").first().click();
@@ -60,8 +66,8 @@ test("every cover keeps the shelf tile's corner ratio", async ({ page }) => {
     "under half the width: past that the CSS clamp is drawing the corner, not us",
   ).toBeLessThan(thumb.w / 2);
   expect(
-    Math.abs(thumb.radius / thumb.w - ratio),
-    `the header thumbnail is cornered to ${thumb.radius} on ${Math.round(thumb.w)} (tile ratio ${ratio.toFixed(3)})`,
+    Math.abs(thumb.radius / thumb.w - REFERENCE_RATIO),
+    `the header thumbnail is cornered to ${thumb.radius} on ${Math.round(thumb.w)} (reference ${REFERENCE_RATIO.toFixed(3)})`,
   ).toBeLessThan(0.01);
 
   // And the 续读 card still opens the book. It is the only way in that goes

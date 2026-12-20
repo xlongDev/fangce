@@ -1136,14 +1136,18 @@ export const commands = {
    *  `max_chapter` is inclusive: the reader is usually *in* that chapter. When
    *  it is `None` the search spans every chapter — the library-wide panel must
    *  say so, because there is no reader position to be spoiler-safe about.
+   *  `book_ids` narrows the library-wide search to the scope the reader chose;
+   *  an explicit empty list means "no books", not "every book".
    */
   ragSearch: (
     query: string,
     bookId: string | null,
+    bookIds: string[] | null,
     maxChapter: number | null,
     limit: number | null,
     options?: InvokeOptions,
-  ) => __TAURI_INVOKE<RagHit[]>("rag_search", { query, bookId, maxChapter, limit }, options),
+  ) =>
+    __TAURI_INVOKE<RagHit[]>("rag_search", { query, bookId, bookIds, maxChapter, limit }, options),
   /**  `rag.indexBook` — rebuilds the embedding index for one book. */
   ragIndexBook: (bookId: string, options?: InvokeOptions) =>
     __TAURI_INVOKE<number>("rag_index_book", { bookId }, options),

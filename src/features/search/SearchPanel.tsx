@@ -20,7 +20,7 @@ import type { RagHit, SearchHit } from "@/types/ipc";
 type SearchMode = "fulltext" | "semantic";
 
 /** Which part of the shelf a full-text query scans. */
-type SearchScope = "all" | "favorites" | "recent";
+export type SearchScope = "all" | "favorites" | "recent";
 
 const SCOPES: { value: SearchScope; label: string }[] = [
   { value: "all", label: "全部" },
@@ -34,6 +34,9 @@ const SCOPES: { value: SearchScope; label: string }[] = [
  *  it would replace its transition-property and kill the press scale. */
 const SEGMENT_CLASS =
   "press focus-visible:focus-ring relative rounded-full px-2.5 py-1 text-[11.5px]";
+
+/** Stable empty controlled value, so a null prop does not churn the scope memo. */
+const NO_TAGS: string[] = [];
 
 /** The list's scroll offset, kept across the trip into a book so the flight
  *  home lands where the cover actually took off. */
@@ -169,6 +172,13 @@ interface SearchPanelProps {
    *  reader paints its hit markers live off the query, and the panel owns the
    *  field's state — the page would otherwise never see a keystroke. */
   onNeedleChange?: (needle: string) => void;
+  /** Optional controlled range. The search page keeps it in the URL so a trip
+   *  into a book and back does not silently widen the search. */
+  scope?: SearchScope;
+  onScopeChange?: (scope: SearchScope) => void;
+  /** Controlled tag ids; an empty array means 全部标签 (OR within this set). */
+  selectedTagIds?: string[] | null;
+  onTagsChange?: (ids: string[]) => void;
 }
 
 /** Query history, most recent first. Local on purpose: a reading history is
@@ -217,6 +227,10 @@ export function SearchPanel({
   focusOnMount = false,
   selectFirst = false,
   onNeedleChange,
+  scope: scopeProp,
+  onScopeChange,
+  selectedTagIds: tagIdsProp,
+  onTagsChange,
 }: SearchPanelProps) {
   const [needle, setNeedle] = useState(initialQuery);
   const [history, setHistory] = useState<string[]>(readHistory);
@@ -225,8 +239,12 @@ export function SearchPanel({
   /** Semantic mode submits on Enter — one embedding round-trip, not one per key. */
   const [mode, setMode] = useState<SearchMode>("fulltext");
   const [submitted, setSubmitted] = useState("");
-  const [scope, setScope] = useState<SearchScope>("all");
-  const [selectedTagId, setSelectedTagId] = useState<string | null>(null);
+  const [localScope, setLocalScope] = useState<SearchScope>("all");
+  const [localTagIds, setLocalTagIds] = useState<string[]>([]);
+  // `undefined` means uncontrolled; `[]` is a real, controlled value. Using
+  // `??` here would turn 「全部标签」 back into the last local selection.
+  const scope = scopeProp !== undefined ? scopeProp : localScope;
+  const tagIds = tagIdsProp !== undefined ? (tagIdsProp ?? NO_TAGS) : localTagIds;
   const m = useMotion();
   const listRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
@@ -236,34 +254,41 @@ export function SearchPanel({
   // page — the reader's own panel is already inside one book.
   const books = useBooks({ filter: "all" });
   const tags = useTags();
-  const selectedTag = useMemo(
-    () => tags.data?.find((tag) => tag.id === selectedTagId) ?? null,
-    [tags.data, selectedTagId],
+  const selectedTags = useMemo(
+    () => tags.data?.filter((tag) => tagIds.includes(tag.id)) ?? [],
+    [tags.data, tagIds],
   );
+  const chooseScope = (next: SearchScope) => {
+    if (scopeProp === undefined) setLocalScope(next);
+    onScopeChange?.(next);
+    setActive(-1);
+  };
+  const chooseTags = (next: string[]) => {
+    if (tagIdsProp === undefined) setLocalTagIds(next);
+    onTagsChange?.(next);
+    setActive(-1);
+  };
   const scopeIds = useMemo(() => {
     if (bookId !== null || !books.data) return null;
-    const wanted = selectedTag?.name.toLocaleLowerCase();
+    const wanted = new Set(selectedTags.map((tag) => tag.name.toLocaleLowerCase()));
     const ids = books.data
       .filter((book) => {
         if (scope === "favorites" && !book.favorite) return false;
         if (scope === "recent" && book.lastReadAt == null) return false;
-        return (
-          wanted === undefined || book.tags.some((name) => name.toLocaleLowerCase() === wanted)
-        );
+        return wanted.size === 0 || book.tags.some((name) => wanted.has(name.toLocaleLowerCase()));
       })
       .map((book) => book.id);
     // An unfiltered library keeps the `null` fast path. A narrowed range with
     // no books must stay empty — falling back to the whole library would be
     // the opposite of what the reader asked for.
-    if (scope === "all" && !selectedTag) return null;
+    if (scope === "all" && wanted.size === 0) return null;
     return ids;
-  }, [bookId, scope, books.data, selectedTag]);
-  const noScopedBooks = fulltext && scopeIds !== null && scopeIds.length === 0;
+  }, [bookId, scope, books.data, selectedTags]);
+  const noScopedBooks = scopeIds !== null && scopeIds.length === 0;
   // A narrowing chosen before the shelf arrives must not run one whole-library
   // scan in the meantime: that is the very thing the narrowing is there to
   // avoid.
-  const waitingForScope =
-    bookId === null && (scope !== "all" || selectedTag !== null) && !books.data;
+  const waitingForScope = bookId === null && (scope !== "all" || tagIds.length > 0) && !books.data;
   // Covers for the result rows, from the same shelf cache the scope uses — no
   // extra read. A book without a cover gets the placeholder the shelf uses.
   const covers = useMemo(() => {
@@ -272,11 +297,24 @@ export function SearchPanel({
     return map;
   }, [books.data]);
   const query = useSearch(needle, bookId, scopeIds, fulltext && !noScopedBooks && !waitingForScope);
-  const semantic = useSemanticSearch(submitted, bookId, maxChapter ?? null);
+  const semantic = useSemanticSearch(
+    submitted,
+    bookId,
+    maxChapter ?? null,
+    scopeIds,
+    !fulltext && !noScopedBooks && !waitingForScope,
+  );
   const trimmed = needle.trim();
   const scopeLabel =
     scope === "all" ? "全部" : (SCOPES.find((item) => item.value === scope)?.label ?? "全部");
-  const searchScopeLabel = selectedTag ? `${scopeLabel} · ${selectedTag.name}` : scopeLabel;
+  const firstName = selectedTags[0]?.name ?? "";
+  const tagLabel =
+    selectedTags.length === 0
+      ? ""
+      : selectedTags.length === 1
+        ? firstName
+        : `${firstName} 等 ${selectedTags.length} 个`;
+  const searchScopeLabel = tagLabel ? `${scopeLabel} · ${tagLabel}` : scopeLabel;
 
   // The opening seed is a needle too: a drawer that opens with one must have
   // its markers painted before the first keystroke. Mount-only on purpose —
@@ -498,7 +536,7 @@ export function SearchPanel({
                 : `仅到第 ${maxChapter + 1} 章`}
             </p>
           )}
-          {fulltext && bookId === null && (
+          {bookId === null && (
             <div className="ml-auto flex shrink-0 items-center gap-1.5">
               <fieldset
                 className="glass m-0 flex gap-0.5 rounded-full border-0 p-0.5"
@@ -509,10 +547,7 @@ export function SearchPanel({
                     key={value}
                     type="button"
                     aria-pressed={scope === value}
-                    onClick={() => {
-                      setScope(value);
-                      setActive(-1);
-                    }}
+                    onClick={() => chooseScope(value)}
                     className={cn(
                       SEGMENT_CLASS,
                       scope !== value && "text-text-3 hover:text-text-2",
@@ -533,14 +568,7 @@ export function SearchPanel({
                   </button>
                 ))}
               </fieldset>
-              <TagPicker
-                tags={tags.data ?? []}
-                value={selectedTagId}
-                onChange={(id) => {
-                  setSelectedTagId(id);
-                  setActive(-1);
-                }}
-              />
+              <TagPicker tags={tags.data ?? []} values={tagIds} onChange={chooseTags} />
             </div>
           )}
         </div>
@@ -592,12 +620,12 @@ export function SearchPanel({
               </div>
             )}
           </div>
-        ) : !fulltext && submitted.trim() === "" ? (
-          <p className="text-text-3 text-[13px] leading-relaxed">按回车开始语义检索。</p>
         ) : noScopedBooks ? (
           <p className="text-text-3 text-[13px] leading-relaxed">
             当前范围（{searchScopeLabel}）里没有书籍，换一个标签或范围试试。
           </p>
+        ) : !fulltext && submitted.trim() === "" ? (
+          <p className="text-text-3 text-[13px] leading-relaxed">按回车开始语义检索。</p>
         ) : (fulltext ? query : semantic).isPending ? (
           // Same shape as a hit, so the list does not jump when it lands.
           // A library-wide scan can take seconds on a large shelf — say what

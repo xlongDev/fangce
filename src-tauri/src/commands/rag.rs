@@ -72,15 +72,21 @@ pub fn rag_status(state: State<'_, AppState>, book_id: String) -> AppResult<RagS
 /// `max_chapter` is inclusive: the reader is usually *in* that chapter. When
 /// it is `None` the search spans every chapter — the library-wide panel must
 /// say so, because there is no reader position to be spoiler-safe about.
+/// `book_ids` narrows the library-wide search to the scope the reader chose;
+/// an explicit empty list means "no books", not "every book".
 #[tauri::command]
 #[specta::specta]
 pub async fn rag_search(
     state: State<'_, AppState>,
     query: String,
     book_id: Option<String>,
+    book_ids: Option<Vec<String>>,
     max_chapter: Option<usize>,
     limit: Option<usize>,
 ) -> AppResult<Vec<RagHit>> {
+    if book_ids.as_ref().is_some_and(|ids| ids.is_empty()) {
+        return Ok(Vec::new());
+    }
     let query = query.trim();
     if query.is_empty() {
         return Err(AppError::InvalidArgument("请输入搜索内容".into()));
@@ -97,6 +103,7 @@ pub async fn rag_search(
         &config,
         query,
         book_id.as_deref(),
+        book_ids.as_deref(),
         max_chapter,
         top_k,
     )

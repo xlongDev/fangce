@@ -6,6 +6,7 @@ import { SearchPanel } from "./SearchPanel";
 import { useBookHandoff } from "@/stores/book-handoff";
 
 const searchCalls: (string[] | null)[] = [];
+const ragCalls: (string[] | null)[] = [];
 let searchData: unknown[] = [];
 let booksData: Record<string, unknown>[] = [];
 
@@ -47,19 +48,22 @@ vi.mock("@/hooks/useTags", () => ({
 }));
 
 vi.mock("@/hooks/useRag", () => ({
-  useSemanticSearch: () => ({
-    data: [],
-    isPending: false,
-    isError: false,
-    error: null,
-    refetch: vi.fn(),
-  }),
+  useSemanticSearch: (
+    _search: string,
+    _bookId: string | null,
+    _maxChapter: number | null,
+    bookIds: string[] | null,
+  ) => {
+    ragCalls.push(bookIds);
+    return { data: [], isPending: false, isError: false, error: null, refetch: vi.fn() };
+  },
 }));
 
 beforeEach(() => {
   defaultBooks();
   searchData = [];
   searchCalls.length = 0;
+  ragCalls.length = 0;
 });
 
 describe("SearchPanel 结果展示", () => {
@@ -157,7 +161,7 @@ describe("SearchPanel 检索范围", () => {
     ).not.toBeNull();
   });
 
-  it("选标签后只把带该标签的书传给检索，并与收藏范围取交集", async () => {
+  it("多个标签取并集，再与收藏范围取交集", async () => {
     const user = userEvent.setup();
     render(<SearchPanel onPick={vi.fn()} onPickRag={vi.fn()} />);
 
@@ -165,13 +169,28 @@ describe("SearchPanel 检索范围", () => {
     await user.click(screen.getByRole("button", { name: /科幻2/ }));
     expect(searchCalls.at(-1)).toEqual(["a", "b"]);
 
+    // The panel stays open: selecting the second label is the whole point.
+    await user.click(screen.getByRole("button", { name: /历史2/ }));
+    expect(searchCalls.at(-1)).toEqual(["a", "b", "c"]);
+    expect(screen.getByRole("button", { name: "检索标签" }).textContent).toContain("标签 · 2");
+
     await user.click(screen.getByRole("button", { name: "收藏" }));
     expect(searchCalls.at(-1)).toEqual(["a"]);
 
-    // 「全部标签」 clears the tag without resetting 收藏.
+    // 「全部标签」 clears the tags without resetting 收藏.
     await user.click(screen.getByRole("button", { name: "检索标签" }));
     await user.click(screen.getByRole("button", { name: "全部标签" }));
     expect(searchCalls.at(-1)).toEqual(["a"]);
+  });
+
+  it("语义模式复用同一标签范围", async () => {
+    const user = userEvent.setup();
+    render(<SearchPanel onPick={vi.fn()} onPickRag={vi.fn()} />);
+
+    await user.click(screen.getByRole("button", { name: "检索标签" }));
+    await user.click(screen.getByRole("button", { name: /科幻2/ }));
+    await user.click(screen.getByRole("button", { name: "语义" }));
+    expect(ragCalls.at(-1)).toEqual(["a", "b"]);
   });
 
   it("标签搜索按拼音首字母找到标签", async () => {
@@ -197,7 +216,47 @@ describe("SearchPanel 检索范围", () => {
     expect(screen.getByText(/当前范围（收藏）里没有书籍/)).toBeTruthy();
   });
 
-  it("标签选择器只在库级全文模式出现", async () => {
+  it("外部控制范围时只回调，不自己改选中态", async () => {
+    const user = userEvent.setup();
+    const onScopeChange = vi.fn();
+    const onTagsChange = vi.fn();
+    const panel = render(
+      <SearchPanel
+        scope="favorites"
+        selectedTagIds={["t1"]}
+        onScopeChange={onScopeChange}
+        onTagsChange={onTagsChange}
+        onPick={vi.fn()}
+        onPickRag={vi.fn()}
+      />,
+    );
+    expect(screen.getByRole("button", { name: "收藏" }).getAttribute("aria-pressed")).toBe("true");
+    expect(screen.getByRole("button", { name: "检索标签" }).textContent).toContain("科幻");
+
+    await user.click(screen.getByRole("button", { name: "全部" }));
+    expect(onScopeChange).toHaveBeenCalledWith("all");
+    expect(screen.getByRole("button", { name: "收藏" }).getAttribute("aria-pressed")).toBe("true");
+
+    await user.click(screen.getByRole("button", { name: "检索标签" }));
+    await user.click(screen.getByRole("button", { name: /历史2/ }));
+    expect(onTagsChange).toHaveBeenCalledWith(["t1", "t2"]);
+    expect(screen.getByRole("button", { name: "检索标签" }).textContent).toContain("科幻");
+
+    panel.rerender(
+      <SearchPanel
+        scope="all"
+        selectedTagIds={[]}
+        onScopeChange={onScopeChange}
+        onTagsChange={onTagsChange}
+        onPick={vi.fn()}
+        onPickRag={vi.fn()}
+      />,
+    );
+    expect(screen.getByRole("button", { name: "全部" }).getAttribute("aria-pressed")).toBe("true");
+    expect(screen.getByRole("button", { name: "检索标签" }).textContent).not.toContain("科幻");
+  });
+
+  it("标签选择器只在库级面板出现，全文和语义共用", async () => {
     const user = userEvent.setup();
     const inBook = render(<SearchPanel bookId="b1" onPick={vi.fn()} onPickRag={vi.fn()} />);
     expect(screen.queryByRole("button", { name: "检索标签" })).toBeNull();
@@ -206,7 +265,7 @@ describe("SearchPanel 检索范围", () => {
     const library = render(<SearchPanel onPick={vi.fn()} onPickRag={vi.fn()} />);
     expect(screen.getByRole("button", { name: "检索标签" })).toBeTruthy();
     await user.click(screen.getByRole("button", { name: "语义" }));
-    expect(screen.queryByRole("button", { name: "检索标签" })).toBeNull();
+    expect(screen.getByRole("button", { name: "检索标签" })).toBeTruthy();
     library.unmount();
   });
 });

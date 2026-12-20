@@ -20,21 +20,21 @@ import { markTagPicker } from "./tagPickerState";
 type TagOption = { id: string | null; name: string; count: number | null };
 
 /**
- * One label, searched the same way the tag shelf searches them.
+ * Several labels, searched the same way the tag shelf searches them.
  *
  * The trigger stays the size of the range segments it sits beside; the list
- * only exists while open. Single-select on purpose: 「科幻 or 历史」 and
- * 「科幻 and 历史」 are two different questions, and asking which one was
- * meant costs more than the second click this saves.
+ * only exists while open. V1 is OR-only: 「科幻 or 历史」 is the question a
+ * reader asks when they tag a book with both. AND needs a second choice in the
+ * UI and a second meaning in the URL, which is not worth it yet.
  */
 export function TagPicker({
   tags,
-  value,
+  values,
   onChange,
 }: {
   tags: TagSummary[];
-  value: string | null;
-  onChange: (id: string | null) => void;
+  values: string[];
+  onChange: (ids: string[]) => void;
 }) {
   const m = useMotion();
   const [open, setOpen] = useState(false);
@@ -46,7 +46,13 @@ export function TagPicker({
   const optionRefs = useRef<(HTMLButtonElement | null)[]>([]);
   const listId = useId();
 
-  const selected = tags.find((tag) => tag.id === value) ?? null;
+  const selected = tags.filter((tag) => values.includes(tag.id));
+  const triggerLabel =
+    selected.length === 0
+      ? "标签"
+      : selected.length === 1
+        ? (selected[0]?.name ?? "标签")
+        : `标签 · ${selected.length}`;
   const rows = useMemo<TagOption[]>(
     () => [{ id: null, name: "全部标签", count: null }, ...searchTags(tags, query)],
     [tags, query],
@@ -88,10 +94,14 @@ export function TagPicker({
     inputRef.current?.focus();
   }, [open]);
 
-  const choose = (id: string | null) => {
-    onChange(id);
-    close();
-    triggerRef.current?.focus();
+  // Selecting a label is a tick, not a dismissal: the second label is why
+  // multi-select exists. The footer says when the reader is done.
+  const toggle = (id: string | null) => {
+    if (id === null) {
+      onChange([]);
+      return;
+    }
+    onChange(values.includes(id) ? values.filter((value) => value !== id) : [...values, id]);
   };
 
   const move = (direction: 1 | -1) => {
@@ -112,7 +122,7 @@ export function TagPicker({
     } else if (event.key === "Enter" && event.target === inputRef.current) {
       event.preventDefault();
       const row = rows[active];
-      if (row) choose(row.id);
+      if (row) toggle(row.id);
     }
   };
 
@@ -129,11 +139,11 @@ export function TagPicker({
         onClick={() => (open ? close() : setOpen(true))}
         className={cn(
           "glass press focus-visible:focus-ring text-text-2 hover:text-text-1 flex max-w-[150px] items-center gap-1 rounded-full px-2.5 py-1 text-[11.5px]",
-          selected && "text-text-1",
+          selected.length > 0 && "text-text-1",
         )}
       >
         <Tag size={12} className="shrink-0" />
-        <span className="truncate">{selected?.name ?? "标签"}</span>
+        <span className="truncate">{triggerLabel}</span>
         <motion.span
           aria-hidden
           animate={{ rotate: open ? 180 : 0 }}
@@ -168,9 +178,12 @@ export function TagPicker({
                 className="h-7 text-[12px]"
               />
             </div>
+            {values.length > 0 && (
+              <p className="text-text-3 px-2.5 pt-1 pb-1 text-[11px]">任一标签匹配</p>
+            )}
             <ul id={listId} aria-label="标签范围" className="max-h-56 overflow-y-auto">
               {rows.map((tag, index) => {
-                const isSelected = (tag.id ?? null) === (value ?? null);
+                const isSelected = tag.id === null ? values.length === 0 : values.includes(tag.id);
                 return (
                   <li key={tag.id ?? "all"} role="presentation">
                     <button
@@ -181,7 +194,7 @@ export function TagPicker({
                       type="button"
                       aria-pressed={isSelected}
                       onMouseEnter={() => setActive(index)}
-                      onClick={() => choose(tag.id)}
+                      onClick={() => toggle(tag.id)}
                       className={cn(
                         "press focus-visible:focus-ring flex w-full items-center justify-between gap-2 rounded-xl px-2.5 py-1.5 text-left text-[12px]",
                         index === active
@@ -199,6 +212,18 @@ export function TagPicker({
                 );
               })}
             </ul>
+            <div className="border-hairline mt-1 flex justify-end border-t px-2.5 py-1.5">
+              <button
+                type="button"
+                onClick={() => {
+                  close();
+                  triggerRef.current?.focus();
+                }}
+                className="press focus-visible:focus-ring text-text-2 hover:text-text-1 rounded-full px-2 py-0.5 text-[11px]"
+              >
+                完成
+              </button>
+            </div>
           </motion.div>
         )}
       </AnimatePresence>

@@ -1,22 +1,57 @@
 import { useNavigate, useSearchParams } from "react-router-dom";
 import { PageHeader } from "@/components/layout/PageHeader";
-import { SearchPanel } from "@/features/search/SearchPanel";
+import { SearchPanel, type SearchScope } from "@/features/search/SearchPanel";
 import { ragHitPath, readerPathForHit } from "@/features/search/snippet";
+import { useTags } from "@/hooks/useTags";
 import type { RagHit, SearchHit } from "@/types/ipc";
 
 /** Library-wide search: every hit opens the reader at the matching chapter. */
 export function SearchPage() {
   const navigate = useNavigate();
-  // The needle lives in the URL so a round trip into a book and back restores
-  // it: AppShell records the full location (path + query) as the reader's
-  // return path, and the panel seeds itself from `q` on mount. `replace` keeps
-  // typing from filling the history with one entry per keystroke.
+  // The whole query lives in the URL so a round trip into a book and back
+  // restores it: AppShell records the full location (path + query) as the
+  // reader's return path, and the panel seeds itself from it on mount.
+  // `replace` keeps typing from filling the history with one entry per key.
   const [params, setParams] = useSearchParams();
-  const onNeedleChange = (needle: string) => {
+  const tags = useTags();
+  const rawScope = params.get("scope");
+  const scope: SearchScope = rawScope === "favorites" || rawScope === "recent" ? rawScope : "all";
+  // The URL carries names, not local row ids: a copied link still means
+  // something on another machine. Case folding matches the tag table's rule.
+  const tagIds = params
+    .getAll("tag")
+    .map(
+      (name) =>
+        tags.data?.find((tag) => tag.name.toLocaleLowerCase() === name.toLocaleLowerCase())?.id,
+    )
+    .filter((id): id is string => id !== undefined)
+    .filter((id, index, all) => all.indexOf(id) === index);
+
+  const writeParams = (mutate: (next: URLSearchParams) => void) => {
     const next = new URLSearchParams(params);
-    if (needle) next.set("q", needle);
-    else next.delete("q");
+    mutate(next);
     setParams(next, { replace: true });
+  };
+  const onNeedleChange = (needle: string) => {
+    writeParams((next) => {
+      if (needle) next.set("q", needle);
+      else next.delete("q");
+    });
+  };
+  const onScopeChange = (nextScope: SearchScope) => {
+    writeParams((next) => {
+      if (nextScope === "all") next.delete("scope");
+      else next.set("scope", nextScope);
+    });
+  };
+  const onTagsChange = (nextIds: string[]) => {
+    writeParams((next) => {
+      next.delete("tag");
+      for (const id of nextIds) {
+        const name = tags.data?.find((tag) => tag.id === id)?.name;
+        if (name) next.append("tag", name);
+      }
+    });
   };
 
   const onPick = (hit: SearchHit, needle: string) => navigate(readerPathForHit(hit, needle));
@@ -40,6 +75,10 @@ export function SearchPage() {
             onPickRag={onPickRag}
             initialQuery={params.get("q") ?? ""}
             onNeedleChange={onNeedleChange}
+            scope={scope}
+            onScopeChange={onScopeChange}
+            selectedTagIds={tagIds}
+            onTagsChange={onTagsChange}
           />
         </div>
       </div>

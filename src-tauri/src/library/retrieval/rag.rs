@@ -7,7 +7,7 @@
 //! normalized vectors in Rust; an ANN index is added when the numbers demand
 //! it, not before.
 
-use rusqlite::{Connection, params};
+use rusqlite::{Connection, ToSql, params};
 use serde::{Deserialize, Serialize};
 
 use crate::ai::AiConfig;
@@ -33,9 +33,15 @@ pub async fn search_semantic(
     config: &AiConfig,
     query: &str,
     book_id: Option<&str>,
+    book_ids: Option<&[String]>,
     max_chapter: Option<usize>,
     top_k: usize,
 ) -> AppResult<Vec<RagHit>> {
+    // An empty scope is a deliberate answer, not "no scope". Do not spend an
+    // embedding round-trip on a set of books the caller already ruled out.
+    if book_ids.is_some_and(|ids| ids.is_empty()) {
+        return Ok(Vec::new());
+    }
     let model = config.embedding_model.trim();
     if model.is_empty() {
         return Err(AppError::InvalidArgument("还没有配置向量模型，无法检索".into()));
@@ -58,8 +64,8 @@ pub async fn search_semantic(
     let top_k = top_k.max(1);
     let rerank_model = config.rerank_model.trim();
     let candidate_k = if rerank_model.is_empty() { top_k } else { top_k * RECALL_MULTIPLIER };
-    let mut hits =
-        library.with(|conn| search(conn, model, &vector, book_id, max_chapter, candidate_k))?;
+    let mut hits = library
+        .with(|conn| search(conn, model, &vector, book_id, book_ids, max_chapter, candidate_k))?;
 
     if !rerank_model.is_empty() && !hits.is_empty() {
         let documents: Vec<String> = hits.iter().map(|hit| hit.text.clone()).collect();
@@ -249,19 +255,39 @@ pub fn search(
     model: &str,
     query: &[f32],
     book_id: Option<&str>,
+    book_ids: Option<&[String]>,
     max_chapter: Option<usize>,
     k: usize,
 ) -> AppResult<Vec<RagHit>> {
+    if book_ids.is_some_and(|ids| ids.is_empty()) {
+        return Ok(Vec::new());
+    }
     let dims = query.len() as i64;
-    let mut stmt = conn.prepare(
-        "SELECT c.book_id, b.title, c.chapter_idx, c.start_char, c.text, c.embedding
-           FROM chunks c JOIN books_live b ON b.id = c.book_id
-          WHERE c.model = ?1 AND c.dims = ?2
-            AND (?3 IS NULL OR c.book_id = ?3)
-            AND (?4 IS NULL OR c.chapter_idx <= ?4)",
-    )?;
+    let scope = book_ids.filter(|ids| !ids.is_empty());
+    let sql = match scope {
+        Some(ids) => format!(
+            "SELECT c.book_id, b.title, c.chapter_idx, c.start_char, c.text, c.embedding
+               FROM chunks c JOIN books_live b ON b.id = c.book_id
+              WHERE c.model = ?1 AND c.dims = ?2
+                AND (?3 IS NULL OR c.book_id = ?3)
+                AND (?4 IS NULL OR c.chapter_idx <= ?4)
+                AND c.book_id IN ({})",
+            std::iter::repeat_n("?", ids.len()).collect::<Vec<_>>().join(", ")
+        ),
+        None => "SELECT c.book_id, b.title, c.chapter_idx, c.start_char, c.text, c.embedding
+                   FROM chunks c JOIN books_live b ON b.id = c.book_id
+                  WHERE c.model = ?1 AND c.dims = ?2
+                    AND (?3 IS NULL OR c.book_id = ?3)
+                    AND (?4 IS NULL OR c.chapter_idx <= ?4)"
+            .to_string(),
+    };
+    let mut stmt = conn.prepare(&sql)?;
     let max_chapter = max_chapter.map(|idx| idx as i64);
-    let mut rows = stmt.query(params![model, dims, book_id, max_chapter])?;
+    let mut binds: Vec<&dyn ToSql> = vec![&model, &dims, &book_id, &max_chapter];
+    if let Some(ids) = scope {
+        binds.extend(ids.iter().map(|id| id as &dyn ToSql));
+    }
+    let mut rows = stmt.query(binds.as_slice())?;
     let mut scored: Vec<(f32, RagHit)> = Vec::new();
     while let Some(row) = rows.next()? {
         let Some(vector) = embeddings::from_bytes(&row.get::<_, Vec<u8>>(5)?) else {
@@ -375,6 +401,7 @@ mod tests {
             "anything",
             None,
             None,
+            None,
             6,
         ))
         .expect_err("no embedding model means no retrieval");
@@ -409,6 +436,36 @@ mod tests {
             })
             .expect("seed");
         (dir, library)
+    }
+
+    #[test]
+    fn a_book_scope_limits_semantic_candidates() {
+        let (_dir, library) = seeded("rag-scope", &[("b1", "m"), ("b2", "m")]);
+        library
+            .with(|conn| {
+                conn.execute(
+                    "UPDATE chunks SET embedding = ?1, dims = 1 WHERE model = 'm'",
+                    params![embeddings::to_bytes(&[1.0])],
+                )?;
+                Ok(())
+            })
+            .expect("valid embedding");
+
+        let all = library
+            .with(|conn| search(conn, "m", &[1.0], None, None, None, 10))
+            .expect("library-wide");
+        assert_eq!(all.len(), 2);
+
+        let scoped = library
+            .with(|conn| search(conn, "m", &[1.0], None, Some(&["b2".to_string()]), None, 10))
+            .expect("scoped");
+        assert_eq!(scoped.len(), 1);
+        assert_eq!(scoped[0].book_id, "b2");
+
+        let empty = library
+            .with(|conn| search(conn, "m", &[1.0], None, Some(&[]), None, 10))
+            .expect("empty scope");
+        assert!(empty.is_empty(), "空范围不能退回全库");
     }
 
     #[test]

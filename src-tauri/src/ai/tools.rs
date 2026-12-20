@@ -375,6 +375,7 @@ async fn search_book(ctx: &ToolContext<'_>, arguments: &Value) -> Result<ToolOut
         ctx.config,
         query,
         ctx.book_id,
+        None,
         ctx.max_chapter,
         ctx.config.rag_top_k,
     )

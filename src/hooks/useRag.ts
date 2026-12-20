@@ -37,11 +37,17 @@ export function useSemanticSearch(
   search: string,
   bookId: string | null,
   maxChapter: number | null,
+  bookIds: string[] | null = null,
+  enabled = true,
 ) {
+  // Same distinction as full-text: `null` is the whole library, `[]` is a
+  // narrowed range with no books and must not quietly become the whole shelf.
+  const emptyScope = bookIds !== null && bookIds.length === 0;
   return useQuery({
-    queryKey: ["rag", "search", search, bookId, maxChapter],
-    queryFn: () => desktopQuery([], () => ipc.ragSearch(search, bookId, maxChapter, null))(),
-    enabled: search.trim().length > 0,
+    queryKey: ["rag", "search", search, bookId, maxChapter, bookIds],
+    queryFn: () =>
+      desktopQuery([], () => ipc.ragSearch(search, bookId, bookIds, maxChapter, null))(),
+    enabled: search.trim().length > 0 && enabled && !emptyScope,
     staleTime: 60_000,
   });
 }
