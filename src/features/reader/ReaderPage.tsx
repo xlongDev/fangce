@@ -2025,7 +2025,7 @@ export function ReaderView({
   // coordinates the extraction pipeline and pdf.js's layer share). Live off
   // the drawer's query, the same ink-as-you-type the foliate path draws;
   // gated by 搜索命中标记 like every other renderer.
-  const pdfSearchQuery = useSearch(isPdf ? searchSeed : "", bookId);
+  const pdfSearchQuery = useSearch(isPdf ? searchSeed : "", bookId, null);
   const pdfSearchMarks = useMemo(() => {
     if (!isPdf || !settings.searchMark) return [] as (PdfSearchMark & { chapterIdx: number })[];
     return (pdfSearchQuery.data ?? []).flatMap((hit) => {

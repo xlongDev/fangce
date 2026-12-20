@@ -839,11 +839,24 @@ pub fn books_needing_chapters(conn: &Connection, book_id: Option<&str>) -> AppRe
         "SELECT b.id FROM books_live b
           WHERE (b.chapters_pending = 1
                  OR NOT EXISTS (SELECT 1 FROM chapters c WHERE c.book_id = b.id))
+            AND b.chapters_index_failed IS NULL
             AND (?1 IS NULL OR b.id = ?1)
           ORDER BY b.added_at, b.id",
     )?;
     let rows = stmt.query_map(params![book_id], |row| row.get(0))?;
     Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
+}
+
+/// Remembers that a book's chapter text could not be extracted, so the
+/// automatic search-index pass stops re-reading its source on every query.
+/// The reason is stored only to make the state legible in the database; it is
+/// never shown to the reader — the skip is silent apart from a log line.
+pub fn mark_chapters_index_failed(conn: &Connection, id: &str, reason: &str) -> AppResult<()> {
+    conn.execute(
+        "UPDATE books SET chapters_index_failed = ?2, chapters_pending = 0 WHERE id = ?1",
+        params![id, reason],
+    )?;
+    Ok(())
 }
 
 /// Books whose chapter text was deferred past the import and is still missing.
@@ -872,8 +885,12 @@ pub fn chapters_pending(conn: &Connection, id: &str) -> AppResult<bool> {
 /// Sets or clears the deferred-extraction flag. `false` is what `backfill`
 /// writes once the text is in; `true` is what the importer writes.
 pub fn set_chapters_pending(conn: &Connection, id: &str, pending: bool) -> AppResult<()> {
+    // Re-flagging a book for extraction (a re-import, or a restore) clears a
+    // previous failure mark: the source is back, so this book gets one more
+    // attempt. Clearing on `false` is harmless — `backfill` only reaches that
+    // state after a successful extraction.
     conn.execute(
-        "UPDATE books SET chapters_pending = ?2 WHERE id = ?1",
+        "UPDATE books SET chapters_pending = ?2, chapters_index_failed = NULL WHERE id = ?1",
         params![id, i64::from(pending)],
     )?;
     Ok(())

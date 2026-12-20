@@ -1,18 +1,149 @@
-import { useEffect, useMemo, useRef, useState } from "react";
-import { motion } from "motion/react";
-import { ClockCounterClockwise, MagnifyingGlass, Trash, X } from "@phosphor-icons/react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { motion, type Transition } from "motion/react";
+import { BookOpen, ClockCounterClockwise, MagnifyingGlass, Trash, X } from "@phosphor-icons/react";
 
 import { GlassIconButton } from "@/components/glass/button";
 import { GlassInput } from "@/components/glass/input";
 import { QueryError } from "@/components/common/QueryError";
 import { hitLocation, parseSnippet } from "@/features/search/snippet";
+import { useLandingBox } from "@/hooks/useLandingBox";
 import { useSemanticSearch } from "@/hooks/useRag";
+import { useBooks } from "@/hooks/useLibrary";
 import { useSearch } from "@/hooks/useSearch";
 import { cn } from "@/lib/cn";
 import { useMotion } from "@/lib/motion";
+import { boxOf, useBookHandoff } from "@/stores/book-handoff";
 import type { RagHit, SearchHit } from "@/types/ipc";
 
 type SearchMode = "fulltext" | "semantic";
+
+/** Which part of the shelf a full-text query scans. */
+type SearchScope = "all" | "favorites" | "recent";
+
+const SCOPES: { value: SearchScope; label: string }[] = [
+  { value: "all", label: "全部" },
+  { value: "favorites", label: "收藏" },
+  { value: "recent", label: "最近" },
+];
+
+/** Both switchers share one geometry: the two groups sit on the same row, so
+ *  a different padding here reads as two different control sizes. `press`
+ *  already carries the colour transition — adding `transition-colors` beside
+ *  it would replace its transition-property and kill the press scale. */
+const SEGMENT_CLASS =
+  "press focus-visible:focus-ring relative rounded-full px-2.5 py-1 text-[11.5px]";
+
+/** The list's scroll offset, kept across the trip into a book so the flight
+ *  home lands where the cover actually took off. */
+let searchScroll = 0;
+
+interface Row {
+  hit: SearchHit | RagHit;
+  at: number;
+  key: string;
+  location: string;
+  parts: { text: string; matched: boolean; key: string }[];
+}
+
+/**
+ * One result. Its cover is the same shared element the reader's header and the
+ * shelf use: it registers a landing box for the flight home and takes off from
+ * here when this hit is picked. A component rather than inline markup because
+ * both behaviours are hooks, which cannot be called inside the list's map.
+ */
+function SearchResultRow({
+  row,
+  active,
+  coverUrl,
+  fulltext,
+  onPick,
+  onHover,
+  layout,
+}: {
+  row: Row;
+  active: boolean;
+  coverUrl: string | null;
+  fulltext: boolean;
+  onPick: (hit: SearchHit | RagHit) => void;
+  onHover: (at: number) => void;
+  layout: Transition;
+}) {
+  const coverRef = useRef<HTMLSpanElement>(null);
+  const flying = useBookHandoff((s) => s.id === row.hit.bookId);
+  const beginHandoff = useBookHandoff((s) => s.begin);
+  useLandingBox(row.hit.bookId, coverRef, "shelf");
+
+  const pick = () => {
+    const cover = coverRef.current;
+    if (cover) {
+      beginHandoff({
+        id: row.hit.bookId,
+        coverUrl,
+        from: boxOf(cover),
+        side: "shelf",
+      });
+    }
+    onPick(row.hit);
+  };
+
+  return (
+    <li className="relative">
+      {active && (
+        <motion.span
+          layoutId="search-cursor"
+          className="bg-surface-2 absolute inset-0 rounded-lg"
+          transition={layout}
+        />
+      )}
+      <button
+        type="button"
+        data-active={active || undefined}
+        onMouseEnter={() => onHover(row.at)}
+        onClick={pick}
+        className={cn(
+          "press focus-visible:focus-ring relative flex w-full items-start gap-2.5 rounded-lg px-2 py-2 text-left",
+          !active && "hover:bg-surface-1",
+        )}
+      >
+        <span
+          ref={coverRef}
+          data-search-cover={row.hit.bookId}
+          className={cn(
+            "border-hairline bg-surface-1 text-text-3 flex h-9 w-[27px] shrink-0 items-center justify-center overflow-hidden rounded-[3px]",
+            flying && "opacity-0",
+          )}
+        >
+          {coverUrl ? (
+            <img src={coverUrl} alt="" className="h-full w-full object-cover" draggable={false} />
+          ) : (
+            <BookOpen size={13} />
+          )}
+        </span>
+        <span className="min-w-0 flex-1">
+          <span className="text-text-2 flex items-baseline justify-between gap-2 text-[11px]">
+            <span className="truncate">{row.location}</span>
+            {!fulltext && "score" in row.hit && (
+              <span className="shrink-0 tabular-nums opacity-70">
+                {row.hit.score?.toFixed(2) ?? "—"}
+              </span>
+            )}
+          </span>
+          <span className="text-text-1 mt-1 line-clamp-2 block text-[13px] leading-relaxed">
+            {row.parts.map((part) =>
+              part.matched ? (
+                <mark key={part.key} className="search-hit">
+                  {part.text}
+                </mark>
+              ) : (
+                <span key={part.key}>{part.text}</span>
+              ),
+            )}
+          </span>
+        </span>
+      </button>
+    </li>
+  );
+}
 
 interface SearchPanelProps {
   /** `null` searches every book; an id scopes the search to one book. */
@@ -92,11 +223,30 @@ export function SearchPanel({
   /** Semantic mode submits on Enter — one embedding round-trip, not one per key. */
   const [mode, setMode] = useState<SearchMode>("fulltext");
   const [submitted, setSubmitted] = useState("");
+  const [scope, setScope] = useState<SearchScope>("all");
   const m = useMotion();
   const listRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
   const fulltext = mode === "fulltext";
-  const query = useSearch(needle, bookId, fulltext);
+  // The shelf is already a shared cache entry; narrowing it here costs one
+  // filter pass, not another read. Scoping only makes sense on the library-wide
+  // page — the reader's own panel is already inside one book.
+  const books = useBooks({ filter: "all" });
+  const scopeIds = useMemo(() => {
+    if (bookId !== null || scope === "all" || !books.data) return null;
+    const ids = books.data
+      .filter((book) => (scope === "favorites" ? book.favorite : book.lastReadAt != null))
+      .map((book) => book.id);
+    return ids.length > 0 ? ids : null;
+  }, [bookId, scope, books.data]);
+  // Covers for the result rows, from the same shelf cache the scope uses — no
+  // extra read. A book without a cover gets the placeholder the shelf uses.
+  const covers = useMemo(() => {
+    const map = new Map<string, string | null>();
+    for (const book of books.data ?? []) map.set(book.id, book.coverUrl ?? null);
+    return map;
+  }, [books.data]);
+  const query = useSearch(needle, bookId, scopeIds, fulltext);
   const semantic = useSemanticSearch(submitted, bookId, maxChapter ?? null);
   const trimmed = needle.trim();
 
@@ -121,13 +271,6 @@ export function SearchPanel({
   // One row shape for both modes so the list below does not fork. Semantic
   // hits carry no snippet, so their "parts" are one unmatched span — the
   // <mark> branch simply never runs for them.
-  interface Row {
-    hit: SearchHit | RagHit;
-    at: number;
-    key: string;
-    location: string;
-    parts: { text: string; matched: boolean; key: string }[];
-  }
   const rows: Row[] = useMemo(() => {
     if (!fulltext) {
       return (semantic.data ?? []).map((hit, index) => ({
@@ -188,7 +331,36 @@ export function SearchPanel({
     listRef.current?.querySelector('[data-active="true"]')?.scrollIntoView({ block: "nearest" });
   }, [active]);
 
+  // A cover flying home needs its result row where the reader was left from.
+  // Restore the scroll before paint (the child registers its landing box in a
+  // microtask after the commit), then make sure the book's cover is actually
+  // on screen — a write while reading can reorder the cached results.
+  const handoffId = useBookHandoff((s) => s.id);
+  const restoredFor = useRef<string | null>(null);
+  const rememberScroll = useCallback(() => {
+    const scroller = listRef.current;
+    if (scroller) searchScroll = scroller.scrollTop;
+  }, []);
+  useLayoutEffect(() => {
+    if (handoffId === null) return;
+    const handoff = useBookHandoff.getState();
+    if (handoff.side !== "reader" || restoredFor.current === handoffId) return;
+    const scroller = listRef.current;
+    if (!scroller || rows.length === 0) return;
+    restoredFor.current = handoffId;
+    scroller.scrollTop = searchScroll;
+    const target = [...scroller.querySelectorAll<HTMLElement>("[data-search-cover]")].find(
+      (element) => element.dataset.searchCover === handoffId,
+    );
+    if (!target) return;
+    const pane = scroller.getBoundingClientRect();
+    const cover = target.getBoundingClientRect();
+    if (cover.top >= pane.top && cover.bottom <= pane.bottom) return;
+    scroller.scrollTop += cover.top + cover.height / 2 - (pane.top + pane.height / 2);
+  }, [handoffId, rows]);
+
   const pick = (hit: SearchHit | RagHit) => {
+    rememberScroll();
     setHistory(rememberQuery(trimmed));
     if (fulltext) onPick(hit as SearchHit, trimmed);
     else onPickRag?.(hit as RagHit);
@@ -258,8 +430,11 @@ export function SearchPanel({
       <div className="px-4 pt-3">
         {field}
         <div className="mt-2 flex items-center gap-1.5">
-          {/* The track is the neutral lit pane; only the chosen segment is a
-              strong accent pane, the same ladder the reader's chips follow. */}
+          {/* The track is the neutral lit pane; the chosen segment keeps its
+              liquid-accent material. One pill travels between the segments via
+              layoutId — the same device the covers tabs and notes filters use.
+              The label is a sibling of the travelling pane, so it mirrors the
+              material's ink switch through `.segment-ink`. */}
           <div className="glass flex shrink-0 gap-0.5 rounded-full p-0.5">
             {(["fulltext", "semantic"] as const).map((value) => (
               <button
@@ -271,15 +446,20 @@ export function SearchPanel({
                   setSubmitted("");
                   setActive(-1);
                 }}
-                className={cn(
-                  "press focus-visible:focus-ring rounded-full px-2.5 py-1 text-[11.5px] transition-colors",
-                  // `glass-accent-liquid` measures its ink on the composite;
-                  // `text-on-accent` here would be the raw-fill ink and fail
-                  // contrast on the light pane.
-                  mode === value ? "glass-accent-liquid" : "text-text-3 hover:text-text-2",
-                )}
+                className={cn(SEGMENT_CLASS, mode !== value && "text-text-3 hover:text-text-2")}
               >
-                {value === "fulltext" ? "全文" : "语义"}
+                {mode === value && (
+                  <motion.span
+                    layoutId="search-mode-pill"
+                    aria-hidden
+                    data-segment-pill
+                    className="glass-accent-liquid absolute inset-0 rounded-full"
+                    transition={m.reduce ? { duration: 0 } : m.layout}
+                  />
+                )}
+                <span className={cn("relative", mode === value && "segment-ink")}>
+                  {value === "fulltext" ? "全文" : "语义"}
+                </span>
               </button>
             ))}
           </div>
@@ -290,10 +470,44 @@ export function SearchPanel({
                 : `仅到第 ${maxChapter + 1} 章`}
             </p>
           )}
+          {fulltext && bookId === null && (
+            <fieldset
+              className="glass m-0 ml-auto flex shrink-0 gap-0.5 rounded-full border-0 p-0.5"
+              aria-label="检索范围"
+            >
+              {SCOPES.map(({ value, label }) => (
+                <button
+                  key={value}
+                  type="button"
+                  aria-pressed={scope === value}
+                  onClick={() => {
+                    setScope(value);
+                    setActive(-1);
+                  }}
+                  className={cn(SEGMENT_CLASS, scope !== value && "text-text-3 hover:text-text-2")}
+                >
+                  {scope === value && (
+                    <motion.span
+                      layoutId="search-scope-pill"
+                      aria-hidden
+                      data-segment-pill
+                      className="glass-accent-liquid absolute inset-0 rounded-full"
+                      transition={m.reduce ? { duration: 0 } : m.layout}
+                    />
+                  )}
+                  <span className={cn("relative", scope === value && "segment-ink")}>{label}</span>
+                </button>
+              ))}
+            </fieldset>
+          )}
         </div>
       </div>
 
-      <div ref={listRef} className="min-h-0 flex-1 overflow-y-auto px-4 pb-4">
+      <div
+        ref={listRef}
+        onScroll={rememberScroll}
+        className="min-h-0 flex-1 overflow-y-auto px-4 pt-3 pb-4"
+      >
         {trimmed.length === 0 ? (
           <div className="space-y-3">
             {/* The scope is the search page's own subtitle (`SearchPage`), so
@@ -339,7 +553,16 @@ export function SearchPanel({
           <p className="text-text-3 text-[13px] leading-relaxed">按回车开始语义检索。</p>
         ) : (fulltext ? query : semantic).isPending ? (
           // Same shape as a hit, so the list does not jump when it lands.
+          // A library-wide scan can take seconds on a large shelf — say what
+          // is being searched so the skeleton reads as work, not a hang.
           <div className="space-y-3">
+            {fulltext && (
+              <p className="text-text-3 text-[12px]">
+                {scope === "all"
+                  ? "正在检索全部书籍，书多时可能需要几秒…"
+                  : `正在检索${SCOPES.find((item) => item.value === scope)?.label}书籍…`}
+              </p>
+            )}
             {Array.from({ length: 3 }, (_, index) => (
               <div key={index}>
                 <div className="skeleton h-3 w-24 rounded-full" />
@@ -367,71 +590,28 @@ export function SearchPanel({
               : "没有语义相近的段落。这本书可能还没建检索索引。"}
           </p>
         ) : (
-          <div className="space-y-4">
+          <div className="space-y-5">
             {groups.map((group) => (
               <section key={group.id}>
                 {group.title && (
-                  <p className="text-text-3 mb-1 flex items-baseline gap-2 text-[11.5px] font-medium">
+                  <p className="text-text-2 mb-2 flex items-baseline gap-2 text-[13px] font-medium">
                     <span className="truncate">{group.title}</span>
-                    <span className="shrink-0 tabular-nums opacity-70">{group.rows.length}</span>
+                    <span className="text-text-3 shrink-0 tabular-nums">{group.rows.length}</span>
                   </p>
                 )}
-                <ul>
-                  {group.rows.map(({ hit, at, key, parts, location }) => {
-                    const on = at === active;
-                    // No entrance animation on these rows, on purpose. A row's
-                    // key carries its index, so any reorder remounts it — a
-                    // stagger here would re-run on each query and read as
-                    // flicker rather than polish. Instant is what fast feels
-                    // like.
-                    return (
-                      <li key={key} className="relative">
-                        {/* The cursor is one element that glides between rows,
-                            rather than a class toggling on and off — the eye
-                            can follow it. */}
-                        {on && (
-                          <motion.span
-                            layoutId="search-cursor"
-                            className="bg-surface-2 absolute inset-0 rounded-md"
-                            transition={m.layout}
-                          />
-                        )}
-                        <button
-                          type="button"
-                          data-active={on || undefined}
-                          onMouseEnter={() => setActive(at)}
-                          onClick={() => pick(hit)}
-                          className={cn(
-                            // `press` carries the colour transition; adding
-                            // `transition-colors` on top would drop the
-                            // transform from the list and kill the press.
-                            "press focus-visible:focus-ring relative w-full rounded-md px-2 py-1.5 text-left",
-                            !on && "hover:bg-surface-1",
-                          )}
-                        >
-                          <p className="text-text-3 flex items-baseline justify-between gap-2 text-xs">
-                            <span className="truncate">{location}</span>
-                            {!fulltext && "score" in hit && (
-                              <span className="shrink-0 tabular-nums opacity-70">
-                                {hit.score?.toFixed(2) ?? "—"}
-                              </span>
-                            )}
-                          </p>
-                          <p className="text-text-1 mt-1 text-[13px] leading-relaxed">
-                            {parts.map((part) =>
-                              part.matched ? (
-                                <mark key={part.key} className="search-hit">
-                                  {part.text}
-                                </mark>
-                              ) : (
-                                <span key={part.key}>{part.text}</span>
-                              ),
-                            )}
-                          </p>
-                        </button>
-                      </li>
-                    );
-                  })}
+                <ul className="space-y-1.5">
+                  {group.rows.map((row) => (
+                    <SearchResultRow
+                      key={row.key}
+                      row={row}
+                      active={row.at === active}
+                      coverUrl={covers.get(row.hit.bookId) ?? null}
+                      fulltext={fulltext}
+                      onPick={pick}
+                      onHover={setActive}
+                      layout={m.layout}
+                    />
+                  ))}
                 </ul>
               </section>
             ))}

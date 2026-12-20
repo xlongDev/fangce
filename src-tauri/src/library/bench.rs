@@ -89,7 +89,12 @@ fn large_book_pipeline_bench() -> Result<(), Box<dyn std::error::Error>> {
             let started = Instant::now();
             let hits = library
                 .with(|conn| {
-                    search::query(conn, if i % 2 == 0 { "江湖夜雨" } else { "十年灯" }, None, 50)
+                    search::query_one(
+                        conn,
+                        if i % 2 == 0 { "江湖夜雨" } else { "十年灯" },
+                        None,
+                        50,
+                    )
                 })
                 .expect("search");
             assert!(!hits.is_empty());

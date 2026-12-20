@@ -559,7 +559,7 @@ fn search_book_content(args: &Value, library: &Library) -> AppResult<Value> {
     let needle = required(args, "query")?;
     let book_id = args.get("book_id").and_then(Value::as_str).filter(|id| !id.is_empty());
     let limit = limit_of(args);
-    let hits = library.with(|conn| search::query(conn, needle, book_id, limit))?;
+    let hits = library.with(|conn| search::query_one(conn, needle, book_id, limit))?;
     Ok(json!({ "hits": hits }))
 }
 

@@ -1,16 +1,24 @@
 //! Full-text search over chapter bodies.
 //!
 //! A scan, not an index. `chapters.content` is read straight off the table and
-//! matched with `LIKE '%needle%'`; SQLite streams it at roughly 650 MB/s, so a
-//! library-wide query over 83 M characters of Chinese answers in ~150 ms.
+//! matched with `LIKE '%needle%'`. On the library this was first measured on
+//! (83 M characters) that was ~150 ms. On a 3744-book / 1.7 GB library the same
+//! scan takes ~17 s — text volume, not query shape, is the cost.
 //!
 //! This replaced an FTS5 table with the `trigram` tokenizer (migration v4), and
-//! the numbers are why. On the same 83 M-character library the index cost
-//! 1.12 GB on disk — 4.6× the text it indexed, 78% of the whole database — and
-//! every import and every delete paid for it: 3.7 s to index a 5.5 M-character
-//! book, 3.3 s to tear its postings down again, against 93 ms and 4 ms for the
-//! same rows without it. Import and delete happen on every book; a search is
-//! asked once in a while. Trading 150 ms of scan for that is the whole point.
+//! the numbers are why. On the 83 M-character library the index cost 1.12 GB
+//! on disk — 4.6× the text it indexed, 78% of the whole database — and every
+//! import and every delete paid for it: 3.7 s to index a 5.5 M-character book,
+//! 3.3 s to tear its postings down again, against 93 ms and 4 ms for the same
+//! rows without it. Rebuilding that index at today's text volume would cost
+//! several GB, so it stays retired.
+//!
+//! The lever on a large shelf is scope, not indexing: `query` accepts a set of
+//! `book_ids` and `select` builds `c.book_id IN (?, ...)`, which uses the
+//! chapters primary key and scans only those books' text. 389 books — the
+//! favorites subset of that 3744-book library — answer in ~0.33 s instead of
+//! 17 s. A library-wide query still scans everything; the UI offers scope as
+//! an explicit choice rather than silently narrowing the result set.
 //!
 //! A hit carries the character offset of the match inside the chapter so the
 //! reader can scroll straight to the paragraph holding it.
@@ -50,11 +58,14 @@ pub struct SearchHit {
 
 /// Chapters matching `needle`, spread across the books that contain it.
 ///
-/// Passing `book_id` restricts the search to one book.
+/// `book_ids` restricts the search to a set of books; `None` or an empty slice
+/// searches the whole library. Restricting by id matters on a large shelf: the
+/// `IN (...)` clause uses the chapter table's `(book_id, idx)` primary key, so
+/// a scoped query scans only those books' text instead of all of it.
 pub fn query(
     conn: &Connection,
     needle: &str,
-    book_id: Option<&str>,
+    book_ids: Option<&[String]>,
     limit: usize,
 ) -> AppResult<Vec<SearchHit>> {
     let needle = needle.trim();
@@ -64,7 +75,7 @@ pub fn query(
     let needle_lower = needle.to_lowercase();
     let needle_chars = needle.chars().count();
 
-    select(conn, needle, book_id, limit)?
+    select(conn, needle, book_ids, limit)?
         .into_iter()
         .map(|(book_id, book_title, chapter_idx)| {
             let (chapter_title, content) = body(conn, &book_id, chapter_idx)?;
@@ -79,6 +90,18 @@ pub fn query(
             })
         })
         .collect::<AppResult<Vec<_>>>()
+}
+
+/// Single-book convenience wrapper: the reader, the MCP tool and OCR all search
+/// one book by id, which is just a one-element scope.
+pub fn query_one(
+    conn: &Connection,
+    needle: &str,
+    book_id: Option<&str>,
+    limit: usize,
+) -> AppResult<Vec<SearchHit>> {
+    let ids: Vec<String> = book_id.map(str::to_string).into_iter().collect();
+    query(conn, needle, Some(&ids), limit)
 }
 
 /// Which chapters to show, and in what order.
@@ -96,17 +119,36 @@ pub fn query(
 fn select(
     conn: &Connection,
     needle: &str,
-    book_id: Option<&str>,
+    book_ids: Option<&[String]>,
     limit: usize,
 ) -> AppResult<Vec<(String, String, i64)>> {
     let pattern = repository::like_pattern(needle);
-    let mut stmt = conn.prepare(
-        "SELECT c.book_id, b.title, c.idx
-           FROM chapters c
-           JOIN books_live b ON b.id = c.book_id
-          WHERE c.content LIKE ?1 ESCAPE '\\' AND (?2 IS NULL OR c.book_id = ?2)",
-    )?;
-    let mut rows = stmt.query(params![pattern, book_id])?;
+    let scope = book_ids.filter(|ids| !ids.is_empty());
+    // Build the `IN` clause only when scoped. `c.book_id IN (...)` uses the
+    // chapters primary key, so a scoped query reads only those books' text;
+    // the unscoped form keeps the plain scan. The needle is always the first
+    // bind, so the placeholders start at ?2.
+    let sql = match scope {
+        Some(ids) => format!(
+            "SELECT c.book_id, b.title, c.idx
+               FROM chapters c
+               JOIN books_live b ON b.id = c.book_id
+              WHERE c.content LIKE ?1 ESCAPE '\\'
+                AND c.book_id IN ({})",
+            std::iter::repeat_n("?", ids.len()).collect::<Vec<_>>().join(", ")
+        ),
+        None => "SELECT c.book_id, b.title, c.idx
+                   FROM chapters c
+                   JOIN books_live b ON b.id = c.book_id
+                  WHERE c.content LIKE ?1 ESCAPE '\\'"
+            .to_string(),
+    };
+    let mut stmt = conn.prepare(&sql)?;
+    let mut binds: Vec<&dyn rusqlite::ToSql> = vec![&pattern];
+    if let Some(ids) = scope {
+        binds.extend(ids.iter().map(|id| id as &dyn rusqlite::ToSql));
+    }
+    let mut rows = stmt.query(binds.as_slice())?;
 
     // Book id → its matching chapter indexes, in reading order; and the ids in
     // the order the scan met them, so the deal is deterministic.
@@ -228,7 +270,7 @@ mod tests {
     }
 
     fn hits(conn: &Connection, needle: &str, book_id: Option<&str>) -> Vec<SearchHit> {
-        query(conn, needle, book_id, 20).expect("query")
+        query_one(conn, needle, book_id, 20).expect("query")
     }
 
     #[test]
@@ -240,6 +282,29 @@ mod tests {
         assert_eq!(found.len(), 1, "中文子串必须命中");
         assert_eq!(found[0].chapter_idx, 0);
         assert_eq!(found[0].book_title, "三体");
+    }
+
+    #[test]
+    fn a_scope_restricts_hits_to_the_named_books() {
+        let mut conn = seed();
+        add_book(&mut conn, "b1", "三体", &[&["黑暗森林法则"]]);
+        add_book(&mut conn, "b2", "球状闪电", &[&["黑暗森林法则"]]);
+        add_book(&mut conn, "b3", "无关", &[&["别的正文"]]);
+
+        let all = hits(&conn, "黑暗森林", None);
+        assert_eq!(all.len(), 2, "全库应命中两本");
+
+        let scoped = query(&conn, "黑暗森林", Some(&["b2".to_string()]), 20).expect("query");
+        assert_eq!(scoped.len(), 1);
+        assert_eq!(scoped[0].book_id, "b2", "范围检索只返回指定书");
+
+        let multi = query(&conn, "黑暗森林", Some(&["b1".to_string(), "b3".to_string()]), 20)
+            .expect("query");
+        assert_eq!(multi.len(), 1, "多书范围里只有 b1 命中");
+        assert_eq!(multi[0].book_id, "b1");
+
+        let empty = query(&conn, "黑暗森林", Some(&[]), 20).expect("query");
+        assert_eq!(empty.len(), 2, "空范围等同全库");
     }
 
     #[test]
@@ -282,7 +347,7 @@ mod tests {
         add_book(&mut conn, "a-noisy", "话多的书", &noisy);
         add_book(&mut conn, "b-quiet", "话少的书", &[&["重复的段落"]]);
 
-        let found = query(&conn, "重复", None, 4).expect("query");
+        let found = query_one(&conn, "重复", None, 4).expect("query");
         assert_eq!(found.len(), 4);
         assert_eq!(
             found.iter().filter(|hit| hit.book_id == "b-quiet").count(),

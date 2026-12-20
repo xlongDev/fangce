@@ -959,6 +959,19 @@ INSERT OR REPLACE INTO bookmark_tombstones (id, updated_at)
 DELETE FROM bookmarks WHERE book_id IN (SELECT id FROM books WHERE format = 'markdown');
 "#,
     },
+    Migration {
+        version: 41,
+        name: "chapters_index_failed",
+        // A book whose source file cannot be extracted (a malformed PDF, a
+        // file that was moved away) used to stay on the search index queue:
+        // every query re-read and re-decoded it before failing again, so one
+        // bad book slowed every search forever. Remember the failure here so
+        // the automatic pass can skip it. A re-import clears the mark, so a
+        // repaired source is picked up again without a manual reset.
+        sql: r#"
+ALTER TABLE books ADD COLUMN chapters_index_failed TEXT;
+"#,
+    },
 ];
 
 /// Applies every pending migration and returns the resulting schema version.

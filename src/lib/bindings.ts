@@ -1212,9 +1212,10 @@ export const commands = {
   searchQuery: (
     needle: string,
     bookId: string | null,
+    bookIds: string[] | null,
     limit: number | null,
     options?: InvokeOptions,
-  ) => __TAURI_INVOKE<SearchHit[]>("search_query", { needle, bookId, limit }, options),
+  ) => __TAURI_INVOKE<SearchHit[]>("search_query", { needle, bookId, bookIds, limit }, options),
   /**  `source.list` — every stored source, definition included. */
   sourceList: (options?: InvokeOptions) =>
     __TAURI_INVOKE<SourceEntry_Serialize[]>("source_list", undefined, options),

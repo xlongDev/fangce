@@ -36,12 +36,16 @@ function snippetAround(body: string, at: number, length: number): string {
 export async function searchQuery(
   needle: string,
   bookId: string | null,
+  bookIds: string[] | null,
   limit: number | null,
 ): Promise<SearchHit[]> {
   const query = needle.trim().toLowerCase();
   if (query.length === 0) return [];
   const cap = limit ?? 50;
-  const books = (await db.all<StoredBook>("books")).filter((book) => !bookId || book.id === bookId);
+  const scope = bookIds?.length ? new Set(bookIds) : null;
+  const books = (await db.all<StoredBook>("books")).filter(
+    (book) => (!bookId || book.id === bookId) && (!scope || scope.has(book.id)),
+  );
   const perBook = await Promise.all(books.map((book) => hitsInBook(book, query, needle)));
   const hits: SearchHit[] = [];
   for (const group of perBook) {
