@@ -11,6 +11,12 @@ interface FoliateSearchPanelProps {
   onPick: (cfi: string) => void;
   /** Query the panel opens with (the toolbar's 搜索 action); runs at once. */
   initialQuery?: string;
+  /** 本次搜索的正文框已被一键清掉；换词时父级复位。 */
+  marksHidden?: boolean;
+  onClearMarks?: () => void;
+  /** Every keystroke, reported back: the drawer unmounts on close, so the
+   *  query has to live in the page to survive a close-and-reopen. */
+  onNeedleChange?: (needle: string) => void;
 }
 
 /** Debounce before a keystroke hits the book, in ms. */
@@ -29,6 +35,9 @@ export function FoliateSearchPanel({
   onSearch,
   onPick,
   initialQuery = "",
+  marksHidden = false,
+  onClearMarks,
+  onNeedleChange,
 }: FoliateSearchPanelProps) {
   const [needle, setNeedle] = useState(initialQuery);
   // One state, not three: the query rides along with its result, so a stale
@@ -47,6 +56,16 @@ export function FoliateSearchPanel({
   useEffect(() => {
     search.current = onSearch;
   }, [onSearch]);
+
+  // 抽屉一关就卸载，词只活在页面里才撑得过「关掉再打开」。挂载时把初始词
+  // 回传给页面（选中文字搜索就是带着词打开的），此后每次输入也回传。
+  const needleChange = useRef(onNeedleChange);
+  useEffect(() => {
+    needleChange.current = onNeedleChange;
+  }, [onNeedleChange]);
+  useEffect(() => {
+    needleChange.current?.(initialQuery);
+  }, [initialQuery]);
 
   // The panel opens straight into typing: the query is this drawer's whole
   // purpose, so the caret belongs in the field from the first frame. The
@@ -104,7 +123,10 @@ export function FoliateSearchPanel({
           <GlassInput
             ref={inputRef}
             value={needle}
-            onChange={(event) => setNeedle(event.target.value)}
+            onChange={(event) => {
+              setNeedle(event.target.value);
+              onNeedleChange?.(event.target.value);
+            }}
             placeholder="搜索正文"
             aria-label="搜索正文"
             className="pr-8 pl-8"
@@ -113,13 +135,29 @@ export function FoliateSearchPanel({
             <button
               type="button"
               aria-label="清除搜索"
-              onClick={() => setNeedle("")}
+              onClick={() => {
+                setNeedle("");
+                onNeedleChange?.("");
+              }}
               className="focus-visible:focus-ring text-text-3 hover:text-text-1 absolute top-1/2 right-2 -translate-y-1/2 transition-colors"
             >
               <X size={13} />
             </button>
           )}
         </div>
+        {onClearMarks && rows.length > 0 && (
+          <div className="mt-2 flex justify-end">
+            <button
+              type="button"
+              aria-label="清除标记"
+              onClick={onClearMarks}
+              disabled={marksHidden}
+              className={`focus-visible:focus-ring text-text-3 press rounded-full px-2 py-1 text-[11.5px] disabled:opacity-50`}
+            >
+              清除标记
+            </button>
+          </div>
+        )}
       </div>
 
       <div className="min-h-0 flex-1 overflow-y-auto px-4 pb-4">

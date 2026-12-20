@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import {
+  SEARCH_HIT_HEX,
   TTS_WASH_STYLES,
   contrastOnSurface,
   foliateWash,
@@ -84,6 +85,16 @@ describe("the read-aloud wash", () => {
     expect(String(css.textShadow).split(", ")).toHaveLength(4);
   });
 
+  it("lets the search hit draw a thinner outline without changing the voice", () => {
+    // 朗读高亮、标注仍用 vendor 的 1px，搜索命中单独收细到 0.5px。
+    expect(washCss("outline", null, false)).toEqual({
+      textShadow: `1px 0 0 #976823, -1px 0 0 #976823, 0 1px 0 #976823, 0 -1px 0 #976823`,
+    });
+    const thin = washCss("outline", null, false, "#c98a2e", SEARCH_HIT_HEX, "0.5px");
+    expect(thin.textShadow).toContain(`0.5px 0 0 ${SEARCH_HIT_HEX}`);
+    expect(thin.textShadow).not.toContain("1px");
+  });
+
   it("serialises to real CSS, with every length carrying its unit", () => {
     const rule = washRule("highlight", MARKER, true);
     expect(rule).toBe("background-color: rgba(255, 209, 46, 0.26); border-radius: 2px;");
@@ -146,5 +157,28 @@ describe("the read-aloud wash", () => {
       draw: "outline",
       color: JADE_DARK,
     });
+  });
+
+  it("lets a search line take the fixed hit ink without touching the voice", () => {
+    // 四种线形在「跟随主题色」下都画搜索命中的琥珀色，不再做纸面对比适配。
+    for (const { key } of TTS_WASH_STYLES) {
+      if (key === "highlight") continue;
+      for (const dark of [true, false]) {
+        const css = washCss(key, null, dark, "#c98a2e", SEARCH_HIT_HEX);
+        expect(JSON.stringify(css), `${key} ${dark}`).toContain(SEARCH_HIT_HEX);
+        expect(JSON.stringify(css), `${key} ${dark}`).not.toContain("#976823");
+        // 朗读高亮没传覆盖参数，仍走原来的 legibleOn 适配。
+        expect(JSON.stringify(washCss(key, null, dark, "#c98a2e"))).not.toContain(SEARCH_HIT_HEX);
+      }
+      expect(foliateWash(key, null, true, JADE_DARK, SEARCH_HIT_HEX)).toEqual({
+        draw: key,
+        color: SEARCH_HIT_HEX,
+      });
+      expect(foliateWash(key, null, true, JADE_DARK).color, key).not.toBe(SEARCH_HIT_HEX);
+    }
+    // 读者挑的自定义色也不被覆盖。
+    expect(washCss("underline", MARKER, false, "#c98a2e", undefined).textDecorationColor).toBe(
+      washInk(MARKER, false),
+    );
   });
 });

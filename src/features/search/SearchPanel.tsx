@@ -172,6 +172,9 @@ interface SearchPanelProps {
    *  reader paints its hit markers live off the query, and the panel owns the
    *  field's state — the page would otherwise never see a keystroke. */
   onNeedleChange?: (needle: string) => void;
+  /** 阅读器里已有结果时，「清除标记」只收掉正文的框，不改查询。 */
+  marksHidden?: boolean;
+  onClearMarks?: () => void;
   /** Optional controlled range. The search page keeps it in the URL so a trip
    *  into a book and back does not silently widen the search. */
   scope?: SearchScope;
@@ -227,6 +230,8 @@ export function SearchPanel({
   focusOnMount = false,
   selectFirst = false,
   onNeedleChange,
+  marksHidden = false,
+  onClearMarks,
   scope: scopeProp,
   onScopeChange,
   selectedTagIds: tagIdsProp,
@@ -570,6 +575,20 @@ export function SearchPanel({
               </fieldset>
               <TagPicker tags={tags.data ?? []} values={tagIds} onChange={chooseTags} />
             </div>
+          )}
+          {onClearMarks && rows.length > 0 && (
+            <button
+              type="button"
+              aria-label="清除标记"
+              onClick={onClearMarks}
+              disabled={marksHidden}
+              className={cn(
+                "press focus-visible:focus-ring text-text-3 ml-auto shrink-0 rounded-full px-2 py-1 text-[11.5px]",
+                marksHidden && "opacity-50",
+              )}
+            >
+              清除标记
+            </button>
           )}
         </div>
       </div>

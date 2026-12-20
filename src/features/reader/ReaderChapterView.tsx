@@ -10,7 +10,7 @@ import type { TextRange } from "@/features/reader/selection";
 import type { FoliateStyle } from "@/features/reader/foliateStyle";
 import type { LayoutMode, PageTransition } from "@/features/reader/theme";
 import type { TtsWashStyle } from "@/features/reader/ttsWash";
-import { washCss } from "@/features/reader/ttsWash";
+import { SEARCH_HIT_HEX, washCss } from "@/features/reader/ttsWash";
 import type { PdfSearchMark } from "@/features/reader/pdfTextSelection";
 import { cn } from "@/lib/cn";
 import { useAccentHex } from "@/hooks/useTheme";
@@ -62,6 +62,8 @@ export function ReaderChapterView({
   bookId,
   isPdf,
   useFoliate,
+  /** 本次搜索的正文框已被读者一键清掉：三条路径都只收墨，不动查询。 */
+  marksHidden = false,
   paged,
   doublePage,
   chapterIdx,
@@ -82,6 +84,7 @@ export function ReaderChapterView({
   bookId: string;
   isPdf: boolean;
   useFoliate: boolean;
+  marksHidden?: boolean;
   paged: boolean;
   /** Two pages side by side; PDF only. */
   doublePage: boolean;
@@ -177,8 +180,17 @@ export function ReaderChapterView({
   const accent = useAccentHex();
   const searchMarkCustom =
     searchMark && (searchMarkStyle !== "highlight" || searchMarkColor !== null);
+  // 跟随主题色的线形也画搜索命中专用色，和荧光笔一致；读者挑的自定义色照旧走 legibleOn。
+  // 轮廓的框线比朗读标记收细一档，免得方框压过字本身。
   const searchMarkCss = searchMarkCustom
-    ? washCss(searchMarkStyle, searchMarkColor, prose.darkSurface, accent)
+    ? washCss(
+        searchMarkStyle,
+        searchMarkColor,
+        prose.darkSurface,
+        accent,
+        searchMarkColor === null ? SEARCH_HIT_HEX : undefined,
+        searchMarkStyle === "outline" ? "0.5px" : undefined,
+      )
     : null;
   // 荧光笔 + 跟随主题色是唯一走 `.search-hit` 玻璃细带的情况。正文里给它更实
   // 的底色（`.search-hit-body`），结果列表仍用原强度，书页上才找得到。
@@ -307,6 +319,7 @@ export function ReaderChapterView({
           style={foliate.style}
           annotations={foliate.annotations}
           ttsWash={foliate.ttsWash}
+          marksHidden={marksHidden}
           onSelect={foliate.onSelect}
           onAnnotationClick={foliate.onAnnotationClick}
           onAnchor={foliate.onAnchor}
@@ -445,7 +458,7 @@ export function ReaderChapterView({
                   {segment.text}
                 </mark>
               </a>
-            ) : searchMark ? (
+            ) : searchMark && !marksHidden ? (
               <mark
                 key={segment.key}
                 data-search-hit

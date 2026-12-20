@@ -498,6 +498,8 @@ type Props = {
   /** The read-aloud wash the reader chose: shape, ink, and the live accent
    *  for the book's iframe, which cannot inherit the DOM's CSS token. */
   ttsWash: { style: TtsWashStyle; color: string | null; accent: string };
+  /** 本次搜索的正文框已被读者一键清掉：命中列表和跳转不变，只是不画墨。 */
+  marksHidden?: boolean;
   /** A completed selection, or `null` when the user cleared it. */
   onSelect?: (selection: FoliateSelection | null) => void;
   /** A click on a painted highlight: `cfi` plus viewport coordinates. */
@@ -980,6 +982,7 @@ const FoliateBookView = forwardRef<FoliateHandle, Props>(function FoliateBookVie
     style,
     annotations,
     ttsWash,
+    marksHidden = false,
     onSelect,
     onAnnotationClick,
     onAnchor,
@@ -1419,9 +1422,9 @@ const FoliateBookView = forwardRef<FoliateHandle, Props>(function FoliateBookVie
   const searchMarkPainter = useCallback<FoliateOverlayerDraw>((rects, options) => {
     const markStyle = searchMarkStyleRef.current;
     const color = searchMarkColorRef.current;
-    // 主题色荧光笔：朗读高亮留在原来的淡色带，搜索命中要能在书页上找到。
-    // vendor 的 highlight 组固定乘 0.3，这里覆盖为 1 让 0.45 真正落地；
-    // 自定义色和其它形状照旧走 foliateWash，不被动过。
+    // 跟随主题色的搜索命中：荧光笔是更实的色带，四种线形是固定命中色实线。
+    // 两条都绕开朗读高亮的淡色带和 legibleOn 适配；读者挑的自定义色照旧。
+    // vendor 的 highlight 组固定乘 0.3，这里覆盖为 1 让 0.45 真正落地。
     if (markStyle === "highlight" && color === null) {
       const group = SEARCH_PAINTERS.highlight(rects, {
         ...options,
@@ -1430,8 +1433,20 @@ const FoliateBookView = forwardRef<FoliateHandle, Props>(function FoliateBookVie
       group.style.opacity = "1";
       return group;
     }
-    const wash = foliateWash(markStyle, color, styleRef.current.dark, ttsAccentRef.current);
-    return SEARCH_PAINTERS[wash.draw](rects, { ...options, color: wash.color });
+    const wash = foliateWash(
+      markStyle,
+      color,
+      styleRef.current.dark,
+      ttsAccentRef.current,
+      color === null ? SEARCH_HIT_HEX : undefined,
+    );
+    // 搜索命中的轮廓比朗读标记收细一档；vendor 默认 3px，方框会压过字。
+    // 其余形状照旧走各自 painter 的默认宽度。
+    return SEARCH_PAINTERS[wash.draw](rects, {
+      ...options,
+      ...(wash.draw === "outline" ? { width: 1.5 } : {}),
+      color: wash.color,
+    });
   }, []);
 
   // The settings meet the book wherever it is. Off erases the ink (the hits
@@ -1441,9 +1456,11 @@ const FoliateBookView = forwardRef<FoliateHandle, Props>(function FoliateBookVie
   // A repaint never jumps: the reader is where they are. The identity of
   // `markInk` is the trigger — the body reads the settings through the refs,
   // because the painter closure re-reads them at paint time anyway.
+  // 一键清框也在 markInk 里 gate：切章节重绘、样式或颜色变化都走这里，
+  // 清框后不会又被画回来；读者换词时父级的 marksHidden 复位，墨水随之回来。
   const markInk = useMemo(
-    () => ({ on: searchMark, style: searchMarkStyle, color: searchMarkColor }),
-    [searchMark, searchMarkStyle, searchMarkColor],
+    () => ({ on: searchMark && !marksHidden, style: searchMarkStyle, color: searchMarkColor }),
+    [searchMark, marksHidden, searchMarkStyle, searchMarkColor],
   );
   useEffect(() => {
     const view = viewRef.current;
@@ -1494,7 +1511,7 @@ const FoliateBookView = forwardRef<FoliateHandle, Props>(function FoliateBookVie
   const hitFrameRef = useRef<number | null>(null);
   const trackHitClose = useCallback(
     (doc: Document, move: PointerEvent) => {
-      if (!searchMarkRef.current) return;
+      if (!searchMarkRef.current || marksHidden) return;
       if (hitFrameRef.current !== null) return;
       hitFrameRef.current = window.requestAnimationFrame(() => {
         hitFrameRef.current = null;
@@ -1516,7 +1533,7 @@ const FoliateBookView = forwardRef<FoliateHandle, Props>(function FoliateBookVie
         }
       });
     },
-    [reportHitClose],
+    [reportHitClose, marksHidden],
   );
   const attachSection = useCallback(
     (event: Event) => {

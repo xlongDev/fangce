@@ -86,6 +86,36 @@ describe("SearchPanel 结果展示", () => {
     searchData = [];
   });
 
+  it("有结果时提供清除标记按钮，清框后禁用但结果列表仍在", async () => {
+    const user = userEvent.setup();
+    searchData = [
+      {
+        bookId: "a",
+        bookTitle: "甲书",
+        chapterIdx: 0,
+        chapterTitle: "第 1 章",
+        snippet: "正文里\u0002命中\u0003的词",
+        offset: 3,
+      },
+    ];
+    const onClearMarks = vi.fn();
+    const { rerender } = render(
+      <SearchPanel bookId="a" onPick={vi.fn()} onClearMarks={onClearMarks} />,
+    );
+    await user.type(screen.getByRole("textbox", { name: "搜索正文" }), "命中");
+    const button = screen.getByRole("button", { name: "清除标记" }) as HTMLButtonElement;
+    expect(button.disabled).toBe(false);
+    await user.click(button);
+    expect(onClearMarks).toHaveBeenCalledTimes(1);
+    expect(screen.getByText("命中")).toBeTruthy();
+
+    rerender(<SearchPanel bookId="a" onPick={vi.fn()} onClearMarks={onClearMarks} marksHidden />);
+    expect((screen.getByRole("button", { name: "清除标记" }) as HTMLButtonElement).disabled).toBe(
+      true,
+    );
+    searchData = [];
+  });
+
   it("返回时把结果封面注册为飞行的落点", async () => {
     const user = userEvent.setup();
     searchData = [

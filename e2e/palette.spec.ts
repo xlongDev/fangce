@@ -385,3 +385,48 @@ test("主题色荧光笔的正文命中在深浅主题下都更实", async ({ pa
     expect(hitRgb, `theme ${theme}`).toBe("249 171 58");
   }
 });
+
+/**
+ * 四种线形也跟荧光笔一样跟随搜索命中色：面板里显示 #f9ab3a，正文里就得画
+ * 这个色，而不是 legibleOn 给朗读线留的暗金适配色。自定义色不在此列。
+ * 每种形状一个用例：addInitScript 会累积在同一个 page 上，循环里只有一个能生效。
+ */
+for (const style of ["underline", "strikethrough", "squiggly", "outline"] as const) {
+  test(`跟随主题色的${style}命中在深浅主题下都画 #f9ab3a`, async ({ page }) => {
+    await page.addInitScript((value) => {
+      localStorage.setItem(
+        "fangce.reader",
+        JSON.stringify({
+          state: { searchMark: true, searchMarkStyle: value, searchMarkColor: null },
+          version: 14,
+        }),
+      );
+    }, style);
+    await page.goto("/?demo=1");
+    await expect(page.locator("[data-shelf-scroller]")).toBeVisible();
+    await page.evaluate(() =>
+      window.dispatchEvent(
+        new CustomEvent("fangce:navigate", {
+          detail: "/reader?book=demo-1&chapter=0&q=%E8%BA%AB%E4%BD%93&at=0",
+        }),
+      ),
+    );
+
+    const mark = page.locator("[data-reading-content] mark[data-search-hit]").first();
+    await expect(mark).toBeVisible();
+
+    for (const theme of ["light", "dark"] as const) {
+      await page.evaluate(
+        (value) => document.documentElement.setAttribute("data-theme", value),
+        theme,
+      );
+      const ink = await mark.evaluate((el, shape) => {
+        const s = getComputedStyle(el);
+        return shape === "outline" ? s.textShadow : s.textDecorationColor;
+      }, style);
+      expect(ink, `${style} / ${theme}`).toContain("rgb(249, 171, 58)");
+      // 轮廓的框线收细到 0.5px，朗读标记仍是 1px。
+      if (style === "outline") expect(ink, theme).toContain("0.5px");
+    }
+  });
+}

@@ -456,6 +456,11 @@ export function ReaderView({
   // reports every keystroke back — the PDF's hit markers paint live off it,
   // the same ink-as-you-type the foliate path draws.
   const [searchSeed, setSearchSeed] = useState("");
+  /** 被读者一键清掉正文框的那次查询。会话级、不持久化：结果列表和跳转都
+   *  保留，只是不再画框。存的是词而不是布尔——换词时比较自然失效，不需要
+   *  在 effect 里复位状态（那会触发一次多余渲染）。 */
+  const [clearedSeed, setClearedSeed] = useState<string | null>(null);
+  const marksHidden = clearedSeed !== null && clearedSeed === searchSeed;
   /** The search hit the reader just clicked on a PDF page, as
    *  `chapterIdx:offset`; consumed by the page view after one reveal. */
   const [pdfFocusKey, setPdfFocusKey] = useState<string | null>(null);
@@ -2027,14 +2032,17 @@ export function ReaderView({
   // gated by 搜索命中标记 like every other renderer.
   const pdfSearchQuery = useSearch(isPdf ? searchSeed : "", bookId, null);
   const pdfSearchMarks = useMemo(() => {
-    if (!isPdf || !settings.searchMark) return [] as (PdfSearchMark & { chapterIdx: number })[];
+    if (!isPdf || !settings.searchMark || marksHidden)
+      return [] as (PdfSearchMark & { chapterIdx: number })[];
     return (pdfSearchQuery.data ?? []).flatMap((hit) => {
       const needle = searchHitNeedle(hit.snippet);
       return needle
         ? [{ key: `${hit.chapterIdx}:${hit.offset}`, chapterIdx: hit.chapterIdx, ...needle }]
         : [];
     });
-  }, [isPdf, settings.searchMark, pdfSearchQuery.data]);
+  }, [isPdf, settings.searchMark, marksHidden, pdfSearchQuery.data]);
+  /** 面板里的「清除标记」：只收掉正文的框，不动查询、结果列表和跳转。 */
+  const clearMarks = useCallback(() => setClearedSeed(searchSeed), [searchSeed]);
   const pdfSearchMarksByPage = useMemo(() => {
     const byPage = new Map<number, PdfSearchMark[]>();
     for (const mark of pdfSearchMarks) {
@@ -2651,6 +2659,7 @@ export function ReaderView({
             bookId={bookId}
             isPdf={isPdf}
             useFoliate={useFoliate}
+            marksHidden={marksHidden}
             paged={paged}
             doublePage={layoutMode === "double"}
             chapterIdx={chapterIdx}
@@ -2940,6 +2949,8 @@ export function ReaderView({
           search={{
             useFoliate,
             seed: searchSeed,
+            marksHidden,
+            onClearMarks: clearMarks,
             onFoliateSearch: (query) => foliateRef.current?.search(query) ?? Promise.resolve([]),
             onFoliatePick: (cfi) => {
               setPanel("none");

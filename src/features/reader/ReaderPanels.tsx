@@ -123,6 +123,9 @@ export function ReaderPanels({
     /** foliate books search inside their own renderer; the rest hit the index. */
     useFoliate: boolean;
     seed: string;
+    /** 本次搜索的正文框已被一键清掉；换词时复位。 */
+    marksHidden: boolean;
+    onClearMarks: () => void;
     onFoliateSearch: (query: string) => Promise<FoliateSearchHit[]>;
     onFoliatePick: (cfi: string) => void;
     onPick: (hit: SearchHit, needle: string) => void;
@@ -210,6 +213,9 @@ export function ReaderPanels({
               (search.useFoliate ? (
                 <FoliateSearchPanel
                   initialQuery={search.seed}
+                  marksHidden={search.marksHidden}
+                  onClearMarks={search.onClearMarks}
+                  onNeedleChange={search.onNeedleChange}
                   onSearch={search.onFoliateSearch}
                   onPick={search.onFoliatePick}
                 />
@@ -217,6 +223,8 @@ export function ReaderPanels({
                 <SearchPanel
                   bookId={bookId}
                   initialQuery={search.seed}
+                  marksHidden={search.marksHidden}
+                  onClearMarks={search.onClearMarks}
                   onPick={search.onPick}
                   onPickRag={search.onPickRag}
                   maxChapter={search.maxChapter}

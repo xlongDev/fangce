@@ -163,6 +163,11 @@ function washBand(color: TtsWashColor, dark: boolean): string {
  * One wash as inline style. Used by the prose path directly and, serialised by
  * `washRule`, by the PDF path — one source, so the two cannot drift.
  *
+ * `inkOverride` is the search hit's fixed amber. A line drawn for a search
+ * follows the hex the settings panel shows (#f9ab3a) instead of the legibleOn
+ * ink a spoken line needs on paper. Only the search path passes it; the voice,
+ * annotations and custom inks keep their own readable colour.
+ *
  * 轮廓 is drawn as a four-way `text-shadow` rather than CSS `outline`: an
  * outline is never broken across lines, so a run that wraps would get one box
  * spanning several lines, while a shadow follows the glyphs and takes no part
@@ -173,8 +178,10 @@ export function washCss(
   color: TtsWashColor,
   dark: boolean,
   accent?: string,
+  inkOverride?: string,
+  outlineWidth = "1px",
 ): CSSProperties {
-  const ink = washInk(color, dark, accent);
+  const ink = inkOverride ?? washInk(color, dark, accent);
   switch (style) {
     case "underline":
       return {
@@ -200,7 +207,7 @@ export function washCss(
       };
     case "outline":
       return {
-        textShadow: `1px 0 0 ${ink}, -1px 0 0 ${ink}, 0 1px 0 ${ink}, 0 -1px 0 ${ink}`,
+        textShadow: `${outlineWidth} 0 0 ${ink}, -${outlineWidth} 0 0 ${ink}, 0 ${outlineWidth} 0 ${ink}, 0 -${outlineWidth} 0 ${ink}`,
       };
     default:
       return { backgroundColor: washBand(color, dark), borderRadius: "2px" };
@@ -236,8 +243,10 @@ export function foliateWash(
   color: TtsWashColor,
   dark: boolean,
   accent: string,
+  inkOverride?: string,
 ): { draw: TtsWashStyle; color: string } {
-  if (style !== "highlight") return { draw: style, color: washInk(color, dark, accent) };
+  if (style !== "highlight")
+    return { draw: style, color: inkOverride ?? washInk(color, dark, accent) };
   const alpha =
     color === null
       ? dark
