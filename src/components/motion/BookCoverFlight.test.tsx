@@ -78,9 +78,20 @@ describe("the cover flight's dissolve fallback", () => {
   });
 
   it("cancels the flight when returning to a page with no cover to land on", () => {
-    render(<BookCoverFlight pathname="/search" />);
+    render(<BookCoverFlight pathname="/settings" />);
     expect(flight()).toBeNull();
     expect(useBookHandoff.getState().id).toBeNull();
+  });
+
+  it("flies home to a search result, now that hits carry landing covers", async () => {
+    render(<BookCoverFlight pathname="/search" />);
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(60);
+      useBookHandoff.getState().land("book", TO);
+      await vi.advanceTimersByTimeAsync(20);
+    });
+    expect(phase()).toBe("landing");
+    expect(flight()).not.toBeNull();
   });
 
   it("flies to a notes cover instead of cancelling on arrival", async () => {

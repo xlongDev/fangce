@@ -81,7 +81,9 @@ export function ReaderHost({
   const navigate = useNavigate();
   // Where this book was opened from. The shell wrote it down on the way in.
   const returnPath = useChrome((s) => s.readerReturnPath);
-  const backLabel = BACK_LABELS[returnPath] ?? "返回书库";
+  // The return path can carry a query (the search page's needle); labels are
+  // keyed by the bare route.
+  const backLabel = BACK_LABELS[returnPath.split("?")[0]!] ?? "返回书库";
   const goBack = useCallback(() => navigate(returnPath), [navigate, returnPath]);
 
   const book = useBook(bookId);

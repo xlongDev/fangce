@@ -18,12 +18,14 @@ import { useLandingBox } from "./useLandingBox";
 function Probe({
   visible,
   origin,
+  side = "shelf",
 }: {
   visible?: (box: Omit<CoverBox, "radius">) => boolean;
   origin?: Exclude<CoverOrigin, null>;
+  side?: "shelf" | "reader";
 }) {
   const ref = useRef<HTMLDivElement>(null);
-  useLandingBox("b1", ref, "shelf", visible, origin);
+  useLandingBox("b1", ref, side, visible, origin);
   return <div ref={ref} data-probe />;
 }
 
@@ -158,6 +160,31 @@ describe("useLandingBox", () => {
 
     await new Promise((resolve) => setTimeout(resolve, 150));
     expect(land).not.toHaveBeenCalled();
+  });
+
+  it("claims the reader's cover while a closing dialog still hides the page", async () => {
+    const land = vi.fn<(id: string, to: CoverBox) => void>();
+    // ⌘F: the panel closes and the reader navigates in one gesture. Radix keeps
+    // the incoming page aria-hidden until its exit animation ends — measured at
+    // over 600ms — while the flight only waits 200ms for a destination.
+    useBookHandoff.setState({
+      id: "b1",
+      coverUrl: null,
+      from: null,
+      to: null,
+      side: "shelf",
+      origin: null,
+      launched: false,
+      land,
+    });
+    const { container } = render(
+      <div aria-hidden="true">
+        <Probe side="reader" />
+      </div>,
+    );
+    rects(container, () => 100);
+
+    await vi.waitFor(() => expect(land).toHaveBeenCalled());
   });
 
   it("reads the destination without waiting for a frame", async () => {

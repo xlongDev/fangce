@@ -247,7 +247,7 @@ export function AppShell() {
   // backdrop, so title bar, sidebar and panels read as one material with the
   // page. A manually picked night surface darkens the chrome even in a light
   // app theme, and vice versa.
-  const { pathname, state } = useLocation();
+  const { pathname, search, state } = useLocation();
   const reading = pathname.startsWith("/reader");
 
   /**
@@ -357,11 +357,13 @@ export function AppShell() {
   // Remember where a book was opened from, for the reader's 返回. Written from
   // the shell because every route lands here and the reader is not mounted
   // when the trip starts; `reading` is excluded so a reader-to-reader jump
-  // (a citation in another book) cannot overwrite the real origin.
+  // (a citation in another book) cannot overwrite the real origin. The query
+  // string is part of the path: the search page keeps its needle there, so
+  // returning from a hit must land back on the same results, not an empty box.
   const setReaderReturnPath = useChrome((s) => s.setReaderReturnPath);
   useEffect(() => {
-    if (!reading) setReaderReturnPath(pathname);
-  }, [reading, pathname, setReaderReturnPath]);
+    if (!reading) setReaderReturnPath(pathname + search);
+  }, [reading, pathname, search, setReaderReturnPath]);
 
   return (
     // The read-aloud engine is hosted here rather than in the reader, so a

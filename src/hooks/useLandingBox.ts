@@ -72,9 +72,17 @@ export function useLandingBox(
       // The shelf stays mounted under every route; while it is hidden it is
       // `aria-hidden`, and its tiles must not compete with the page that really
       // is on screen for the same flight.
+      //
+      // The reader is the opposite case. ⌘F closes its dialog and navigates in
+      // one gesture, and Radix keeps the incoming page `aria-hidden` for the
+      // whole exit animation — measured past 600ms, far beyond the flight's
+      // 200ms patience. Skipping the header there meant no landing box ever
+      // arrived, so the cover dissolved over the prose instead of flying into
+      // the reader. Its geometry is live and tracked until launch; only a shelf
+      // tile needs the visibility gate.
       if (
         element &&
-        !element.closest('[aria-hidden="true"]') &&
+        (side === "reader" || !element.closest('[aria-hidden="true"]')) &&
         !useBookHandoff.getState().launched
       ) {
         const box = rectOf(element);
@@ -118,5 +126,5 @@ export function useLandingBox(
       disposed = true;
       cancelAnimationFrame(frame);
     };
-  }, [landing, launched, id, land, ref, visible]);
+  }, [landing, launched, id, land, ref, visible, side]);
 }

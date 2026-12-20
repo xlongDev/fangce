@@ -17,8 +17,9 @@ import { useBookHandoff, type CoverBox } from "@/stores/book-handoff";
  * It renders in the overlay host, so `fixed` means the window.
  */
 /** A route with a cover the reader's thumbnail can land on. 笔记 keeps one per
- *  book section; the rest are the shelf views. */
-const hasCoverLanding = (path: string) => path === "/notes" || SHELF_VIEWS.has(path);
+ *  book section, the search page one per result, the rest are the shelf views. */
+const hasCoverLanding = (path: string) =>
+  path === "/notes" || path === "/search" || SHELF_VIEWS.has(path);
 
 export function BookCoverFlight({ pathname }: { pathname: string }) {
   const m = useMotion();
@@ -36,7 +37,7 @@ export function BookCoverFlight({ pathname }: { pathname: string }) {
   const arrived = side === "reader" ? hasCoverLanding(pathname) : pathname === "/reader";
 
   // Nobody is going to fly this one: reduced motion, a handoff that never got
-  // an origin, or a return to a page with no cover to land on (搜索/设置…).
+  // an origin, or a return to a page with no cover to land on (设置/统计…).
   // Both ends hide their own cover while `id` matches, so a handoff left set
   // would keep a cover hidden for the rest of the session — clear it instead
   // of waiting for a landing.
