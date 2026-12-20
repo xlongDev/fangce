@@ -5,10 +5,12 @@ import { BookOpen, ClockCounterClockwise, MagnifyingGlass, Trash, X } from "@pho
 import { GlassIconButton } from "@/components/glass/button";
 import { GlassInput } from "@/components/glass/input";
 import { QueryError } from "@/components/common/QueryError";
+import { TagPicker } from "@/features/search/TagPicker";
 import { hitLocation, parseSnippet } from "@/features/search/snippet";
 import { useLandingBox } from "@/hooks/useLandingBox";
 import { useSemanticSearch } from "@/hooks/useRag";
 import { useBooks } from "@/hooks/useLibrary";
+import { useTags } from "@/hooks/useTags";
 import { useSearch } from "@/hooks/useSearch";
 import { cn } from "@/lib/cn";
 import { useMotion } from "@/lib/motion";
@@ -224,6 +226,7 @@ export function SearchPanel({
   const [mode, setMode] = useState<SearchMode>("fulltext");
   const [submitted, setSubmitted] = useState("");
   const [scope, setScope] = useState<SearchScope>("all");
+  const [selectedTagId, setSelectedTagId] = useState<string | null>(null);
   const m = useMotion();
   const listRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
@@ -232,13 +235,35 @@ export function SearchPanel({
   // filter pass, not another read. Scoping only makes sense on the library-wide
   // page — the reader's own panel is already inside one book.
   const books = useBooks({ filter: "all" });
+  const tags = useTags();
+  const selectedTag = useMemo(
+    () => tags.data?.find((tag) => tag.id === selectedTagId) ?? null,
+    [tags.data, selectedTagId],
+  );
   const scopeIds = useMemo(() => {
-    if (bookId !== null || scope === "all" || !books.data) return null;
+    if (bookId !== null || !books.data) return null;
+    const wanted = selectedTag?.name.toLocaleLowerCase();
     const ids = books.data
-      .filter((book) => (scope === "favorites" ? book.favorite : book.lastReadAt != null))
+      .filter((book) => {
+        if (scope === "favorites" && !book.favorite) return false;
+        if (scope === "recent" && book.lastReadAt == null) return false;
+        return (
+          wanted === undefined || book.tags.some((name) => name.toLocaleLowerCase() === wanted)
+        );
+      })
       .map((book) => book.id);
-    return ids.length > 0 ? ids : null;
-  }, [bookId, scope, books.data]);
+    // An unfiltered library keeps the `null` fast path. A narrowed range with
+    // no books must stay empty — falling back to the whole library would be
+    // the opposite of what the reader asked for.
+    if (scope === "all" && !selectedTag) return null;
+    return ids;
+  }, [bookId, scope, books.data, selectedTag]);
+  const noScopedBooks = fulltext && scopeIds !== null && scopeIds.length === 0;
+  // A narrowing chosen before the shelf arrives must not run one whole-library
+  // scan in the meantime: that is the very thing the narrowing is there to
+  // avoid.
+  const waitingForScope =
+    bookId === null && (scope !== "all" || selectedTag !== null) && !books.data;
   // Covers for the result rows, from the same shelf cache the scope uses — no
   // extra read. A book without a cover gets the placeholder the shelf uses.
   const covers = useMemo(() => {
@@ -246,9 +271,12 @@ export function SearchPanel({
     for (const book of books.data ?? []) map.set(book.id, book.coverUrl ?? null);
     return map;
   }, [books.data]);
-  const query = useSearch(needle, bookId, scopeIds, fulltext);
+  const query = useSearch(needle, bookId, scopeIds, fulltext && !noScopedBooks && !waitingForScope);
   const semantic = useSemanticSearch(submitted, bookId, maxChapter ?? null);
   const trimmed = needle.trim();
+  const scopeLabel =
+    scope === "all" ? "全部" : (SCOPES.find((item) => item.value === scope)?.label ?? "全部");
+  const searchScopeLabel = selectedTag ? `${scopeLabel} · ${selectedTag.name}` : scopeLabel;
 
   // The opening seed is a needle too: a drawer that opens with one must have
   // its markers painted before the first keystroke. Mount-only on purpose —
@@ -471,34 +499,49 @@ export function SearchPanel({
             </p>
           )}
           {fulltext && bookId === null && (
-            <fieldset
-              className="glass m-0 ml-auto flex shrink-0 gap-0.5 rounded-full border-0 p-0.5"
-              aria-label="检索范围"
-            >
-              {SCOPES.map(({ value, label }) => (
-                <button
-                  key={value}
-                  type="button"
-                  aria-pressed={scope === value}
-                  onClick={() => {
-                    setScope(value);
-                    setActive(-1);
-                  }}
-                  className={cn(SEGMENT_CLASS, scope !== value && "text-text-3 hover:text-text-2")}
-                >
-                  {scope === value && (
-                    <motion.span
-                      layoutId="search-scope-pill"
-                      aria-hidden
-                      data-segment-pill
-                      className="glass-accent-liquid absolute inset-0 rounded-full"
-                      transition={m.reduce ? { duration: 0 } : m.layout}
-                    />
-                  )}
-                  <span className={cn("relative", scope === value && "segment-ink")}>{label}</span>
-                </button>
-              ))}
-            </fieldset>
+            <div className="ml-auto flex shrink-0 items-center gap-1.5">
+              <fieldset
+                className="glass m-0 flex gap-0.5 rounded-full border-0 p-0.5"
+                aria-label="检索范围"
+              >
+                {SCOPES.map(({ value, label }) => (
+                  <button
+                    key={value}
+                    type="button"
+                    aria-pressed={scope === value}
+                    onClick={() => {
+                      setScope(value);
+                      setActive(-1);
+                    }}
+                    className={cn(
+                      SEGMENT_CLASS,
+                      scope !== value && "text-text-3 hover:text-text-2",
+                    )}
+                  >
+                    {scope === value && (
+                      <motion.span
+                        layoutId="search-scope-pill"
+                        aria-hidden
+                        data-segment-pill
+                        className="glass-accent-liquid absolute inset-0 rounded-full"
+                        transition={m.reduce ? { duration: 0 } : m.layout}
+                      />
+                    )}
+                    <span className={cn("relative", scope === value && "segment-ink")}>
+                      {label}
+                    </span>
+                  </button>
+                ))}
+              </fieldset>
+              <TagPicker
+                tags={tags.data ?? []}
+                value={selectedTagId}
+                onChange={(id) => {
+                  setSelectedTagId(id);
+                  setActive(-1);
+                }}
+              />
+            </div>
           )}
         </div>
       </div>
@@ -551,6 +594,10 @@ export function SearchPanel({
           </div>
         ) : !fulltext && submitted.trim() === "" ? (
           <p className="text-text-3 text-[13px] leading-relaxed">按回车开始语义检索。</p>
+        ) : noScopedBooks ? (
+          <p className="text-text-3 text-[13px] leading-relaxed">
+            当前范围（{searchScopeLabel}）里没有书籍，换一个标签或范围试试。
+          </p>
         ) : (fulltext ? query : semantic).isPending ? (
           // Same shape as a hit, so the list does not jump when it lands.
           // A library-wide scan can take seconds on a large shelf — say what
@@ -558,9 +605,7 @@ export function SearchPanel({
           <div className="space-y-3">
             {fulltext && (
               <p className="text-text-3 text-[12px]">
-                {scope === "all"
-                  ? "正在检索全部书籍，书多时可能需要几秒…"
-                  : `正在检索${SCOPES.find((item) => item.value === scope)?.label}书籍…`}
+                {`正在检索${searchScopeLabel}范围内的书籍，书多时可能需要几秒…`}
               </p>
             )}
             {Array.from({ length: 3 }, (_, index) => (

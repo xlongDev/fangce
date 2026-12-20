@@ -108,6 +108,24 @@ test("⌘F opens the library-wide search", async ({ page }) => {
   await expect(dialog).toHaveCount(0);
 });
 
+/** Escape inside the new tag picker belongs to the picker, not the shell. */
+test("the tag picker folds on Escape without closing search", async ({ page }) => {
+  await page.goto("/?demo=1&tags=1");
+  await page.keyboard.press("Control+f");
+
+  const dialog = page.getByRole("dialog");
+  const trigger = dialog.getByRole("button", { name: "检索标签" });
+  await expect(trigger).toBeVisible();
+  await trigger.click();
+
+  const tagField = dialog.getByRole("textbox", { name: "搜索标签" });
+  await expect(tagField).toBeFocused();
+  await page.keyboard.press("Escape");
+  await expect(tagField).toHaveCount(0);
+  await expect(dialog).toBeVisible();
+  await expect(trigger).toBeFocused();
+});
+
 /**
  * The row highlight is ONE element that glides from row to row, not one that
  * remounts per row. A `layoutId` on each active row re-measured and re-rasterised

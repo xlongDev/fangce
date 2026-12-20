@@ -13,6 +13,7 @@ import { ArrowUDownLeft, MagnifyingGlass } from "@phosphor-icons/react";
 
 import { effectiveKeys, formatShortcut, scoreCommand, type Command } from "@/lib/commands";
 import { useBookCommands } from "@/features/command/useBookCommands";
+import { tagPickerOpen } from "@/features/search/tagPickerState";
 import { ragHitPath, readerPathForHit } from "@/features/search/snippet";
 import { useCommandStore } from "@/stores/commands";
 import { useCommandPalette } from "@/stores/command-palette";
@@ -59,6 +60,11 @@ export function CommandPalette() {
         searching ? "在所有已导入的书籍正文里查找。" : "输入命令，或直接搜书名 / 作者打开一本书。"
       }
       widthClass="w-[min(94vw,620px)]"
+      // An open tag picker takes Escape for itself: it folds instead of
+      // closing the whole search shell.
+      onEscapeKeyDown={(event) => {
+        if (tagPickerOpen()) event.preventDefault();
+      }}
     >
       {/* Remount per open *and* per mode: the query and the selection reset
           without a state-syncing effect. */}

@@ -29,8 +29,9 @@ function useSettled(value: string, delay: number): string {
 /**
  * Chapters whose text contains `needle`, spread across the books that hold it.
  *
- * The query key is the settled needle, so a burst of keystrokes is one cache
- * entry rather than four that are immediately stale.
+ * The query key is the settled needle plus its scope, so a burst of keystrokes
+ * is one cache entry rather than four that are immediately stale — and a
+ * scope change never borrows another scope's hits.
  */
 export function useSearch(
   needle: string,
@@ -40,13 +41,16 @@ export function useSearch(
 ) {
   const trimmed = needle.trim();
   const settled = useSettled(trimmed, SETTLE_MS);
-  const scope = bookIds?.length ? bookIds : null;
+  // `null` means no scope. An explicit empty array means "this scope contains
+  // no books" and must stay empty: sending it to the backend would read as
+  // no scope and silently search the whole library.
+  const emptyScope = bookIds !== null && bookIds.length === 0;
   return useQuery({
-    queryKey: ["search", settled, bookId, scope],
+    queryKey: ["search", settled, bookId, bookIds],
     queryFn: () => {
-      return ipc.searchQuery(settled, bookId, scope, null);
+      return ipc.searchQuery(settled, bookId, bookIds, null);
     },
-    enabled: enabled && settled.length > 0,
+    enabled: enabled && settled.length > 0 && !emptyScope,
     staleTime: 10_000,
   });
 }

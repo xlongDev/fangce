@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import { render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 
@@ -7,6 +7,23 @@ import { useBookHandoff } from "@/stores/book-handoff";
 
 const searchCalls: (string[] | null)[] = [];
 let searchData: unknown[] = [];
+let booksData: Record<string, unknown>[] = [];
+
+const defaultBooks = () => {
+  booksData = [
+    {
+      id: "a",
+      title: "A",
+      favorite: true,
+      lastReadAt: 1,
+      coverUrl: "data:image/a",
+      tags: ["科幻"],
+    },
+    { id: "b", title: "B", favorite: false, lastReadAt: 2, coverUrl: null, tags: ["科幻", "历史"] },
+    { id: "c", title: "C", favorite: false, lastReadAt: null, coverUrl: null, tags: ["历史"] },
+  ];
+};
+defaultBooks();
 
 vi.mock("@/hooks/useSearch", () => ({
   useSearch: (_needle: string, _bookId: string | null, bookIds: string[] | null) => {
@@ -16,11 +33,15 @@ vi.mock("@/hooks/useSearch", () => ({
 }));
 
 vi.mock("@/hooks/useLibrary", () => ({
-  useBooks: () => ({
+  useBooks: () => ({ data: booksData }),
+}));
+
+vi.mock("@/hooks/useTags", () => ({
+  useTags: () => ({
     data: [
-      { id: "a", title: "A", favorite: true, lastReadAt: 1, coverUrl: "data:image/a" },
-      { id: "b", title: "B", favorite: false, lastReadAt: 2, coverUrl: null },
-      { id: "c", title: "C", favorite: false, lastReadAt: null, coverUrl: null },
+      { id: "t1", name: "科幻", count: 2 },
+      { id: "t2", name: "历史", count: 2 },
+      { id: "t3", name: "无人", count: 0 },
     ],
   }),
 }));
@@ -34,6 +55,12 @@ vi.mock("@/hooks/useRag", () => ({
     refetch: vi.fn(),
   }),
 }));
+
+beforeEach(() => {
+  defaultBooks();
+  searchData = [];
+  searchCalls.length = 0;
+});
 
 describe("SearchPanel 结果展示", () => {
   it("hit 用书自己的 coverUrl 渲染真封面，而不是占位符", async () => {
@@ -128,6 +155,59 @@ describe("SearchPanel 检索范围", () => {
     expect(
       screen.getByRole("button", { name: "语义" }).querySelector("[data-segment-pill]"),
     ).not.toBeNull();
+  });
+
+  it("选标签后只把带该标签的书传给检索，并与收藏范围取交集", async () => {
+    const user = userEvent.setup();
+    render(<SearchPanel onPick={vi.fn()} onPickRag={vi.fn()} />);
+
+    await user.click(screen.getByRole("button", { name: "检索标签" }));
+    await user.click(screen.getByRole("button", { name: /科幻2/ }));
+    expect(searchCalls.at(-1)).toEqual(["a", "b"]);
+
+    await user.click(screen.getByRole("button", { name: "收藏" }));
+    expect(searchCalls.at(-1)).toEqual(["a"]);
+
+    // 「全部标签」 clears the tag without resetting 收藏.
+    await user.click(screen.getByRole("button", { name: "检索标签" }));
+    await user.click(screen.getByRole("button", { name: "全部标签" }));
+    expect(searchCalls.at(-1)).toEqual(["a"]);
+  });
+
+  it("标签搜索按拼音首字母找到标签", async () => {
+    const user = userEvent.setup();
+    render(<SearchPanel onPick={vi.fn()} onPickRag={vi.fn()} />);
+
+    await user.click(screen.getByRole("button", { name: "检索标签" }));
+    await user.type(screen.getByRole("textbox", { name: "搜索标签" }), "kh");
+    expect(screen.getByRole("button", { name: "科幻2" })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "历史2" })).toBeNull();
+  });
+
+  it("范围里没有书时保持空集，不退回全库检索", async () => {
+    const user = userEvent.setup();
+    booksData = [
+      { id: "c", title: "C", favorite: false, lastReadAt: null, coverUrl: null, tags: [] },
+    ];
+    render(<SearchPanel onPick={vi.fn()} onPickRag={vi.fn()} />);
+
+    await user.click(screen.getByRole("button", { name: "收藏" }));
+    await user.type(screen.getByRole("textbox", { name: "搜索正文" }), "命中");
+    expect(searchCalls.at(-1)).toEqual([]);
+    expect(screen.getByText(/当前范围（收藏）里没有书籍/)).toBeTruthy();
+  });
+
+  it("标签选择器只在库级全文模式出现", async () => {
+    const user = userEvent.setup();
+    const inBook = render(<SearchPanel bookId="b1" onPick={vi.fn()} onPickRag={vi.fn()} />);
+    expect(screen.queryByRole("button", { name: "检索标签" })).toBeNull();
+    inBook.unmount();
+
+    const library = render(<SearchPanel onPick={vi.fn()} onPickRag={vi.fn()} />);
+    expect(screen.getByRole("button", { name: "检索标签" })).toBeTruthy();
+    await user.click(screen.getByRole("button", { name: "语义" }));
+    expect(screen.queryByRole("button", { name: "检索标签" })).toBeNull();
+    library.unmount();
   });
 });
 
