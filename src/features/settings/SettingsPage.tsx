@@ -1,4 +1,13 @@
-import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
+import {
+  memo,
+  useCallback,
+  useEffect,
+  useId,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import {
   Archive,
   ArrowsClockwise,
@@ -104,6 +113,11 @@ function scrolledToEnd(root: HTMLElement): boolean {
  */
 function reachableTop(root: HTMLElement, top: number): number {
   return Math.min(top, root.scrollHeight - root.clientHeight);
+}
+
+/** Ease-in-out cubic: slow off the mark, soft landing. */
+function easeInOut(p: number): number {
+  return p < 0.5 ? 4 * p * p * p : 1 - Math.pow(-2 * p + 2, 3) / 2;
 }
 
 const THEMES: readonly { value: ThemeMode; label: string; icon: typeof Sun }[] = [
@@ -315,13 +329,6 @@ function AccentRow({
 }
 
 export function SettingsPage() {
-  const theme = useSettings((s) => s.theme);
-  const accent = useSettings((s) => s.accent);
-  const transparency = useSettings((s) => s.transparency);
-  const setTheme = useSettings((s) => s.setTheme);
-  const setAccent = useSettings((s) => s.setAccent);
-  const setTransparency = useSettings((s) => s.setTransparency);
-
   const scrollRef = useRef<HTMLDivElement>(null);
   const [active, setActive] = useState<SectionId>("appearance");
   const reduce = useReducedMotion();
@@ -361,6 +368,8 @@ export function SettingsPage() {
   const jumping = useRef<{ id: SectionId; top: number } | null>(null);
   /** A rail jump waiting for a group whose config is still resolving. */
   const jumpFrame = useRef<number | undefined>(undefined);
+  /** The running jump scroll, so a new click, wheel or unmount can stop it. */
+  const scrollAnim = useRef<number | undefined>(undefined);
 
   /**
    * Where a finished jump left the pane.
@@ -459,6 +468,10 @@ export function SettingsPage() {
     // `scroll` because a jump's own smooth scroll fires that too — the same
     // reason the shelf does it, and the same events.
     const drop = () => {
+      if (scrollAnim.current !== undefined) {
+        cancelAnimationFrame(scrollAnim.current);
+        scrollAnim.current = undefined;
+      }
       if (jumping.current === null) return;
       jumping.current = null;
       settled.current = root.scrollTop;
@@ -468,6 +481,7 @@ export function SettingsPage() {
     return () => {
       clearTimeout(settle);
       if (jumpFrame.current !== undefined) cancelAnimationFrame(jumpFrame.current);
+      if (scrollAnim.current !== undefined) cancelAnimationFrame(scrollAnim.current);
       resize.disconnect();
       root.removeEventListener("scroll", onScroll);
       root.removeEventListener("wheel", drop);
@@ -493,7 +507,39 @@ export function SettingsPage() {
         }
         const top = Math.max(target.offsetTop - 16, 0);
         jumping.current = { id, top };
-        root.scrollTo({ top, behavior: reduce ? "auto" : "smooth" });
+        if (scrollAnim.current !== undefined) cancelAnimationFrame(scrollAnim.current);
+        scrollAnim.current = undefined;
+        if (reduce) {
+          root.scrollTop = top;
+        } else {
+          // Not `scrollTo({ behavior: "smooth" })`: WebKit's native smooth
+          // scroll covers a ~5,700px jump in about eight frames (~700px a
+          // frame), and painting a band that size on this page takes 30–60ms
+          // — measured as 42–64ms frames, which is what made the highlight
+          // slide stutter. A gentler ease-in-out spread over ~40 frames keeps
+          // each band small, and the per-frame cap stops a single slow frame
+          // (a dense stretch of glass controls) from snowballing into a jump
+          // two or three times larger on the next one.
+          const from = root.scrollTop;
+          const distance = Math.abs(top - from);
+          const duration = Math.min(560, Math.max(240, 220 + distance * 0.06));
+          const started = performance.now();
+          const step = (now: number) => {
+            const p = Math.min(1, (now - started) / duration);
+            const desired = from + (top - from) * easeInOut(p);
+            const delta = desired - root.scrollTop;
+            const maxStep = 240;
+            root.scrollTop =
+              Math.abs(delta) <= maxStep ? desired : root.scrollTop + Math.sign(delta) * maxStep;
+            if (p < 1 || Math.abs(top - root.scrollTop) >= 1) {
+              scrollAnim.current = requestAnimationFrame(step);
+            } else {
+              root.scrollTop = top;
+              scrollAnim.current = undefined;
+            }
+          };
+          scrollAnim.current = requestAnimationFrame(step);
+        }
         // A jump to where the pane can already reach fires no scroll event at all,
         // and a claim nobody releases would then swallow the reader's next scroll.
         // Compared against where the pane *can* go rather than where it was asked to
@@ -558,6 +604,14 @@ export function SettingsPage() {
    * pane scrolls with the entries on narrow screens. No dependency list, like
    * the sidebar's copy of this: the placement is a pure function of the DOM,
    * and re-writing the same transform is a no-op for the browser.
+   *
+   * 🔴 Only `transform` and `opacity` are transitioned. The pane also carries
+   * `width` and `height`, written straight onto its style — putting them in the
+   * transition made WebKit drop frames while the pane underneath was
+   * smooth-scrolling: measured in WebKit at 2x, 37–80ms frames on long jumps
+   * (字体 / 同步) against 18–35ms with the transform-only transition. In the
+   * column layout (lg) the entries are one width anyway; in the narrow row a
+   * changed width snaps instead of sliding.
    */
   const railRef = useRef<HTMLUListElement>(null);
   const railPaneRef = useRef<HTMLSpanElement>(null);
@@ -601,7 +655,7 @@ export function SettingsPage() {
                 ref={railPaneRef}
                 aria-hidden
                 data-settings-rail-pane
-                className="glass pointer-events-none absolute top-0 left-0 rounded-lg opacity-0 transition-[transform,width,height,opacity] duration-[420ms] ease-[var(--ease-spring)] will-change-transform motion-reduce:transition-none"
+                className="glass pointer-events-none absolute top-0 left-0 rounded-lg opacity-0 transition-[transform,opacity] duration-[420ms] ease-[var(--ease-spring)] will-change-transform motion-reduce:transition-none"
               />
               {VISIBLE_SECTIONS.map(({ id, label, icon: Icon }) => {
                 const on = active === id;
@@ -631,31 +685,55 @@ export function SettingsPage() {
             </ul>
           </nav>
 
-          <div className="flex min-w-0 flex-1 flex-col gap-6">
-            <AppearanceSection
-              theme={theme}
-              onThemeChange={setTheme}
-              accent={accent}
-              onAccentChange={setAccent}
-              reducedTransparency={transparency === "reduced"}
-              onTransparencyChange={(reduced) => setTransparency(reduced ? "reduced" : "full")}
-            />
-            <AiSection />
-            <DictionarySection />
-            <KeymapSection />
-            <FontSection />
-            <SyncSection />
-            <KindleSection />
-            <BackupSection />
-            <OperationsSection />
-            <ResetSection />
-            <AboutSection />
-          </div>
+          <SettingsBody />
         </div>
       </div>
     </div>
   );
 }
+
+/**
+ * The form column: every group, none of which depends on which rail entry is
+ * lit.
+ *
+ * Memoised on purpose. The rail's `active` state lives in `SettingsPage` and
+ * changes on every click and on every sight-line tick while scrolling — and a
+ * re-render of the whole tree is thousands of nodes of glass controls, whose
+ * style recalc showed up as a ~30ms frame right after each click (measured in
+ * WKWebView: the first frame after a rail click is 33–35ms even when the
+ * scroll is suppressed). Keeping the groups out of that render leaves the rail
+ * and the scrolling pane to the browser alone.
+ */
+const SettingsBody = memo(function SettingsBody() {
+  const theme = useSettings((s) => s.theme);
+  const accent = useSettings((s) => s.accent);
+  const transparency = useSettings((s) => s.transparency);
+  const setTheme = useSettings((s) => s.setTheme);
+  const setAccent = useSettings((s) => s.setAccent);
+  const setTransparency = useSettings((s) => s.setTransparency);
+  return (
+    <div className="flex min-w-0 flex-1 flex-col gap-6">
+      <AppearanceSection
+        theme={theme}
+        onThemeChange={setTheme}
+        accent={accent}
+        onAccentChange={setAccent}
+        reducedTransparency={transparency === "reduced"}
+        onTransparencyChange={(reduced) => setTransparency(reduced ? "reduced" : "full")}
+      />
+      <AiSection />
+      <DictionarySection />
+      <KeymapSection />
+      <FontSection />
+      <SyncSection />
+      <KindleSection />
+      <BackupSection />
+      <OperationsSection />
+      <ResetSection />
+      <AboutSection />
+    </div>
+  );
+});
 
 /** Quiet "this form has edits the store has not seen" flag. */
 interface AppearanceSectionProps {
