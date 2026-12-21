@@ -205,7 +205,57 @@ export function TagIndex({ tags, selected, onSelect, total }: TagIndexProps) {
       ? matched.length
       : bands.reduce((n, band) => n + (bandOpen(band.key, band.tags) ? band.tags.length : 0), 0));
 
+  /**
+   * 「当前标签」是从书卡点进来的，不是从这列里挑的：它可能藏在收起的带后面，
+   * 也可能被上一次搜索的词滤掉。两种遮挡都在这里抹掉——用 React 的「按 props
+   * 调整 state」写法，提交前就重渲染一次，不会闪出「选中了却看不见」的一帧。
+   * 读者随后再点收起仍然有效：这次只是把 `overrides` 抹掉，下一次照常写回去。
+   */
+  const [revealed, setRevealed] = useState(selected);
+  if (revealed !== selected) {
+    setRevealed(selected);
+    if (selected !== null) {
+      // 用完整的 tags，而不是当前 query 过滤后的 bands：搜索词可能正好把
+      // 选中项滤掉，那样在 bands 里找不到它，折叠的带就永远打不开。
+      const found = tags.find((t) => t.name === selected);
+      if (found) {
+        const key = found.count >= COMMON ? "many" : found.count >= OCCASIONAL ? "some" : "one";
+        setOverrides((all) => {
+          if (!(key in all)) return all;
+          const next = { ...all };
+          delete next[key];
+          return next;
+        });
+      }
+      if (trimmed && !matched.some((t) => t.name === selected)) setQuery("");
+    }
+  }
+
   const rowKey = selected ?? "";
+  /**
+   * 选中项是从书卡塞进来的，行可能在列表外。单独一个 effect：下面测高亮的
+   * 那一个可能因为找不到行而提前返回，滚动不该跟着一起丢。
+   *
+   * 直接写 `list.scrollTop`，不借 `scrollIntoView`：那东西会连带滚外层书架，
+   * 而且不同 WebView 对「nearest」的判定不一致（实测桌面端一行都没动）。
+   * 下一帧再对准一次，等带展开和字体落定；8px 内不折腾，免得点可见行也跳。
+   */
+  useLayoutEffect(() => {
+    const reveal = () => {
+      const list = listRef.current;
+      const row = rowsRef.current.get(rowKey);
+      if (!list || !row || visibleRows === 0 || list.scrollHeight <= list.clientHeight) return;
+      const rowTop = row.getBoundingClientRect().top - list.getBoundingClientRect().top;
+      const inView = rowTop >= 8 && rowTop + row.offsetHeight <= list.clientHeight - 8;
+      if (inView) return;
+      const target = rowTop + list.scrollTop - (list.clientHeight - row.offsetHeight) / 2;
+      list.scrollTop = Math.max(0, Math.min(target, list.scrollHeight - list.clientHeight));
+    };
+    reveal();
+    const frame = requestAnimationFrame(reveal);
+    return () => cancelAnimationFrame(frame);
+  }, [rowKey, visibleRows]);
+
   useLayoutEffect(() => {
     const list = listRef.current;
     const row = rowsRef.current.get(rowKey);

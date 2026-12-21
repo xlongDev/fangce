@@ -244,3 +244,42 @@ test("the rail turns into a checklist with bulk and rename controls", async ({ p
   await expect(page.getByText("删除全部标签？")).toBeVisible();
   await expect(page.getByText(/无法撤销/)).toBeVisible();
 });
+
+/**
+ * A label picked on a book card is a `selected` that arrives from outside the
+ * rail. Its row can be out of view, so the rail has to bring it into view
+ * by scrolling its own list — never the shelf behind it.
+ */
+test("picking a label on a book card brings the rail to it", async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 600 });
+  await openTags(page);
+
+  // The first card's first label is guaranteed to be in the DOM — no gambling
+  // on which books the virtual window happens to have mounted.
+  const cardTag = page.locator('[data-marquee-kind="tags"] [data-tag]').first();
+  const name = await cardTag.getAttribute("data-tag");
+  expect(name).toBeTruthy();
+
+  // Open the long band and park the rail at the bottom, so the target row is
+  // definitely out of view before the click.
+  await rail(page).locator('button[aria-expanded="false"]').click();
+  await list(page).evaluate((el) => {
+    el.scrollTop = el.scrollHeight;
+  });
+  const target = rowNamed(page, name!);
+  const listBox = (await list(page).boundingBox())!;
+  const before = (await target.boundingBox())!;
+  expect(before.y + before.height).toBeLessThan(listBox.y);
+
+  await cardTag.click();
+  const dialog = page.getByRole("dialog", { name: "选择标签" });
+  if (await dialog.isVisible()) {
+    await dialog.getByRole("button", { name: name!, exact: true }).click();
+  }
+
+  await expect(target).toHaveAttribute("aria-current", "true");
+  const afterList = (await list(page).boundingBox())!;
+  const after = (await target.boundingBox())!;
+  expect(after.y).toBeGreaterThanOrEqual(afterList.y - 1);
+  expect(after.y + after.height).toBeLessThanOrEqual(afterList.y + afterList.height + 1);
+});

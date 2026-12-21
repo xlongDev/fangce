@@ -127,6 +127,51 @@ describe("标签索引", () => {
     expect(row("普通3")).toBeTruthy();
   });
 
+  /** 从书卡点标签进来时，选中项是外面塞进来的：它所在的带即使被手动收起过，
+   *  也要为这次切换展开；之后读者再点收起仍然有效。 */
+  it("外部切换标签时，展开它所在的那带", async () => {
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const tags = shelf();
+    const tree = (selected: string | null) => (
+      <QueryClientProvider client={client}>
+        <TagIndex tags={tags} selected={selected} onSelect={() => {}} />
+      </QueryClientProvider>
+    );
+    const { rerender } = render(tree(null));
+    const user = userEvent.setup();
+
+    await user.click(screen.getByRole("button", { name: "展开 30 个" }));
+    await user.click(screen.getByRole("button", { name: "收起" }));
+    expect(row("普通3")).toBeNull();
+
+    rerender(tree("普通3"));
+    expect(row("普通3")).toBeTruthy();
+
+    // 这次自动展开不夺走手动收起的权力
+    await user.click(screen.getByRole("button", { name: "收起" }));
+    expect(row("普通3")).toBeNull();
+  });
+
+  it("外部切换标签时，清掉挡住它的搜索词", async () => {
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const tags = shelf();
+    const tree = (selected: string | null) => (
+      <QueryClientProvider client={client}>
+        <TagIndex tags={tags} selected={selected} onSelect={() => {}} />
+      </QueryClientProvider>
+    );
+    const { rerender } = render(tree(null));
+    const user = userEvent.setup();
+    const field = screen.getByLabelText("搜索标签或拼音首字母");
+
+    await user.type(field, "常用");
+    expect(row("普通3")).toBeNull();
+
+    rerender(tree("普通3"));
+    expect((field as HTMLInputElement).value).toBe("");
+    expect(row("普通3")).toBeTruthy();
+  });
+
   it("点一行就按它筛选，点「全部」回到整架", async () => {
     const { user, onSelect } = open(shelf());
 

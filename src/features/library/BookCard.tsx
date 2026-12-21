@@ -59,6 +59,9 @@ interface BookCardProps {
   /** Single-author cards only: filter the shelf by that name. Multi-author
    *  lines stay inert — clicking one would have to guess which name was meant. */
   onSearchAuthor?: (name: string) => void;
+  /** Label lines filter the tag shelf. A short run picks the label under the
+   *  pointer; a scrolling one asks which label was meant. */
+  onSearchTag?: (name: string) => void;
   /** Batch-manage mode: clicks toggle selection instead of opening. */
   selecting?: boolean;
   selected?: boolean;
@@ -105,6 +108,7 @@ export function BookCard({
   onEditTags,
   onEditMeta,
   onSearchAuthor,
+  onSearchTag,
   selecting = false,
   selected = false,
   onToggleSelect,
@@ -114,7 +118,10 @@ export function BookCard({
   const authors = authorLine(book);
   /** Which author the line stands for when there is only one. */
   const soloAuthor = names.length === 1 ? names[0] : null;
+  /** Same for labels: one label has no choice to offer, however long it is. */
+  const soleTag = book.tags.length === 1 ? book.tags[0] : null;
   const [authorPicker, setAuthorPicker] = useState(false);
+  const [tagPicker, setTagPicker] = useState(false);
   /** The grid paints the raw title and lets the slot truncate it; hover then
    *  slides the whole string into view. The tooltip always names the subtitle,
    *  whether it lives in its own field or inside the title. */
@@ -134,6 +141,7 @@ export function BookCard({
   const paintedTitle = variant === "list" ? displayTitle(book.title) : book.title;
   const canSend = isDesktopRuntime && book.format === "epub" && !!onSendToKindle;
   const canSearchAuthor = !!onSearchAuthor && !selecting && names.length > 0;
+  const canSearchTag = !!onSearchTag && !selecting && book.tags.length > 0;
   // The list can afford one target per name; the whole line must not light up
   // when only one of them is under the pointer.
   const splitAuthors = variant === "list" && names.length > 1;
@@ -290,6 +298,18 @@ export function BookCard({
               else open();
               return;
             }
+            return;
+          }
+          // Labels use the same flat hit test. One label has no choice to
+          // make; a short run lets the pointer pick its label; a scrolling run
+          // can hide labels off-screen, so it asks instead of guessing.
+          const tagHit = target.closest('[data-marquee-kind="tags"]');
+          if (canSearchTag && tagHit) {
+            const picked = target.closest("[data-tag]")?.getAttribute("data-tag");
+            if (soleTag) onSearchTag?.(soleTag);
+            else if (tagHit.getAttribute("data-overflow") !== "true" && picked)
+              onSearchTag?.(picked);
+            else setTagPicker(true);
             return;
           }
           if (selecting) onToggleSelect?.(book);
@@ -451,9 +471,28 @@ export function BookCard({
               <MarqueeText
                 kind="tags"
                 title={tagLine}
-                className="text-accent mt-1 block min-w-0 text-[11px]"
+                className={cn(
+                  "text-accent mt-1 block min-w-0 text-[11px]",
+                  canSearchTag && "cursor-pointer",
+                )}
               >
-                {tagLine}
+                {book.tags.map((tag, index) => (
+                  <span
+                    key={tag}
+                    data-tag={tag}
+                    className={cn(
+                      canSearchTag &&
+                        // The label already wears the accent colour, so "turn
+                        // accent on hover" (the author line's cue) cannot work
+                        // here. Brighten it and underline the exact label under
+                        // the pointer instead.
+                        "hover:decoration-accent/70 transition-[filter,text-decoration-color] duration-150 hover:underline hover:underline-offset-2 hover:brightness-125",
+                    )}
+                  >
+                    {index > 0 ? "  #" : "#"}
+                    {tag}
+                  </span>
+                ))}
               </MarqueeText>
             ) : (
               <span className="text-accent mt-1 block min-w-0 text-[11px]" aria-hidden="true">
@@ -668,6 +707,35 @@ export function BookCard({
                 }}
               >
                 {name}
+              </GlassButton>
+            ))}
+          </div>
+        </GlassDialog>
+      )}
+
+      {canSearchTag && book.tags.length > 1 && (
+        <GlassDialog
+          open={tagPicker}
+          onOpenChange={(next) => {
+            if (!next) setTagPicker(false);
+          }}
+          title="选择标签"
+          description={`《${book.title}》有多个标签，选一个查看其书籍。`}
+          widthClass="w-[min(92vw,360px)]"
+        >
+          <div className="space-y-1.5">
+            {book.tags.map((tag) => (
+              <GlassButton
+                key={tag}
+                size="sm"
+                variant="subtle"
+                className="w-full justify-start"
+                onClick={() => {
+                  setTagPicker(false);
+                  onSearchTag?.(tag);
+                }}
+              >
+                {tag}
               </GlassButton>
             ))}
           </div>

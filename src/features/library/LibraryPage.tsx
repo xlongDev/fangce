@@ -734,6 +734,13 @@ export function LibraryPage({
           setFilters(NO_FILTERS);
           if (filter !== "all") navigate("/");
         }}
+        // Labels are the tag shelf's own index, so a label click lands on that
+        // shelf with the label selected — not in a search box over every book.
+        onSearchTag={(name) => {
+          setShelfView("tags", { tag: name, search: "" });
+          setFilters(NO_FILTERS);
+          if (filter !== "tags") navigate("/tags");
+        }}
         onImport={startImport}
         // The shelf's own way out of a search that matched nothing. It used
         // to be the 13px ✕ inside the search field and nothing else, so a

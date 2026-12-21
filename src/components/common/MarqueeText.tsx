@@ -79,6 +79,11 @@ export function MarqueeText({ children, className, kind, title }: MarqueeTextPro
       // neither survives a `getByRole` or a text match.
       data-marquee
       data-marquee-kind={kind}
+      // The measured overflow, mirrored onto the DOM so a click handler can
+      // tell a short run (every name is where it looks) from a scrolling one
+      // (a name may be off-screen). Kept as the raw measurement rather than
+      // `scrolling`: reduced motion stops the slide but still truncates the run.
+      data-overflow={overflow > 0}
       title={title}
       className={cn("block overflow-hidden", className)}
       // The mask would fade the ellipsis itself on a name that fits, so it is

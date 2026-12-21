@@ -59,6 +59,7 @@ function renderCard(
   variant: "grid" | "list" = "grid",
   onSearchAuthor?: (name: string) => void,
   onOpen: (book: BookSummary) => void = () => {},
+  onSearchTag?: (name: string) => void,
 ) {
   return render(
     <BookCard
@@ -74,6 +75,7 @@ function renderCard(
       onEditTags={() => {}}
       onEditMeta={() => {}}
       onSearchAuthor={onSearchAuthor}
+      onSearchTag={onSearchTag}
     />,
   );
 }
@@ -229,6 +231,97 @@ describe("BookCard — format / file size row (T2/T3)", () => {
     const slot = container.querySelector('[data-marquee-kind="tags"]');
     expect(slot?.textContent).toBe("#悬疑惊悚  #推理小说  #犯罪");
     expect(slot?.getAttribute("title")).toBe("#悬疑惊悚  #推理小说  #犯罪");
+  });
+
+  it("turns a single label into a tag-shelf filter, not a book open", async () => {
+    const onSearchTag = vi.fn();
+    const onOpen = vi.fn();
+    renderCard(
+      { tags: ["悬疑"] },
+      () => {},
+      undefined,
+      undefined,
+      "grid",
+      undefined,
+      onOpen,
+      onSearchTag,
+    );
+
+    await userEvent.click(screen.getByText("#悬疑"));
+
+    expect(onSearchTag).toHaveBeenCalledWith("悬疑");
+    expect(onOpen).not.toHaveBeenCalled();
+  });
+
+  it("clicks the label under the pointer when the run does not scroll", async () => {
+    const onSearchTag = vi.fn();
+    const onOpen = vi.fn();
+    const { container } = renderCard(
+      { tags: ["悬疑", "推理"] },
+      () => {},
+      undefined,
+      undefined,
+      "grid",
+      undefined,
+      onOpen,
+      onSearchTag,
+    );
+
+    expect(
+      container.querySelector('[data-marquee-kind="tags"]')?.getAttribute("data-overflow"),
+    ).toBe("false");
+    await userEvent.click(container.querySelector('[data-tag="推理"]')!);
+
+    expect(onSearchTag).toHaveBeenCalledWith("推理");
+    expect(onOpen).not.toHaveBeenCalled();
+  });
+
+  it("asks which label when the run scrolls off-screen", async () => {
+    const scrollWidth = vi.spyOn(Element.prototype, "scrollWidth", "get").mockReturnValue(200);
+    const clientWidth = vi.spyOn(Element.prototype, "clientWidth", "get").mockReturnValue(100);
+    try {
+      const onSearchTag = vi.fn();
+      const onOpen = vi.fn();
+      const { container } = renderCard(
+        { tags: ["悬疑", "推理"] },
+        () => {},
+        undefined,
+        undefined,
+        "grid",
+        undefined,
+        onOpen,
+        onSearchTag,
+      );
+
+      expect(
+        container.querySelector('[data-marquee-kind="tags"]')?.getAttribute("data-overflow"),
+      ).toBe("true");
+      await userEvent.click(container.querySelector('[data-marquee-kind="tags"]')!);
+      expect(screen.getByRole("dialog", { name: "选择标签" })).toBeTruthy();
+
+      await userEvent.click(screen.getByRole("button", { name: "推理" }));
+      expect(onSearchTag).toHaveBeenCalledWith("推理");
+      expect(onOpen).not.toHaveBeenCalled();
+    } finally {
+      scrollWidth.mockRestore();
+      clientWidth.mockRestore();
+    }
+  });
+
+  it("gives each label a hover cue so the run reads as clickable", () => {
+    const { container } = renderCard(
+      { tags: ["悬疑", "推理"] },
+      () => {},
+      undefined,
+      undefined,
+      "grid",
+      undefined,
+      () => {},
+      vi.fn(),
+    );
+    const tag = container.querySelector('[data-tag="悬疑"]')!;
+    expect(tag.className).toContain("hover:underline");
+    expect(tag.className).toContain("hover:brightness-125");
   });
 
   it("reserves the label line without adding an empty marquee on an untagged shelf", () => {

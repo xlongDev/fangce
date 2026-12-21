@@ -43,6 +43,7 @@ export function ShelfGrid({
   onEditTags,
   onEditMeta,
   onSearchAuthor,
+  onSearchTag,
   onImport,
   onClearSearch,
   onRetry,
@@ -73,6 +74,7 @@ export function ShelfGrid({
   onEditTags: (book: BookSummary) => void;
   onEditMeta: (book: BookSummary) => void;
   onSearchAuthor?: (name: string) => void;
+  onSearchTag?: (name: string) => void;
   onImport: () => void;
   /** Clear the shelf's search, from the empty state that search produced. */
   onClearSearch: () => void;
@@ -239,6 +241,7 @@ export function ShelfGrid({
                 onEditTags={onEditTags}
                 onEditMeta={onEditMeta}
                 onSearchAuthor={onSearchAuthor}
+                onSearchTag={onSearchTag}
               />
             ))
           ),
