@@ -363,3 +363,53 @@ test("the highlight keeps up when the rail is a scrolling row", async ({ page })
 
   await pick(page, rail, "外观");
 });
+
+/**
+ * A rail click inside the previous jump's 120ms arrival window used to inherit
+ * its arrival timer. That timer released the *new* jump's claim mid-flight, so
+ * the sight-line rule lit the groups being scrolled through — from 外观 to 词典
+ * it went 词典 → 外观 → AI 助手 → 词典 (measured in WebKit at a 20ms second
+ * click). The highlight must stay on the clicked entry from the instant of the
+ * click until the pane arrives.
+ */
+test("a second rail click keeps the claim through its arrival window", async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 900 });
+  await openSettings(page);
+
+  for (const delay of [40, 80]) {
+    const seen = await page.evaluate(async (waitMs) => {
+      const rail = document.querySelector<HTMLElement>('nav[aria-label="设置分类"] ul')!;
+      const root = document.querySelector<HTMLElement>("[data-settings-scroll]")!;
+      const button = (name: string) =>
+        [...rail.querySelectorAll("button")].find((b) => b.textContent?.trim() === name)!;
+      const current = () => rail.querySelector('button[aria-current="true"]')?.textContent?.trim();
+
+      root.scrollTop = root.scrollHeight;
+      await new Promise((r) => setTimeout(r, 200));
+      button("外观").click();
+      const target = Math.max(
+        document.querySelector<HTMLElement>('[data-section="appearance"]')!.offsetTop - 16,
+        0,
+      );
+      const t0 = performance.now();
+      while (Math.abs(root.scrollTop - target) > 2 && performance.now() - t0 < 5000) {
+        await new Promise((r) => requestAnimationFrame(r));
+      }
+      // The first jump has arrived and its arrival timer is now armed.
+      await new Promise((r) => setTimeout(r, waitMs));
+
+      const labels: (string | undefined)[] = [];
+      const observe = new MutationObserver(() => {
+        const value = current();
+        if (labels[labels.length - 1] !== value) labels.push(value);
+      });
+      observe.observe(rail, { subtree: true, attributes: true, attributeFilter: ["aria-current"] });
+      button("词典").click();
+      await new Promise((r) => setTimeout(r, 900));
+      observe.disconnect();
+      return labels;
+    }, delay);
+
+    expect(seen, `second click after ${delay}ms`).toEqual(["词典"]);
+  }
+});

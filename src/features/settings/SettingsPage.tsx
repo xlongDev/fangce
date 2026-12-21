@@ -370,6 +370,14 @@ export function SettingsPage() {
   const jumpFrame = useRef<number | undefined>(undefined);
   /** The running jump scroll, so a new click, wheel or unmount can stop it. */
   const scrollAnim = useRef<number | undefined>(undefined);
+  /**
+   * The arrival timer belongs to a *jump*, not to the effect that started it.
+   * Left as a local `let` it outlived its jump: clicking a second rail entry
+   * inside its 120ms window let the old timer release the new jump's claim
+   * mid-flight, and the sight-line rule lit the sections being scrolled past
+   * (measured: 词典 → 外观 → AI 助手 → 词典 on a 20ms second click).
+   */
+  const settleTimer = useRef<number | undefined>(undefined);
 
   /**
    * Where a finished jump left the pane.
@@ -411,11 +419,13 @@ export function SettingsPage() {
     sync();
 
     // Released a beat after the pane stops moving, not the moment it arrives:
-    // a smooth scroll that asks for more than the pane has keeps emitting
-    // events at the same position, and releasing on the first of them would
-    // let the next one fall through to the sight-line rules.
-    let settle: number | undefined;
-
+    // a scroll that asks for more than the pane has keeps emitting events at
+    // the same position, and releasing on the first of them would let the next
+    // one fall through to the sight-line rules. The timer lives on a ref rather
+    // than here, and carries the claim it belongs to: a second rail click in
+    // its 120ms window used to let the old timer release the *new* jump, and
+    // the sight-line rule lit the groups being passed (词典 → 外观 → AI 助手 →
+    // 词典, measured on a 20ms second click).
     const onScroll = () => {
       // A group can arrive after this effect ran — see `counted` — and re-reading
       // the offsets costs a query and no layout, where reading them per frame
@@ -434,10 +444,15 @@ export function SettingsPage() {
         // "Arrived" is where the pane can put this group, so running out of
         // scroll is an arrival too — that is as far as it is ever going to get.
         if (Math.abs(root.scrollTop - reachableTop(root, jump.top)) < 2) {
-          clearTimeout(settle);
-          settle = window.setTimeout(() => {
+          clearTimeout(settleTimer.current);
+          settleTimer.current = window.setTimeout(() => {
+            // A different claim means this timer belonged to a jump that has
+            // already been superseded. Releasing now would hand the sight-line
+            // rule the middle of the new jump.
+            if (jumping.current !== jump) return;
             jumping.current = null;
             settled.current = root.scrollTop;
+            settleTimer.current = undefined;
           }, 120);
         }
         return;
@@ -472,6 +487,8 @@ export function SettingsPage() {
         cancelAnimationFrame(scrollAnim.current);
         scrollAnim.current = undefined;
       }
+      clearTimeout(settleTimer.current);
+      settleTimer.current = undefined;
       if (jumping.current === null) return;
       jumping.current = null;
       settled.current = root.scrollTop;
@@ -479,7 +496,7 @@ export function SettingsPage() {
     root.addEventListener("wheel", drop, { passive: true });
     root.addEventListener("pointerdown", drop);
     return () => {
-      clearTimeout(settle);
+      clearTimeout(settleTimer.current);
       if (jumpFrame.current !== undefined) cancelAnimationFrame(jumpFrame.current);
       if (scrollAnim.current !== undefined) cancelAnimationFrame(scrollAnim.current);
       resize.disconnect();
@@ -497,6 +514,11 @@ export function SettingsPage() {
       // config returns null, and a click with no immediate answer reads as
       // ignored. The same retry the hash jump uses, for the same reason.
       setActive(id);
+      // Supersede the previous jump's arrival timer before claiming this one.
+      // Its callback also checks claim identity, but there is no reason to
+      // leave a dead timer armed for 120ms after every rail click.
+      clearTimeout(settleTimer.current);
+      settleTimer.current = undefined;
       if (jumpFrame.current !== undefined) cancelAnimationFrame(jumpFrame.current);
       let frames = 0;
       const seek = () => {
