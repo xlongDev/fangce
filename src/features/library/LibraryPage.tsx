@@ -138,7 +138,14 @@ const NO_BOOKS: BookSummary[] = [];
  * The shelf. Owns the scroll position and the ways a book arrives or leaves;
  * the chrome it is made of lives in its own modules.
  */
-export function LibraryPage({ filter }: { filter: LibraryFilter }) {
+export function LibraryPage({
+  filter,
+  active = true,
+}: {
+  filter: LibraryFilter;
+  /** False while the persistent shelf is hidden behind another page. */
+  active?: boolean;
+}) {
   const navigate = useNavigate();
   const meta = titleForFilter(filter);
   /** The bin: the same page reading a different set of rows. Declared first
@@ -453,6 +460,7 @@ export function LibraryPage({ filter }: { filter: LibraryFilter }) {
     onRequestTags: setTagTarget,
     // Nothing on a trashed book can be opened, tagged or favourited, so the
     // bin is a selection surface and only a selection surface.
+    active,
     alwaysManaging: trashed,
   });
 
@@ -810,16 +818,18 @@ export function LibraryPage({ filter }: { filter: LibraryFilter }) {
         </div>
       </div>
 
-      <ShelfBatchBar
-        anchorRef={scrollerRef}
-        selection={selection}
-        busy={{
-          favorite: setFavorites.isPending,
-          delete: deleteBooks.isPending || purgeBooks.isPending,
-        }}
-        mode={trashed ? "trash" : "shelf"}
-        scopeLabel={trashed ? null : scopeLabel}
-      />
+      {active && (
+        <ShelfBatchBar
+          anchorRef={scrollerRef}
+          selection={selection}
+          busy={{
+            favorite: setFavorites.isPending,
+            delete: deleteBooks.isPending || purgeBooks.isPending,
+          }}
+          mode={trashed ? "trash" : "shelf"}
+          scopeLabel={trashed ? null : scopeLabel}
+        />
+      )}
 
       {sourceOpen && (
         <Suspense fallback={null}>

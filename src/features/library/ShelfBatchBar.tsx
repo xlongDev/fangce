@@ -171,6 +171,11 @@ export function ShelfBatchBar({
     queryKey: ["ai", "guide-status"],
     queryFn: () => ipc.aiGuideStatus(),
     enabled: isDesktopRuntime,
+    // Only the confirm dialog reads this, and it refetches on open anyway.
+    // Without a stale time every remount of the bar re-ran a query that scans
+    // the whole chapters table on the backend — seconds of main-thread work
+    // on a large library.
+    staleTime: Number.POSITIVE_INFINITY,
   });
   const cachedIds = useMemo(
     () => new Set((cached.data ?? []).map((entry) => entry.bookId)),

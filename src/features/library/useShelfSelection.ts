@@ -21,6 +21,16 @@ interface ShelfSelectionOptions {
    * be a card that lies. It also has no way out of the mode: leaving would
    * strand the reader on a grid where nothing responds.
    */
+  /**
+   * Whether the shelf is the page on screen.
+   *
+   * The persistent shelf stays mounted while another page is open, hidden by
+   * opacity — but its batch bar is portalled to the shell's overlay host and
+   * its Escape/click-outside listeners sit on `window`, so neither is hidden
+   * with it. Inactive means no selection mode at all: the bar is not drawn and
+   * a click on another page cannot silently clear the selection behind it.
+   */
+  active?: boolean;
   alwaysManaging?: boolean;
 }
 
@@ -37,10 +47,11 @@ export function useShelfSelection({
   onDelete,
   onRequestTags,
   onRestore,
+  active = true,
   alwaysManaging = false,
 }: ShelfSelectionOptions) {
   const [picking, setPicking] = useState(false);
-  const managing = alwaysManaging || picking;
+  const managing = active && (alwaysManaging || picking);
   const [selected, setSelected] = useState<ReadonlySet<string>>(new Set());
   const [deleteOpen, setDeleteOpen] = useState(false);
 

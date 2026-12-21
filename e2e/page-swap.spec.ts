@@ -179,3 +179,19 @@ test("a swap travels the way the reader moved down the sidebar", async ({ page }
   expect(up["/"], `书库 arrives from above — saw ${seenUp}`).toBeLessThan(-MOVED);
   expect(up["/stats"] ?? 0, `统计 must not leave upward — saw ${seenUp}`).toBeGreaterThanOrEqual(0);
 });
+
+test("the bin's batch bar does not follow the reader to another page", async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await page.goto("/?demo=1&books=3");
+  await expect(page.locator("[data-shelf-scroller]")).toBeVisible();
+
+  await page.getByRole("link", { name: "回收站" }).first().click();
+  await expect(page.locator("[data-batch-bar]")).toBeVisible();
+
+  // The persistent shelf stays mounted (hidden) behind every other page, and
+  // the bar is portalled outside it — so it must be gated on the shelf being
+  // the page on screen, not merely on the bin's always-selecting mode.
+  await page.getByRole("link", { name: "统计" }).first().click();
+  await expect(page.getByRole("heading", { level: 1, name: "阅读统计" })).toBeVisible();
+  await expect(page.locator("[data-batch-bar]")).toHaveCount(0);
+});

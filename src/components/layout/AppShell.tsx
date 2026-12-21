@@ -79,6 +79,12 @@ function shelfFilterOf(pathname: string): LibraryFilter | null {
       return "favorites";
     case "/tags":
       return "tags";
+    // The bin is a shelf view too — same page, different rows. Leaving it out
+    // mounted a second LibraryPage on every trip to 回收站 while the persistent
+    // shelf faded out underneath; that remount re-ran the shelf's mount-time
+    // work (notably `ai_guide_status`, a multi-second scan on a large library).
+    case "/trash":
+      return "trash";
     default:
       return null;
   }
@@ -482,7 +488,7 @@ export function AppShell() {
               style={{ pointerEvents: currentShelfFilter === null ? "none" : "auto" }}
               aria-hidden={currentShelfFilter === null}
             >
-              <LibraryPage filter={shelfFilter} />
+              <LibraryPage filter={shelfFilter} active={currentShelfFilter !== null} />
             </motion.div>
             {/* Per-route boundary: a crashing feature page keeps the sidebar and
               the command palette alive so the user can navigate away. */}
