@@ -776,11 +776,64 @@ function AppearanceSection({
   onTransparencyChange,
 }: AppearanceSectionProps) {
   const reduce = useReducedMotion();
-  const groupId = useId();
+  const trackRef = useRef<HTMLDivElement>(null);
+  const [cells, setCells] = useState<readonly { x: number; w: number }[]>([]);
+  const activeIndex = Math.max(
+    0,
+    THEMES.findIndex((option) => option.value === theme),
+  );
+
+  // The labels are shrink-to-fit (跟随系统 is wider than 浅色), so the thumb's
+  // offsets are measured rather than derived from an index. Measured once and
+  // on resize — switching theme does not change the geometry.
+  useLayoutEffect(() => {
+    const track = trackRef.current;
+    if (!track) return;
+    const measure = () => {
+      const outer = track.getBoundingClientRect();
+      const next = [...track.querySelectorAll("label")].map((label) => {
+        const rect = label.getBoundingClientRect();
+        return { x: rect.left - outer.left - track.clientLeft, w: rect.width };
+      });
+      setCells((prev) =>
+        prev.length === next.length &&
+        prev.every((c, i) => c.x === next[i]!.x && c.w === next[i]!.w)
+          ? prev
+          : next,
+      );
+    };
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(track);
+    return () => observer.disconnect();
+  }, []);
+
   return (
     <SettingsGroup id="appearance" icon={Palette} title="外观">
       <Row label="主题" hint="控制整个界面的明暗。">
-        <div className="glass inline-flex rounded-lg p-0.5" role="radiogroup" aria-label="主题">
+        <div
+          ref={trackRef}
+          className="glass relative inline-flex rounded-lg p-0.5"
+          role="radiogroup"
+          aria-label="主题"
+        >
+          {/* A CSS transform transition runs on the compositor while switching
+              theme recalculates the whole document on the main thread. A JS
+              spring would stall there and read as a hitch. */}
+          {cells.length > 0 && (
+            <span
+              aria-hidden="true"
+              className="glass-thumb pointer-events-none absolute top-0.5 bottom-0.5 left-0 rounded-md"
+              style={{
+                width: cells[activeIndex]!.w,
+                transform: `translateX(${cells[activeIndex]!.x}px)`,
+                transitionProperty: "transform",
+                transitionDuration: reduce ? "0ms" : "340ms",
+                transitionTimingFunction: reduce ? undefined : "var(--ease-spring)",
+                willChange: "transform",
+              }}
+            />
+          )}
           {THEMES.map(({ value, label, icon: Icon }) => {
             const active = theme === value;
             return (
@@ -802,13 +855,6 @@ function AppearanceSection({
                   onChange={() => onThemeChange(value)}
                   className="sr-only"
                 />
-                {active && (
-                  <motion.span
-                    layoutId={`settings-theme-${groupId}`}
-                    className="bg-surface-3 shadow-glass absolute inset-0 rounded-md"
-                    transition={reduce ? { duration: 0 } : SPRING.layout}
-                  />
-                )}
                 <Icon size={14} weight={active ? "fill" : "regular"} className="relative" />
                 <span className="relative">{label}</span>
               </label>

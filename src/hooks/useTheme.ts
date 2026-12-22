@@ -3,6 +3,7 @@ import { useEffect, useState } from "react";
 
 import { ACCENT_GLASS_DENSITY, inkOn, inkOnGlass, rgbBytes } from "@/lib/color";
 import { isDesktopRuntime } from "@/lib/ipc";
+import { applyThemeNow, resolveTheme } from "@/lib/themeMode";
 import {
   accentHex,
   useSettings,
@@ -13,18 +14,8 @@ import {
 
 const THEME_MEDIA = "(prefers-color-scheme: light)";
 
-function resolveTheme(mode: ThemeMode): "light" | "dark" {
-  if (mode === "light" || mode === "dark") return mode;
-  if (typeof window === "undefined") return "dark";
-  return window.matchMedia(THEME_MEDIA).matches ? "light" : "dark";
-}
-
 function applyTransparency(mode: TransparencyMode): void {
   document.documentElement.setAttribute("data-transparency", mode);
-}
-
-function applyTheme(mode: ThemeMode): void {
-  document.documentElement.setAttribute("data-theme", resolveTheme(mode));
 }
 
 /**
@@ -62,11 +53,11 @@ export function useTheme(): void {
   const transparency = useSettings((state) => state.transparency);
 
   useEffect(() => {
-    applyTheme(theme);
+    applyThemeNow(theme);
     applyAccent(accent, theme);
     const onSystem = () => {
       if (useSettings.getState().theme === "system") {
-        applyTheme("system");
+        applyThemeNow("system");
         applyAccent(useSettings.getState().accent, "system");
       }
     };

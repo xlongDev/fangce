@@ -5,6 +5,7 @@ import type { ShelfGroup } from "@/features/library/group";
 import type { LibraryFilter } from "@/features/library/shelfQuery";
 import type { KeyOverrides, Shortcut } from "@/lib/commands";
 import { normalizeHex } from "@/lib/color";
+import { applyThemeNow } from "@/lib/themeMode";
 import type { LibrarySort } from "@/types/ipc";
 
 export type ThemeMode = "system" | "light" | "dark";
@@ -241,7 +242,12 @@ export const useSettings = create<SettingsState>()(
   persist(
     (set) => ({
       ...DEFAULT_SETTINGS,
-      setTheme: (theme) => set({ theme }),
+      // Apply the document attribute in the click handler, before React commits
+      // and motion starts the thumb's spring — see lib/themeMode.ts.
+      setTheme: (theme) => {
+        applyThemeNow(theme);
+        set({ theme });
+      },
       setTransparency: (transparency) => set({ transparency }),
       setAccent: (choice) => set({ accent: normalizeAccent(choice) ?? DEFAULT_SETTINGS.accent }),
       toggleSidebar: () => set((state) => ({ sidebarCollapsed: !state.sidebarCollapsed })),

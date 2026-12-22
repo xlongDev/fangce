@@ -261,7 +261,6 @@ const THEME_OPTIONS: readonly { value: ThemeMode; label: string; icon: typeof Su
  */
 const ID = {
   settings: "footer-settings",
-  themeIcon: "footer-theme-icon",
   toggle: "chrome-toggle",
   palette: "chrome-palette",
 } as const;
@@ -304,13 +303,11 @@ function ThemeSwitch({ collapsed }: { collapsed: boolean }) {
           // family; a hairline fill beside three lit panes reads as disabled.
           className="glass text-text-1 hover:bg-surface-2 flex h-8 w-8 items-center justify-center rounded-md transition-colors"
         >
-          {/* The active theme icon also carries the shared theme-icon
-              layoutId, so when the rail expands it glides from the centre
-              of this button to the centre of its radio cell in the pill. */}
+          {/* Crossfade only: the expanded cells keep their icons static so a
+              theme switch has no second JS spring on the main thread. */}
           <AnimatePresence mode="wait" initial={false}>
             <motion.span
               key={current.value}
-              layoutId={ID.themeIcon}
               initial={reduce ? false : { opacity: 0, scale: 0.5, rotate: -30 }}
               animate={{ opacity: 1, scale: 1, rotate: 0 }}
               exit={reduce ? undefined : { opacity: 0, scale: 0.5, rotate: 30 }}
@@ -325,6 +322,11 @@ function ThemeSwitch({ collapsed }: { collapsed: boolean }) {
     );
   }
 
+  const activeIndex = Math.max(
+    0,
+    THEME_OPTIONS.findIndex((option) => option.value === theme),
+  );
+
   return (
     <div className="flex justify-center">
       {/* The pill carries no padding: its 1px border sits inside its own box,
@@ -335,7 +337,24 @@ function ThemeSwitch({ collapsed }: { collapsed: boolean }) {
           `inset-[2px]` instead, so it still floats clear of the rim.
           Both rows use `grid-cols-3 gap-1.5`; the row below carries a
           transparent 1px border to match this one's real border. */}
-      <div className="glass w-full rounded-full">
+      <div className="glass relative w-full rounded-full">
+        {/* One thumb outside the three cells, moved by a CSS transform. A JS
+            spring would fight the whole-tree style recalc that switching theme
+            triggers; the compositor-driven transition keeps gliding through
+            it. Equal grid columns make the offset a pure expression of the
+            active index — 6px gap + the 2px inset on each side. */}
+        <span
+          aria-hidden="true"
+          className="glass-thumb pointer-events-none absolute top-[2px] bottom-[2px] left-[2px] rounded-full"
+          style={{
+            width: "calc((100% - 12px) / 3 - 4px)",
+            transform: `translateX(calc(${activeIndex} * (100% + 10px)))`,
+            transitionProperty: "transform",
+            transitionDuration: reduce ? "0ms" : "340ms",
+            transitionTimingFunction: reduce ? undefined : "var(--ease-spring)",
+            willChange: "transform",
+          }}
+        />
         <div className="grid grid-cols-3 gap-1.5">
           {THEME_OPTIONS.map(({ value, label, icon: Icon }) => {
             const active = theme === value;
@@ -360,31 +379,10 @@ function ThemeSwitch({ collapsed }: { collapsed: boolean }) {
                   onChange={() => setTheme(value)}
                   className="sr-only"
                 />
-                {/* Shared-layout highlight: one stadium springs between the
-                    three theme cells instead of each rendering its own. */}
-                {active && (
-                  <motion.span
-                    layoutId="sidebar-theme-pill"
-                    className="bg-surface-3 shadow-glass absolute inset-[2px] rounded-full"
-                    transition={reduce ? { duration: 0 } : SPRING.layout}
-                  />
-                )}
-                {/* Only the *active* theme icon carries the theme-icon
-                    layoutId — the other two are decorative and stay put.
-                    Collapsed, the single button renders the same icon under
-                    this id, so a rail ⇄ pill toggle glides it between the
-                    centre of the button and the centre of its radio cell. */}
-                {active ? (
-                  <motion.span
-                    layoutId={ID.themeIcon}
-                    transition={reduce ? { duration: 0 } : SPRING.layout}
-                    className="relative flex"
-                  >
-                    <Icon size={15} weight="fill" />
-                  </motion.span>
-                ) : (
-                  <Icon size={15} weight="regular" className="relative" />
-                )}
+                {/* Icons stay in their cells; the travelling thumb carries the
+                    motion. A shared-layout icon would be a second JS spring on
+                    the same main thread as the theme's style recalc. */}
+                <Icon size={15} weight={active ? "fill" : "regular"} className="relative" />
               </label>
             );
           })}

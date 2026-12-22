@@ -59,6 +59,23 @@ test("a theme change survives a reload", async ({ page }) => {
   await page.locator("label").filter({ hasText: "深色" }).first().click();
   await expect(page.locator("html")).toHaveAttribute("data-theme", "dark");
 
+  // The theme thumb carries the full liquid material, so its movement must be
+  // a compositor transition, not a JS spring repainting those layers on every
+  // frame while the document recalculates. A backdrop-filter would also
+  // re-sample the flat track for no visible gain.
+  const thumbMotion = await page
+    .locator(".glass-thumb")
+    .first()
+    .evaluate((el) => {
+      const style = getComputedStyle(el);
+      return {
+        blur: style.backdropFilter || style.getPropertyValue("-webkit-backdrop-filter"),
+        property: style.transitionProperty,
+      };
+    });
+  expect(thumbMotion.blur, "moving thumbs must not blur a flat track").toBe("none");
+  expect(thumbMotion.property, "the liquid thumb must glide by transform").toContain("transform");
+
   await page.reload();
   await expect(page.locator("html")).toHaveAttribute("data-theme", "dark");
   expect(before).not.toBe("dark");
