@@ -161,14 +161,14 @@ test("favouriting a book leaves the rest of the shelf opaque", async ({ page }) 
 
 /**
  * The toolbar sticks from the first frame, but the row itself never grows a
- * backdrop — a full-width band read as a pasted rectangle against the
- * wallpaper. Every control carries its own glass surface instead, including
- * the count, so covers can pass behind the row without a solid strip. What is
- * asserted here is the pair of properties that make that trade work: the row
- * stays transparent at both scroll positions, while it docks to the scroller's
- * top edge once covers are behind it.
+ * background — an opaque band read as a pasted rectangle against the
+ * wallpaper, and a fading `::before` left a dark tail under the first row of
+ * covers that read as a block. So the row stays transparent at every scroll
+ * position, and each pill (whose `glass` material has no filter of its own)
+ * dims only the artwork it covers. This asserts both halves of that trade,
+ * plus the row docking to the scroller's top edge once covers are behind it.
  */
-test("the toolbar docks without ever growing a backdrop", async ({ page }) => {
+test("the toolbar docks with no band, only dimmed pills", async ({ page }) => {
   await page.setViewportSize({ width: 1280, height: 800 });
   await page.goto("/?demo=1&books=84");
   const shelf = page.locator("[data-shelf-scroller]");
@@ -181,35 +181,56 @@ test("the toolbar docks without ever growing a backdrop", async ({ page }) => {
     page.evaluate(() => {
       const bar = document.querySelector("[data-shelf-toolbar]") as HTMLElement;
       const scroller = document.querySelector("[data-shelf-scroller]") as HTMLElement;
+      const pill = bar.querySelector<HTMLElement>(".glass");
+      const pillStyle = pill ? getComputedStyle(pill) : null;
+      // The build folds `backdrop-filter` into its -webkit alias, and Chromium
+      // honours neither the alias nor a computed `backdropFilter` here. Read
+      // the custom property the declaration is written through instead: it is
+      // emitted unchanged, so this proves the dimming rule actually matched
+      // the pill in both engines.
+      const filter = pillStyle?.getPropertyValue("--shelf-toolbar-filter") ?? "";
       return {
-        // No background on the row at any scroll position: the chips carry
-        // their own surfaces, so a non-transparent row would be a regression.
+        // Any band on the row — a solid fill or a gradient — is the regression
+        // this test guards. `glass` on the pills is fine; `glass` on the row is not.
         filled: getComputedStyle(bar).backgroundColor !== "rgba(0, 0, 0, 0)",
+        banded: getComputedStyle(bar).backgroundImage.includes("gradient"),
+        pseudoBanded: getComputedStyle(bar, "::before").backgroundImage.includes("gradient"),
+        pillDimmed: filter.includes("blur") && filter.includes("brightness"),
         gap: bar.getBoundingClientRect().top - scroller.getBoundingClientRect().top,
         atTop: scroller.scrollTop < 8,
       };
     });
 
-  // At rest: no fill, still part of the flow above the covers.
+  // At rest: transparent row, no band, dimmed pills, still in flow.
   await expect
-    .poll(read, { message: "at the top the toolbar has no fill" })
-    .toMatchObject({ atTop: true, filled: false });
+    .poll(read, { message: "at the top the row is transparent with no band" })
+    .toMatchObject({
+      atTop: true,
+      filled: false,
+      banded: false,
+      pseudoBanded: false,
+      pillDimmed: true,
+    });
 
   await shelf.evaluate((el) => {
     el.scrollTop = 600;
   });
-  // Stuck to the scroller's top edge, still no fill behind the chips. The gap
-  // is compared to the scroller rather than to a pixel constant so a different
+  // Stuck to the scroller's top edge, still no fill on the row. The gap is
+  // compared to the scroller rather than to a pixel constant so a different
   // header height cannot make this fail while the bar is still docked.
-  await expect
-    .poll(read, { message: "scrolled: docked but still transparent" })
-    .toMatchObject({ atTop: false, filled: false });
+  await expect.poll(read, { message: "scrolled: docked, still no band" }).toMatchObject({
+    atTop: false,
+    filled: false,
+    banded: false,
+    pseudoBanded: false,
+    pillDimmed: true,
+  });
   expect(Math.abs((await read()).gap)).toBeLessThanOrEqual(2);
 
   await shelf.evaluate((el) => {
     el.scrollTop = 0;
   });
   await expect
-    .poll(read, { message: "back at the top still no fill" })
-    .toMatchObject({ atTop: true, filled: false });
+    .poll(read, { message: "back at the top still no band" })
+    .toMatchObject({ atTop: true, filled: false, banded: false, pseudoBanded: false });
 });

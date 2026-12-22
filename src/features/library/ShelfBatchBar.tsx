@@ -372,6 +372,12 @@ export function ShelfBatchBar({
           <AnimatePresence>
             {selection.managing && (
               <motion.div
+                // Selection changes the count (0 → 3798) and flips 全选 to
+                // 取消全选, so this bar is shrink-to-fit and its width changes
+                // with every pick. Without `layout` it snaps to the new size
+                // under the reader's finger; FLIP glides the edges out from
+                // the centre while the number itself does its own roll.
+                layout={!m.reduce}
                 initial={{ opacity: 0, y: m.reduce ? 0 : 16, scale: m.reduce ? 1 : 0.96 }}
                 animate={{ opacity: 1, y: 0, scale: 1 }}
                 exit={{ opacity: 0, y: m.reduce ? 0 : 16, scale: m.reduce ? 1 : 0.96 }}

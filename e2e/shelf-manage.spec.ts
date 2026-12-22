@@ -35,6 +35,137 @@ import { expect, test } from "@playwright/test";
  *    negatively, by what was *not* pressed, because a press on the shelf is
  *    the mode's whole purpose. See the test at the bottom of this file.
  */
+/**
+ * The shelf count folds its *height* shut on entering manage mode, using the
+ * same 0fr/1fr track the run pills use. Its width must not shrink: on a pane
+ * where the count owns a second line, a narrowing column fits back onto the
+ * controls' line for a couple of frames, sliding the search field and 完成
+ * sideways before they snap back. What matters here is that the fold is a
+ * transition (not a swap), that no control moves during it, and that the row
+ * opens again on exit.
+ */
+test("the shelf count folds open and shut around manage mode", async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await page.goto("/?demo=1");
+  const count = page.locator("[data-shelf-count]");
+  const toggle = page.getByRole("button", { name: "选择", exact: true });
+  await expect(count).toBeVisible();
+  await expect(count).toContainText(/共 \d+ 本/);
+
+  const read = () =>
+    page.evaluate(() => {
+      const el = document.querySelector("[data-shelf-count]") as HTMLElement;
+      const bar = document.querySelector("[data-shelf-toolbar]") as HTMLElement;
+      const button = bar.querySelector("button:last-of-type") as HTMLElement;
+      const style = getComputedStyle(el);
+      return {
+        rows: style.gridTemplateRows,
+        columns: style.gridTemplateColumns,
+        transition: style.transitionProperty,
+        hidden: el.getAttribute("aria-hidden"),
+        // Distance from the toolbar's right padding edge to the last control.
+        rightGap: bar.getBoundingClientRect().right - button.getBoundingClientRect().right,
+      };
+    });
+
+  const open = await read();
+  expect(open.rows).not.toBe("0px");
+  expect(open.transition).toContain("grid-template-rows");
+  expect(open.hidden).toBe("false");
+
+  await toggle.click();
+  // The 0fr track is a 220ms transition, not a swap: poll until it lands. A
+  // single read catches it mid-fold (18px in Chromium, 12px in WebKit).
+  await expect
+    .poll(read, { message: "entering manage mode folds the count shut" })
+    .toMatchObject({ hidden: "true", rows: "0px" });
+  const shut = await read();
+  // The slot keeps its width, so no control slides across during the fold.
+  expect(shut.columns).toBe(open.columns);
+  expect(shut.rightGap).toBe(open.rightGap);
+
+  // Two 完成 buttons exist in manage mode: the toolbar toggle and the one on
+  // the batch bar. Click the toolbar's — it is the one that folds the count.
+  await page.locator("[data-shelf-toolbar]").getByRole("button", { name: "完成" }).click();
+  await expect
+    .poll(read, { message: "leaving manage mode folds the count back open" })
+    .toMatchObject({ hidden: "false" });
+  await expect.poll(read, { message: "the fold settles back open" }).not.toMatchObject({
+    rows: "0px",
+  });
+});
+
+/**
+ * At panes around 1200px the controls fit on one line and the count wraps to
+ * a second one. Folding the count used to remove that 44px line in a single
+ * frame: the toolbar blinked and the cover grid jumped up. The shell now
+ * animates to the measured height, so both the toolbar and the cards glide.
+ * Narrowing the count's column also used to rewrap it onto the controls' line
+ * for a couple of frames, twitching the search field and 完成 sideways. Only
+ * the row folds now. A one-shot read after the click cannot tell a jump from a
+ * glide, nor catch a two-frame twitch — sample every geometry throughout.
+ */
+test("the shelf glides up when the count's second line folds away", async ({ page }) => {
+  await page.setViewportSize({ width: 1200, height: 768 });
+  await page.goto("/?demo=1&books=84");
+  const bar = page.locator("[data-shelf-toolbar]");
+  await expect(bar).toContainText(/共 \d+ 本/);
+  await page.waitForTimeout(400);
+
+  const sample = await page.evaluate(async () => {
+    const shell = document.querySelector("[data-shelf-toolbar]")!.parentElement as HTMLElement;
+    const cover = document.querySelector("[data-book-cover]") as HTMLElement;
+    const search = document.querySelector("[data-shelf-toolbar] input") as HTMLElement;
+    const heights: number[] = [];
+    const tops: number[] = [];
+    const searchWidths: number[] = [];
+    const buttonXs: number[] = [];
+    const until = performance.now() + 700;
+    const take = () => {
+      heights.push(Math.round(shell.getBoundingClientRect().height));
+      tops.push(Math.round(cover.getBoundingClientRect().top));
+      searchWidths.push(Math.round(search.getBoundingClientRect().width));
+      buttonXs.push(
+        Math.round(
+          [...shell.querySelectorAll("button")]
+            .find((b) => b.textContent?.includes("完成") || b.textContent?.includes("选择"))!
+            .getBoundingClientRect().x,
+        ),
+      );
+    };
+    take();
+    const toggle = [...shell.querySelectorAll("button")].find((b) =>
+      b.textContent?.includes("选择"),
+    )!;
+    toggle.click();
+    while (performance.now() < until) {
+      await new Promise((resolve) => setTimeout(resolve, 16));
+      take();
+    }
+    return { heights, tops, searchWidths, buttonXs };
+  });
+
+  expect(
+    new Set(sample.searchWidths).size,
+    `the search field never changes width (${[...new Set(sample.searchWidths)].join(",")})`,
+  ).toBe(1);
+  expect(
+    new Set(sample.buttonXs).size,
+    `选择/完成 never slides sideways (${[...new Set(sample.buttonXs)].join(",")})`,
+  ).toBe(1);
+  const h0 = sample.heights[0]!;
+  const h1 = sample.heights.at(-1)!;
+  const c0 = sample.tops[0]!;
+  const c1 = sample.tops.at(-1)!;
+  expect(h0 - h1, `the count's line is removed (${h0} → ${h1})`).toBeGreaterThan(20);
+  expect(c0 - c1, `the shelf climbs by the same amount (${c0} → ${c1})`).toBeGreaterThan(20);
+  const between = new Set(sample.heights.filter((h) => h > h1 && h < h0));
+  expect(
+    between.size,
+    `the shell passed through intermediate heights (${[...between].join(",")})`,
+  ).toBeGreaterThan(1);
+});
+
 test("batch-manage bar is centred on the shelf", async ({ page }) => {
   await page.setViewportSize({ width: 1280, height: 800 });
   await page.goto("/?demo=1");
@@ -60,6 +191,51 @@ test("batch-manage bar is centred on the shelf", async ({ page }) => {
   // be placed against — with the sidebar open they are ~130px apart. Without
   // this the assertion above would still pass if both had drifted together.
   expect(Math.abs(barCentre - 1280 / 2)).toBeGreaterThan(20);
+});
+
+/**
+ * The bar is shrink-to-fit, so selecting every book changes its width — the
+ * count gains digits and 全选 becomes 取消全选. It used to snap to that width
+ * under the pointer. Now `layout` FLIPs the edges out from the centre while
+ * the number rolls inside; motion's scale correction keeps the glyphs and the
+ * rim undistorted. What matters is the *path*: a single read after the click
+ * would pass on a jump as well as on a glide, so sample the width repeatedly
+ * from inside the page and require several distinct positions between the two
+ * resting widths.
+ */
+test("the batch bar glides to its new width when the count changes", async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await page.goto("/?demo=1&books=84");
+  await page.getByRole("button", { name: "选择", exact: true }).click();
+  const bar = page.locator("[data-batch-bar]");
+  await expect(bar).toContainText("已选 0 本");
+  await page.waitForTimeout(400);
+
+  const widths = await page.evaluate(async () => {
+    const el = document.querySelector("[data-batch-bar]") as HTMLElement;
+    const seen: number[] = [];
+    const until = performance.now() + 700;
+    const sample = () => seen.push(Math.round(el.getBoundingClientRect().width));
+    sample();
+    const trigger = [...el.querySelectorAll("button")].find(
+      (b) => b.textContent?.trim() === "全选",
+    )!;
+    trigger.click();
+    while (performance.now() < until) {
+      await new Promise((resolve) => setTimeout(resolve, 16));
+      sample();
+    }
+    return seen;
+  });
+
+  const start = widths[0]!;
+  const end = widths.at(-1)!;
+  expect(end, "全选 has to actually change the count").toBeGreaterThan(start + 8);
+  const between = new Set(widths.filter((w) => w > start && w < end));
+  expect(
+    between.size,
+    `the width passed through intermediates (${start} → ${end}, saw ${[...between].join(",")})`,
+  ).toBeGreaterThan(1);
 });
 
 test("cards select instead of opening, and Escape leaves the mode", async ({ page }) => {

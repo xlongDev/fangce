@@ -126,6 +126,37 @@ test("the list scrolls once it is taller than the rail", async ({ page }) => {
   expect(moved).toBeGreaterThan(0);
 });
 
+/**
+ * The selected count wears the same liquid material as the shelf's primary
+ * button — two specular washes, a hairline rim and lit edges. The rail can
+ * hold hundreds of tags, so the material must be paid exactly once: inactive
+ * counts stay bare text. And because the pill sits on the row's opaque glass
+ * highlight, it must not sample a backdrop on every scroll frame; only the
+ * washes and the rim carry the material here.
+ */
+test("only the selected count is liquid, and it does not blur the row", async ({ page }) => {
+  await openTags(page);
+  await rail(page).locator('button[aria-expanded="false"]').click();
+  const name = "社会学";
+  await rowNamed(page, name).click();
+  await expect(rowNamed(page, name)).toHaveAttribute("aria-current", "true");
+
+  const pills = await page.evaluate(() => {
+    const all = [...document.querySelectorAll("[data-tag-count]")];
+    return {
+      total: all.length,
+      active: all.filter((el) => el.getAttribute("data-active") === "true").length,
+      liquid: all.filter((el) => el.classList.contains("glass-accent-liquid")).length,
+      blur: getComputedStyle(all.find((el) => el.getAttribute("data-active") === "true")!)
+        .backdropFilter,
+    };
+  });
+  expect(pills.total).toBeGreaterThan(3);
+  expect(pills.active).toBe(1);
+  expect(pills.liquid).toBe(1);
+  expect(pills.blur || "none").toBe("none");
+});
+
 test("the highlight sits on the row it selected, and stays there while scrolling", async ({
   page,
 }) => {

@@ -52,17 +52,20 @@ const PER_BAND = 10;
  * The count, and — when the row is the current filter — the only place the
  * accent appears in this rail.
  *
- * Filled rather than tinted: `accent-soft` is 12% over white in the light
- * theme, which is a beige pill on a white row — no pill at all. A solid fill
- * with `on-accent` text clears contrast in both themes, so the same class
- * works without a second rule per theme.
+ * The selected pill uses the same liquid material as the shelf's primary
+ * button: two specular washes, a hairline rim and lit shadow layers, with ink
+ * composited for the tint. Only one row (or the 全部 row) is ever selected, so
+ * the expensive material is paid once — the other ~216 counts stay bare text.
+ * A 12% tint was tried and read as no pill at all on the light theme.
  */
 const countPill = (count: number | undefined, active: boolean, heavy: boolean) =>
   count === undefined ? null : (
     <span
+      data-tag-count
+      data-active={active}
       className={cn(
         "shrink-0 rounded-full px-1.5 text-[11.5px] tabular-nums transition-colors duration-150",
-        active ? "bg-accent text-on-accent font-medium" : heavy ? "text-text-1" : "text-text-3",
+        active ? "glass-accent-liquid font-medium" : heavy ? "text-text-1" : "text-text-3",
       )}
     >
       {count}
@@ -521,9 +524,11 @@ export function TagIndex({ tags, selected, onSelect, total }: TagIndexProps) {
           instead of pushing the header out, and a plain block (not a flex
           column) so its rows are never the ones that shrink. */}
       <ul ref={listRef} className="relative mt-4 min-h-0 flex-1 overflow-y-auto pr-1">
-        {/* The highlight itself. `glass` because it is the one lifted surface in
-            here — every other row is a flat fill, so the selected one reads as a
-            pane laid on the list rather than a row that changed colour.
+        {/* The highlight itself: the one lifted surface in here, so the
+            selected row reads as a pane laid on the list rather than a row that
+            changed colour. `glass-row-highlight` keeps that pane's fill, sweep
+            and lit rim but drops `glass`'s wide shadow — in a scrolling list
+            it landed on the rows below as a hard-edged grey block.
 
             `right-1` stops short of the scrollbar's gutter; `pointer-events-none`
             so clicks pass through to the row underneath. */}
@@ -533,7 +538,7 @@ export function TagIndex({ tags, selected, onSelect, total }: TagIndexProps) {
             data-tag-indicator
             style={{ transform: `translateY(${bar.top}px)`, height: bar.height }}
             className={cn(
-              "glass pointer-events-none absolute top-0 right-1 left-0 rounded-lg",
+              "glass-row-highlight pointer-events-none absolute top-0 right-1 left-0 rounded-lg",
               settled && "transition-transform duration-[420ms] ease-[var(--ease-spring)]",
             )}
           />

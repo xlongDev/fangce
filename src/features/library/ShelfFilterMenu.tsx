@@ -172,7 +172,9 @@ export function ShelfFilterMenu({
           <Funnel size={15} weight={active > 0 ? "fill" : "regular"} />
           筛选
           {active > 0 && (
-            <span className="bg-accent text-on-accent flex h-4 min-w-4 items-center justify-center rounded-full px-1 text-[10px] tabular-nums">
+            // Same liquid material as the tag rail's selected count. One badge
+            // on a glass button, so the backdrop blur has something to sample.
+            <span className="glass-accent-liquid flex h-4 min-w-4 items-center justify-center rounded-full px-1 text-[10px] font-medium tabular-nums">
               {active}
             </span>
           )}

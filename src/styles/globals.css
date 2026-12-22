@@ -103,6 +103,9 @@
   --text-1: rgba(255, 255, 255, 0.92);
   --text-2: rgba(255, 255, 255, 0.64);
   --text-3: rgba(255, 255, 255, 0.52);
+  /* Each shelf-toolbar pill dims only the artwork it covers. Kept as a token
+     so light paper can opt out of the darkening. */
+  --shelf-toolbar-backdrop-brightness: 0.62;
   /* The custom colour is written once on <html>; these theme blocks only name
      their own fallback, so a reader inside the reading surface's nested
      `data-theme` still inherits the choice instead of snapping back. */
@@ -221,6 +224,8 @@
   --text-1: rgba(11, 13, 17, 0.9);
   --text-2: rgba(11, 13, 17, 0.7);
   --text-3: rgba(11, 13, 17, 0.62);
+  /* White paper needs almost no dimming: the ink is already dark. */
+  --shelf-toolbar-backdrop-brightness: 0.96;
   --accent-rgb: var(--accent-rgb-custom, 201 138 46);
   --accent: rgb(var(--accent-rgb));
   --accent-soft: rgb(var(--accent-rgb) / 0.12);
@@ -750,6 +755,61 @@ button {
     var(--shadow-glass);
 }
 
+/* -- shelf toolbar: every control is its own lit pane ---------------------
+   `glass` alone is only a 5% fill with no backdrop-filter, so bright covers
+   passed straight through and washed the labels out. A full-width band was
+   tried twice — opaque, then as a fading `::before`; both read as a rectangle
+   sitting on the shelf, and the gradient left a dark tail under the first row
+   of covers. So the row carries nothing. Instead each control becomes the
+   pane itself: a near-solid `surface-3` fill with the same lit rim and sweep
+   as every other glass surface, plus a backdrop filter for the little that
+   still shows through. The gaps stay open to the shelf. Plain rules rather
+   than `@utility`: the descendant selector has to win over `glass` later in
+   the layer order. */
+.shelf-toolbar-legible .glass {
+  background-color: color-mix(in srgb, var(--surface-3) 88%, transparent);
+  /* Kept behind a custom property on purpose: the build folds a literal
+     `backdrop-filter` into its -webkit alias, and Chromium does not support
+     the alias at all. A var() value survives untouched, so both spellings
+     reach the browser and WKWebView and WebView2 each get one they honour. */
+  --shelf-toolbar-filter: blur(var(--blur-md)) saturate(var(--liquid-saturation, 150%))
+    brightness(var(--shelf-toolbar-backdrop-brightness));
+  backdrop-filter: var(--shelf-toolbar-filter);
+  -webkit-backdrop-filter: var(--shelf-toolbar-filter);
+}
+
+/* Ink at 52–64% alpha was fine on a flat panel and not over artwork. Lift
+   each step one notch here, keeping the icon/label hierarchy, and give the
+   glyphs a hair of shadow in the tone of the page's own ground. */
+.shelf-toolbar-legible .text-text-3 {
+  color: var(--color-text-2);
+}
+.shelf-toolbar-legible .text-text-2 {
+  color: var(--color-text-1);
+}
+/* `placeholder:text-text-3` is a different class from `.text-text-3`, so the
+   rule above cannot reach the search field's hint. */
+.shelf-toolbar-legible input::placeholder {
+  color: var(--color-text-2);
+}
+.shelf-toolbar-legible button,
+.shelf-toolbar-legible select {
+  text-shadow: 0 1px 2px color-mix(in srgb, var(--app-bg) 75%, transparent);
+}
+
+/* Reduced transparency is an opt-out, not a preference to negotiate with:
+   the per-pill filters go away, as they do on every other glass surface. */
+@media (prefers-reduced-transparency: reduce) {
+  .shelf-toolbar-legible .glass {
+    backdrop-filter: none !important;
+    -webkit-backdrop-filter: none !important;
+  }
+}
+[data-transparency="reduced"] .shelf-toolbar-legible .glass {
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+}
+
 /* The primary action, in the same liquid material as the panes it sits on.
    It is a tint, not a flat swatch: the pane behind still shows through the
    70% accent fill, so the label's ink is measured on the composite and written
@@ -811,6 +871,14 @@ button {
 }
 [data-transparency="reduced"] .segment-ink {
   color: var(--on-accent);
+}
+
+/* The selected tag's count sits on the opaque glass highlight of its row —
+   there is nothing behind it for a blur to reveal, and the rail scrolls. Keep
+   the liquid washes, rim and lit edges; drop the per-frame backdrop sample. */
+[data-tag-count][data-active="true"] {
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
 }
 
 /* The quiet accent: the shelf's import entry is a toolbar action, not a
@@ -1161,6 +1229,56 @@ button {
   background-image: none !important;
   backdrop-filter: none !important;
   -webkit-backdrop-filter: none !important;
+}
+
+/* The travelling segment of a picker: the full liquid recipe — two specular
+   washes, a hairline rim and five lit shadow layers. Its movement is a CSS
+   `transform` transition (a compositor animation), not a JS spring, so the
+   paint happens at the two ends and the frames in between are just a texture
+   moving. That is what lets the material stay this rich while a whole-tree
+   style recalc runs on the main thread at the same time. No backdrop-filter:
+   the track under a thumb is one flat surface, so a blur only re-samples
+   every frame without revealing anything. */
+@utility glass-thumb {
+  background-color: var(--surface-3);
+  background-image:
+    radial-gradient(120% 88% at 16% -6%, var(--glass-sheen) 0%, transparent 46%),
+    linear-gradient(148deg, var(--glass-sheen-soft) 0%, transparent 54%);
+  border: 1px solid var(--glass-rim);
+  box-shadow:
+    inset 0 1px 0 var(--highlight),
+    inset 0 -1px 0 var(--glass-edge),
+    inset 1px 0 0 var(--glass-side),
+    inset -1px 0 0 var(--glass-side),
+    var(--shadow-glass);
+}
+
+@media (prefers-reduced-transparency: reduce) {
+  .glass-thumb {
+    background-image: none !important;
+  }
+}
+
+[data-transparency="reduced"] .glass-thumb {
+  background-image: none !important;
+}
+
+/* The tag rail's travelling highlight: `glass` minus its wide drop shadow.
+   The pane sits inside a scrolling list, so `glass`'s 0 12px 30px drop lands
+   on the rows below and the scroll container clips it into a hard grey
+   rectangle under the selected row. A one-pixel lift keeps the object above
+   the list without painting a block on the row underneath; the fill, sweep,
+   hairline and four lit rims are unchanged. */
+@utility glass-row-highlight {
+  background-color: var(--surface-1);
+  background-image: linear-gradient(142deg, var(--glass-sheen-soft), transparent 48%);
+  border: 1px solid var(--glass-rim);
+  box-shadow:
+    inset 0 1px 0 var(--highlight),
+    inset 0 -1px 0 var(--glass-edge),
+    inset 1px 0 0 var(--glass-side),
+    inset -1px 0 0 var(--glass-side),
+    0 1px 2px color-mix(in srgb, var(--glass-edge) 60%, transparent);
 }
 
 /* Reduced transparency turns the top-level material opaque and drops the blur,

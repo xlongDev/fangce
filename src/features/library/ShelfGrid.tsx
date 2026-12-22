@@ -108,6 +108,7 @@ export function ShelfGrid({
   if (list.length === 0 && search) {
     return (
       <EmptyState
+        staged
         className="min-h-[40vh]"
         icon={<BookOpen size={26} weight="duotone" />}
         title="没有找到匹配的书"
