@@ -376,7 +376,7 @@ test("the cover lands on a book scrolled out of sight on 笔记", async ({ page 
   // a loaded runner can take a few seconds to commit the restored notes list.
   await expect
     .poll(async () => Math.abs((await scroller.evaluate((el) => el.scrollTop)) - clickedScroll), {
-      timeout: 15_000,
+      timeout: 30_000,
     })
     .toBeLessThanOrEqual(1);
 

@@ -138,18 +138,22 @@ test("the shelf glides up when the count's second line folds away", async ({ pag
       b.textContent?.includes("选择"),
     )!;
     toggle.click();
-    // On a slow runner React's re-render can land well after the click, so a
-    // fixed window from the click would sample only the resting state. Wait
-    // for the collapse to actually start, then sample the whole animation.
-    const start = performance.now() + 10_000;
-    while (performance.now() < start && heights.at(-1) === h0) {
+    // On a slow runner React's re-render can land well after the click, and the
+    // shell can briefly grow before the count's second line folds away. Keep
+    // sampling through the whole transition until the height drops below h0
+    // and settles, rather than cutting off at a fixed time from the click.
+    const deadline = performance.now() + 10_000;
+    let settled = 0;
+    while (performance.now() < deadline) {
       await new Promise((resolve) => setTimeout(resolve, 16));
       take();
-    }
-    const until = performance.now() + 700;
-    while (performance.now() < until) {
-      await new Promise((resolve) => setTimeout(resolve, 16));
-      take();
+      const h = heights.at(-1)!;
+      if (h < h0) {
+        settled = h === heights.at(-2) ? settled + 1 : 0;
+        if (settled >= 3) break;
+      } else {
+        settled = 0;
+      }
     }
     return { heights, tops, searchWidths, buttonXs };
   });

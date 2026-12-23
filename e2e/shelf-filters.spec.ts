@@ -201,61 +201,76 @@ test("publisher chips fold, keep picks visible, and search when expanded", async
 });
 
 /**
- * Both the filter menu and the duplicate sheet ease in and out. The sampler is
- * installed BEFORE the click: Playwright's own actionability wait can outlast
- * a 200ms tween on a slow CI frame grid, so starting after `click()` resolves
- * used to miss the fade entirely. A lazy chunk (the duplicate sheet) is fine —
- * the rAF loop simply waits for the element to appear.
+ * Both the filter menu and the duplicate sheet ease in and out. Rather than
+ * sampling `getComputedStyle` on a rAF loop — which measures the CI frame rate
+ * (~5Hz in WebKit) and can miss a whole 200ms tween — observe the DOM mutations
+ * motion itself writes: the initial inline `opacity: 0.001` on insertion, the
+ * inline style updates during the tween, and the removal after exit. Those
+ * happen on every commit regardless of how slowly the runner paints.
  */
-interface OpacitySample {
-  t: number;
-  o: number;
+interface InlineStyle {
+  opacity: number | null;
+  transform: string | null;
 }
 
-async function sampleOpacity(
+interface PanelProbe {
+  styles: InlineStyle[];
+  removed: boolean;
+}
+
+async function observePanel(
   page: Page,
   selector: string,
   direction: "in" | "out",
   trigger: () => Promise<void>,
-): Promise<OpacitySample[]> {
+): Promise<PanelProbe> {
   await page.evaluate((sel) => {
-    const state = {
-      samples: [] as OpacitySample[],
-      raf: 0,
-      stop: false,
-      startedAt: performance.now(),
+    const state: PanelProbe = { styles: [], removed: false };
+    const w = window as unknown as Record<string, unknown>;
+    w.panelProbe = state;
+    const read = (el: Element): InlineStyle => {
+      const style = (el as HTMLElement).style;
+      return {
+        opacity: style.opacity ? Number.parseFloat(style.opacity) : null,
+        transform: style.transform || null,
+      };
     };
-    (window as unknown as Record<string, unknown>).opacityProbe = state;
-    const tick = () => {
-      if (state.stop) return;
-      const el = document.querySelector(sel);
-      if (el) {
-        const o = Math.round(parseFloat(getComputedStyle(el).opacity) * 100) / 100;
-        if (state.samples.at(-1)?.o !== o) state.samples.push({ t: performance.now(), o });
+    const obs = new MutationObserver((muts) => {
+      for (const m of muts) {
+        if (m.type === "childList") {
+          for (const n of m.addedNodes) {
+            if (n.nodeType === 1 && (n as Element).matches(sel))
+              state.styles.push(read(n as Element));
+          }
+          for (const n of m.removedNodes) {
+            if (n.nodeType === 1 && (n as Element).matches(sel)) state.removed = true;
+          }
+        } else if (m.type === "attributes") {
+          const el = m.target as Element;
+          if (el.matches(sel)) state.styles.push(read(el));
+        }
       }
-      state.raf = requestAnimationFrame(tick);
-    };
-    state.raf = requestAnimationFrame(tick);
+    });
+    obs.observe(document.body, {
+      childList: true,
+      subtree: true,
+      attributes: true,
+      attributeFilter: ["style"],
+    });
+    w.panelProbeObs = obs;
   }, selector);
 
   await trigger();
 
-  // Stop once the panel has travelled to the other end AFTER the click, so a
-  // resting state from before the trigger cannot end the sample too early.
   await page
     .waitForFunction(
       (arg: { sel: string; direction: "in" | "out" }) => {
-        const probe = (
-          window as unknown as { opacityProbe?: { samples: OpacitySample[]; startedAt: number } }
-        ).opacityProbe;
+        const probe = (window as unknown as { panelProbe?: PanelProbe }).panelProbe;
         if (!probe) return false;
-        const after = probe.samples.filter((s) => s.t >= probe.startedAt);
         if (arg.direction === "in") {
-          return after.some((s) => s.o >= 0.99) && probe.samples.some((s) => s.o < 0.2);
+          return probe.styles.some((s) => s.opacity !== null && s.opacity >= 0.99);
         }
-        // On exit the panel may already be at 0.98 when the sampler starts,
-        // so do not require a literal 1.0 — just wait for the fade to near zero.
-        return after.some((s) => s.o < 0.2);
+        return probe.removed;
       },
       { sel: selector, direction },
       { timeout: 10_000 },
@@ -263,43 +278,35 @@ async function sampleOpacity(
     .catch(() => {});
 
   return page.evaluate(() => {
-    const probe = (
-      window as unknown as {
-        opacityProbe: { stop: boolean; raf: number; samples: OpacitySample[] };
-      }
-    ).opacityProbe;
-    probe.stop = true;
-    cancelAnimationFrame(probe.raf);
-    return probe.samples;
+    const w = window as unknown as { panelProbe: PanelProbe; panelProbeObs: MutationObserver };
+    w.panelProbeObs.disconnect();
+    return w.panelProbe;
   });
 }
 
-/** A snap either mounts at opacity 1 or jumps 0 → 1 inside one frame; a tween
- *  has to spend real time between the transparent and opaque ends. Counting
- *  distinct intermediate frames instead would measure the CI frame rate (~5Hz
- *  in WebKit), which is why entrance checks the elapsed fade time. */
-function expectFadeIn(samples: OpacitySample[], label: string): void {
-  const low = samples.find((s) => s.o < 0.2);
-  const high = samples.find((s) => s.o > 0.9);
-  const seen = [...new Set(samples.map((s) => s.o))].join(",");
-  expect(low, `${label}: never started near transparent (${seen})`).toBeTruthy();
-  expect(high, `${label}: never reached opaque (${seen})`).toBeTruthy();
+/** Motion mounts the panel at `opacity: 0.001` and drives it to 1; a snap
+ *  mounts it already opaque with no inline opacity at all. */
+function expectFadeIn(probe: PanelProbe, label: string): void {
+  const first = probe.styles[0];
+  expect(first, `${label}: no panel was inserted`).toBeTruthy();
+  expect(first!.opacity ?? 1, `${label}: no transparent initial style`).toBeLessThan(0.2);
   expect(
-    Math.abs(high!.t - low!.t),
-    `${label}: fade was instantaneous (${seen})`,
-  ).toBeGreaterThanOrEqual(60);
+    probe.styles.some((s) => s.opacity !== null && s.opacity >= 0.99),
+    `${label}: never reached opaque`,
+  ).toBe(true);
 }
 
-/** Exit uses a short fixed-duration tween rather than a spring, so on a fast
- *  frame it can cross 1 → 0 in two frames; what distinguishes it from a snap
- *  is that the panel actually fades through a visible and a near-transparent
- *  frame before being removed. */
-function expectFadeOut(samples: OpacitySample[], label: string): void {
-  const visible = samples.find((s) => s.o > 0.5);
-  const faded = samples.find((s) => s.o < 0.2);
-  const seen = [...new Set(samples.map((s) => s.o))].join(",");
-  expect(visible, `${label}: never started visible (${seen})`).toBeTruthy();
-  expect(faded, `${label}: never faded out (${seen})`).toBeTruthy();
+/** Exit tweens inline opacity/transform before AnimatePresence removes the
+ *  node; a plain conditional unmount has no style updates at all. */
+function expectFadeOut(probe: PanelProbe, label: string): void {
+  expect(probe.removed, `${label}: panel never unmounted`).toBe(true);
+  expect(
+    probe.styles.some(
+      (s) =>
+        (s.opacity !== null && s.opacity < 0.9) || (s.transform !== null && s.transform !== "none"),
+    ),
+    `${label}: no fade or transform before unmount`,
+  ).toBe(true);
 }
 
 test("the filter panel eases in and out instead of snapping", async ({ page }) => {
@@ -307,12 +314,12 @@ test("the filter panel eases in and out instead of snapping", async ({ page }) =
   await expect(page.locator("[data-book-cover]").first()).toBeVisible();
   const selector = '[role="menu"][aria-label="筛选书库"]';
 
-  const opening = await sampleOpacity(page, selector, "in", () =>
+  const opening = await observePanel(page, selector, "in", () =>
     page.getByRole("button", { name: "筛选" }).click(),
   );
   expectFadeIn(opening, "open");
 
-  const closing = await sampleOpacity(page, selector, "out", () => page.keyboard.press("Escape"));
+  const closing = await observePanel(page, selector, "out", () => page.keyboard.press("Escape"));
   expectFadeOut(closing, "close");
   await expect(page.getByRole("menu", { name: "筛选书库" })).toHaveCount(0);
 });
@@ -322,12 +329,12 @@ test("the duplicate sheet eases in and out instead of snapping", async ({ page }
   await expect(page.locator("[data-book-cover]").first()).toBeVisible();
   const selector = '[role="dialog"]';
 
-  const opening = await sampleOpacity(page, selector, "in", () =>
+  const opening = await observePanel(page, selector, "in", () =>
     page.getByRole("button", { name: "查找疑似重复" }).click(),
   );
   expectFadeIn(opening, "open");
 
-  const closing = await sampleOpacity(page, selector, "out", () =>
+  const closing = await observePanel(page, selector, "out", () =>
     page.getByRole("button", { name: "关闭", exact: true }).click(),
   );
   expectFadeOut(closing, "close");
