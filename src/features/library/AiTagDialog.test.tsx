@@ -345,6 +345,8 @@ describe("AI 打标签", () => {
     await user.click(screen.getByRole("switch", { name: SWITCH }));
     await user.click(screen.getByRole("button", { name: /生成全部建议/ }));
     await waitFor(() => expect(tagSuggest).toHaveBeenCalledTimes(2));
+    // 生成中模式已锁定，开关不显示；停止动作只由「停在这里并审阅」承担。
+    expect(screen.queryByRole("switch", { name: SWITCH })).toBeNull();
     await user.click(screen.getByRole("button", { name: "停在这里并审阅" }));
     await act(async () => {
       release();
@@ -357,48 +359,7 @@ describe("AI 打标签", () => {
     expect(screen.getByText("第六十一本")).toBeTruthy();
     expect(screen.queryByText("第一百二十一本")).toBeNull();
     expect(screen.getByText(/已提前停止，下面保留的是已生成的 2 本建议/)).toBeTruthy();
-    expect(tagSuggestApply).not.toHaveBeenCalled();
-  });
-
-  /** 生成中途开关要能点：关掉 = 停止攒建议，已生成的留进审阅表。 */
-  it("生成中途关掉开关会停止并保留建议供审阅", async () => {
-    let release!: () => void;
-    const gate = new Promise<void>((resolve) => {
-      release = () => resolve();
-    });
-    const ids = Array.from({ length: 121 }, (_, i) => `b${i}`);
-    tagSuggest
-      .mockResolvedValueOnce({
-        suggestions: [{ bookId: "b0", title: "第一本", tags: ["标签"] }],
-        considered: 60,
-        remaining: 61,
-        failedBatches: 0,
-      })
-      .mockImplementationOnce(() =>
-        gate.then(() => ({
-          suggestions: [{ bookId: "b60", title: "第六十一本", tags: ["标签"] }],
-          considered: 60,
-          remaining: 1,
-          failedBatches: 0,
-        })),
-      );
-    const { user } = openWith(ids);
-
-    await user.click(screen.getByRole("switch", { name: SWITCH }));
-    await user.click(screen.getByRole("button", { name: /生成全部建议/ }));
-    await waitFor(() => expect(tagSuggest).toHaveBeenCalledTimes(2));
-
-    // 生成中途关掉开关：此时它必须可点。
-    await user.click(screen.getByRole("switch", { name: SWITCH }));
-    await act(async () => {
-      release();
-      await gate;
-    });
-
-    expect(useTagRun.getState().review?.cancelled).toBe(true);
-    expect(tagSuggest).toHaveBeenCalledTimes(2);
-    expect(await screen.findByText("第一本")).toBeTruthy();
-    expect(screen.getByText("第六十一本")).toBeTruthy();
+    expect(screen.queryByRole("switch", { name: SWITCH })).toBeNull();
     expect(tagSuggestApply).not.toHaveBeenCalled();
   });
 

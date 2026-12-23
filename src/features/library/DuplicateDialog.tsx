@@ -45,6 +45,7 @@ export function DuplicateDialog({
       title="疑似重复"
       description="按 ISBN 精确匹配，其余按书名完全一致判断。点放大镜可在书架里查找这一组；报告不会自动合并或删除。"
       widthClass="w-[min(92vw,600px)]"
+      animateSize
     >
       {!isDesktopRuntime ? (
         <p className="text-text-2 py-4 text-[13px] leading-relaxed">

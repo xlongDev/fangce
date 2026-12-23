@@ -222,6 +222,7 @@ export function CalibreDialog({ open, onClose }: { open: boolean; onClose: () =>
       title="Calibre 书库扫描"
       description="只读扫描，不会修改 Calibre 的 metadata.db。每本只导入一个格式；可指定优先格式，默认 EPUB 优先。"
       widthClass="w-[min(92vw,640px)]"
+      animateSize
     >
       {!isDesktopRuntime ? (
         <p className="text-text-2 py-4 text-[13px] leading-relaxed">

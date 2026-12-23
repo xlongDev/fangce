@@ -93,6 +93,7 @@ export function AiNoteDialog({
           : "已写入。设置 › 操作记录 里可以撤销这一次。"
       }
       widthClass="w-[min(94vw,560px)]"
+      animateSize
     >
       <div className="space-y-3">
         {written !== null && (
@@ -161,7 +162,7 @@ export function AiNoteDialog({
               {rows.map((row, index) => (
                 <li
                   key={row.annotationId}
-                  className={`glass rounded-xl border px-3 py-2.5 ${row.on ? "" : "opacity-50"}`}
+                  className={`glass-row-highlight rounded-xl border px-3 py-2.5 ${row.on ? "" : "opacity-50"}`}
                 >
                   <button
                     type="button"

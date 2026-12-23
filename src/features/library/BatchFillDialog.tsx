@@ -127,6 +127,7 @@ export function BatchFillDialog({
             : "仅填充空白字段，不覆盖已有内容。"
       }
       widthClass="w-[min(92vw,560px)]"
+      animateSize
       // Two preview lists plus their rows can outgrow the window. Keep the
       // whole surface inside it and scroll the content rather than letting a
       // centred pane lose its title above and its buttons below the screen.

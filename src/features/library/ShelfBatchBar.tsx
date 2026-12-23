@@ -714,6 +714,7 @@ export function ShelfBatchBar({
         onOpenChange={setGuideConfirm}
         title="批量生成 AI 导读"
         widthClass="w-[min(92vw,440px)]"
+        animateSize
       >
         <div className="space-y-3">
           <p className="text-text-2 text-sm leading-relaxed">
@@ -754,6 +755,7 @@ export function ShelfBatchBar({
         title="批量导出"
         description={`选中的 ${exportIds?.length ?? 0} 本会写进一个文件。`}
         widthClass="w-[min(92vw,440px)]"
+        animateSize
       >
         <div className="space-y-3">
           <div className="flex flex-wrap gap-1.5">

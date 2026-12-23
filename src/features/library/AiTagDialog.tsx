@@ -342,18 +342,15 @@ export function AiTagDialog({
   const picked = (rows ?? []).filter((row) => row.on && row.tags.length > 0);
   const tagCount = picked.reduce((sum, row) => sum + row.tags.length, 0);
 
-  /** 开关在任何阶段都能点：逐批在飞打开 → 标记移交，等在飞结果回来作为
-   *  审阅第一批（token 不浪费）；预览中打开 → 直接重跑全量（此时没有在飞
-   *  结果）；审阅生成中关掉 → 停止并保留已收集的。写库事务中才禁用。 */
+  /** 逐批在飞打开 → 标记移交，等在飞结果回来作为审阅第一批（token 不浪费）；
+   *  预览中打开 → 直接重跑全量（此时没有在飞结果）。 */
   const toggleReview = (next: boolean) => {
     setAutoApply(next);
     if (next && suggest.isPending) {
       setHandoff("review");
-    } else if (next && rows !== null && review === null) {
+    } else if (next && rows !== null) {
       stopRef.current = true;
       startReview();
-    } else if (!next && reviewing) {
-      useTagRun.getState().cancelReview();
     }
   };
 
@@ -377,22 +374,27 @@ export function AiTagDialog({
             : "只给还没有标签的书建议，确认之前不会写入。"
       }
       widthClass="w-[min(94vw,560px)]"
+      animateSize
     >
       <div className="space-y-3">
-        <div className="glass flex items-center justify-between gap-3 rounded-xl border px-3 py-2.5">
-          <div className="min-w-0">
-            <p className="text-text-1 text-[13px] font-medium">全部生成后统一审阅</p>
-            <p className="text-text-3 mt-0.5 text-[11.5px] leading-relaxed">
-              打开后一次跑完所有批次、先不写入；出齐后逐条修改或删除，确认后统一应用。
-            </p>
+        {/* 审阅任务一旦开始，模式就锁定了；中途停止交给进度卡上的「停在这里并审阅」，
+            开关不再兼职取消，也不会在胶囊重开时显示成关着的样子。 */}
+        {review === null && (
+          <div className="glass flex items-center justify-between gap-3 rounded-xl border px-3 py-2.5">
+            <div className="min-w-0">
+              <p className="text-text-1 text-[13px] font-medium">全部生成后统一审阅</p>
+              <p className="text-text-3 mt-0.5 text-[11.5px] leading-relaxed">
+                打开后一次跑完所有批次、先不写入；出齐后逐条修改或删除，确认后统一应用。
+              </p>
+            </div>
+            <GlassSwitch
+              checked={autoApply}
+              onCheckedChange={toggleReview}
+              ariaLabel="全部生成后统一审阅"
+              disabled={!!handoff || apply.isPending}
+            />
           </div>
-          <GlassSwitch
-            checked={autoApply}
-            onCheckedChange={toggleReview}
-            ariaLabel="全部生成后统一审阅"
-            disabled={!!handoff || apply.isPending || (review !== null && !reviewing)}
-          />
-        </div>
+        )}
 
         {(written !== null || stopped) && (
           <div className="glass rounded-xl border px-3 py-3">
@@ -578,7 +580,7 @@ export function AiTagDialog({
                   return (
                     <li
                       key={row.bookId}
-                      className={`glass rounded-xl border px-3 py-2.5 ${row.on ? "" : "opacity-50"}`}
+                      className={`glass-row-highlight rounded-xl border px-3 py-2.5 ${row.on ? "" : "opacity-50"}`}
                     >
                       <div className="flex items-start justify-between gap-2">
                         <button

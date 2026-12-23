@@ -394,6 +394,7 @@ export function PluginsPage() {
             title={editing.id ? "编辑书源" : "新建书源"}
             description="分类用于这一页的筛选；规则仍然是一份 JSON 文档。不知道从哪填起，先展开下面的说明。"
             widthClass="w-[min(94vw,680px)]"
+            animateSize
           >
             {/* The help block and the JSON together outgrow a short window.
                 One scroller for the form, with the actions outside it, so

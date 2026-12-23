@@ -147,6 +147,7 @@ export function ExportPackDialog({ book, busy, error, onCancel, onConfirm }: Exp
       }
       description={chosen.hint}
       widthClass="w-[min(92vw,440px)]"
+      animateSize
     >
       <div className="space-y-3">
         {/* No `role="group"`: each button carries its own `aria-pressed`, which

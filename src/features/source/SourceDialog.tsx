@@ -155,7 +155,7 @@ function SearchView({ onManage }: { onManage: () => void }) {
                   initial={{ opacity: 0, y: m.rise }}
                   animate={{ opacity: 1, y: 0 }}
                   transition={{ ...m.enter, delay: staggerDelay(index, m.stagger) }}
-                  className="glass hover:bg-surface-2 flex items-start justify-between gap-3 rounded-xl border px-3 py-2.5 transition-colors"
+                  className="glass-row-highlight hover:bg-surface-2 flex items-start justify-between gap-3 rounded-xl border px-3 py-2.5 transition-colors"
                 >
                   <div className="min-w-0">
                     <p className="text-text-1 truncate text-[13.5px] font-medium">

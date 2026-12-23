@@ -114,6 +114,7 @@ export function ClippingsDialog({ open: isOpen, onClose }: ClippingsDialogProps)
       title="导入摘录"
       description="读 Kindle 的 My Clippings.txt，或本应用导出的 .md / .csv，把里面的高亮落到书架上对应的书里。"
       widthClass="w-[min(92vw,560px)]"
+      animateSize
     >
       {/* `<output>` rather than a `role="status"` div: it is the element the
           role belongs to, and it carries the polite live region implicitly. */}

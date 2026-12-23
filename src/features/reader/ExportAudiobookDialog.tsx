@@ -179,6 +179,7 @@ export function ExportAudiobookDialog({
           : `《${title}》按章节导出为 MP3，并附一份 manifest.json。已缓存的音频和已完成的章节会自动跳过；关闭窗口后仍会在后台继续。`
       }
       widthClass="w-[min(92vw,440px)]"
+      animateSize
       contentClassName="max-h-[min(86vh,640px)] overflow-y-auto"
     >
       <div className="space-y-3">

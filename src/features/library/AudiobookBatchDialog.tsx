@@ -173,6 +173,7 @@ export function AudiobookBatchDialog({ open, books, onClose }: AudiobookBatchDia
             : `按书架顺序逐本导出，等上一本结束后才开始下一本。每本书默认沿用上次音色，没导出过的用默认音色；也可统一指定。`
       }
       widthClass="w-[min(92vw,460px)]"
+      animateSize
       contentClassName="max-h-[min(86vh,640px)] overflow-y-auto"
     >
       {detail && batch ? (

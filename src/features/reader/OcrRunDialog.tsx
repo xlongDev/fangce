@@ -78,6 +78,7 @@ export function OcrRunDialog({
       onOpenChange={onOpenChange}
       title="识别全书"
       widthClass="w-[min(92vw,480px)]"
+      animateSize
     >
       {error ? (
         <p className="text-danger text-[13px] leading-relaxed">{error}</p>
