@@ -792,9 +792,11 @@ pub struct GuideStatus {
 ///
 /// A batch run uses the ids to skip books it would not generate; the panel uses
 /// `stale` to offer 重新生成 without regenerating on its own.
+// Async so Tauri runs the correlated chapters scan off the main thread:
+// on a large library it freezes the window when the batch dialog refetches.
 #[tauri::command]
 #[specta::specta]
-pub fn ai_guide_status(state: State<'_, AppState>) -> AppResult<Vec<GuideStatus>> {
+pub async fn ai_guide_status(state: State<'_, AppState>) -> AppResult<Vec<GuideStatus>> {
     let model = crate::ai::config(&state.library).map(|config| config.model).unwrap_or_default();
     state.library.with(|conn| {
         guide::adopt_legacy(conn, &model)?;
