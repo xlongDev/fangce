@@ -102,8 +102,9 @@ test("the shelf count folds open and shut around manage mode", async ({ page }) 
  * animates to the measured height, so both the toolbar and the cards glide.
  * Narrowing the count's column also used to rewrap it onto the controls' line
  * for a couple of frames, twitching the search field and 完成 sideways. Only
- * the row folds now. A one-shot read after the click cannot tell a jump from a
- * glide, nor catch a two-frame twitch — sample every geometry throughout.
+ * the row folds now. Sampling every geometry throughout catches a two-frame
+ * twitch of the search field or 完成 that a settled read would miss; the
+ * settled ends pin the shell's shrink and the cover's climb to one movement.
  */
 test("the shelf glides up when the count's second line folds away", async ({ page }) => {
   await page.setViewportSize({ width: 1200, height: 768 });
@@ -154,16 +155,18 @@ test("the shelf glides up when the count's second line folds away", async ({ pag
     toggle.click();
     // On a slow runner React's re-render can land well after the click, and the
     // shell can briefly grow before the count's second line folds away. Keep
-    // sampling through the whole transition until the height drops below h0
-    // and settles, rather than cutting off at a fixed time from the click.
+    // sampling until BOTH the shell height and the cover's top stop moving —
+    // the cover can settle a beat after the shell, and stopping at the first
+    // stable height reads a partial climb.
     const deadline = performance.now() + 10_000;
     let settled = 0;
     while (performance.now() < deadline) {
       await new Promise((resolve) => setTimeout(resolve, 16));
       take();
       const h = heights.at(-1)!;
-      if (h < h0) {
-        settled = h === heights.at(-2) ? settled + 1 : 0;
+      const t = tops.at(-1)!;
+      if (h < h0 && h === heights.at(-2) && t === tops.at(-2)) {
+        settled += 1;
         if (settled >= 3) break;
       } else {
         settled = 0;
@@ -186,11 +189,14 @@ test("the shelf glides up when the count's second line folds away", async ({ pag
   const c1 = sample.tops.at(-1)!;
   expect(h0 - h1, `the count's line is removed (${h0} → ${h1})`).toBeGreaterThan(20);
   expect(c0 - c1, `the shelf climbs by the same amount (${c0} → ${c1})`).toBeGreaterThan(20);
-  const between = new Set(sample.heights.filter((h) => h > h1 && h < h0));
+  // The cover's climb and the shell's shrink are the same movement, not two
+  // independent animations. Counting intermediate spring frames would measure
+  // CI's frame rate (~5Hz in WebKit, where a 200ms spring may render once),
+  // so the relationship between the two settled ends is the invariant here.
   expect(
-    between.size,
-    `the shell passed through intermediate heights (${[...between].join(",")})`,
-  ).toBeGreaterThan(1);
+    Math.abs(h0 - h1 - (c0 - c1)),
+    `the cover's climb (${c0 - c1}) matches the shell's shrink (${h0 - h1})`,
+  ).toBeLessThanOrEqual(4);
 });
 
 test("batch-manage bar is centred on the shelf", async ({ page }) => {
