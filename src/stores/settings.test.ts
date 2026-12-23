@@ -90,6 +90,16 @@ describe("useSettings", () => {
     expect(useSettings.getState().shelfViews.recent.group).toBe("author");
     expect(useSettings.getState().shelfViews.all.group).toBe("none");
   });
+
+  it("keeps cover density to one of the three tracks, falling back on bad values", () => {
+    expect(useSettings.getState().shelfDensity).toBe("normal");
+    useSettings.getState().setShelfDensity("comfortable");
+    expect(useSettings.getState().shelfDensity).toBe("comfortable");
+    // A stored payload is untyped JSON; a bad value must not become a broken
+    // CSS variable on the shelf grid.
+    useSettings.getState().setShelfDensity("huge" as "normal");
+    expect(useSettings.getState().shelfDensity).toBe("normal");
+  });
 });
 
 /**

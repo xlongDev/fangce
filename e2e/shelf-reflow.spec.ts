@@ -176,3 +176,51 @@ test("collapsing the sidebar reflows the cards instead of teleporting them", asy
     `and it has to be an animation, not a one-frame artifact (furthest translation: ${seen.furthest}px)`,
   ).toBeGreaterThan(1);
 });
+
+test("cover density changes the track and column count while keeping the pin exact", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await page.goto(SHELF);
+  await expect(page.locator("[data-book-cover]").first()).toBeVisible();
+
+  const expectTrack = async (declared: number) => {
+    await expect
+      .poll(
+        async () => {
+          const seen = await page.evaluate(probe);
+          if (seen.declared !== declared) return `track is ${seen.declared}, expected ${declared}`;
+          if (seen.pinned !== seen.auto)
+            return `${seen.pinned} tracks pinned, auto-fill wants ${seen.auto}`;
+          if (seen.narrowest !== seen.declared)
+            return `narrowest track is ${seen.narrowest}, the token says ${seen.declared}`;
+          if (seen.overflowX > 0) return `${seen.overflowX}px of horizontal overflow`;
+          return "";
+        },
+        { message: `the grid settles on a ${declared}px track` },
+      )
+      .toBe("");
+    return page.evaluate(probe);
+  };
+
+  const normal = await expectTrack(138);
+
+  // Density lives in 外观 so the shelf toolbar keeps its one-line breakpoint.
+  // The app uses a memory router, so settings is reached by its button.
+  // The radio inputs are sr-only inside their labels, so click the label.
+  await page.getByRole("button", { name: "设置", exact: true }).click();
+  await page.locator('label:has(input[name="shelfDensity"][value="compact"])').click();
+  await expect(page.getByRole("radio", { name: "紧凑" })).toBeChecked();
+  await page.getByRole("link", { name: "书库" }).click();
+  await expect(page.locator("[data-book-cover]").first()).toBeVisible();
+  const compact = await expectTrack(112);
+  expect(compact.pinned, "smaller covers fit more columns").toBeGreaterThan(normal.pinned);
+
+  await page.getByRole("button", { name: "设置", exact: true }).click();
+  await page.locator('label:has(input[name="shelfDensity"][value="comfortable"])').click();
+  await expect(page.getByRole("radio", { name: "舒适" })).toBeChecked();
+  await page.getByRole("link", { name: "书库" }).click();
+  await expect(page.locator("[data-book-cover]").first()).toBeVisible();
+  const comfortable = await expectTrack(172);
+  expect(comfortable.pinned, "larger covers fit fewer columns").toBeLessThan(normal.pinned);
+});

@@ -22,6 +22,7 @@ describe("resetAllSettings", () => {
       theme: "dark",
       accent: { kind: "custom", hex: "#5566aa" },
       shelfLayout: "list",
+      shelfDensity: "comfortable",
       sidebarCollapsed: true,
     });
     useReaderSettings.setState({ fontSize: 26, marginX: 160, surface: "sepia" });
@@ -31,6 +32,7 @@ describe("resetAllSettings", () => {
     expect(useSettings.getState().theme).toBe("system");
     expect(useSettings.getState().accent).toEqual(DEFAULT_SETTINGS.accent);
     expect(useSettings.getState().shelfLayout).toBe("grid");
+    expect(useSettings.getState().shelfDensity).toBe("normal");
     expect(useSettings.getState().sidebarCollapsed).toBe(false);
     expect(useReaderSettings.getState().fontSize).toBe(18);
     expect(useReaderSettings.getState().marginX).toBe(DEFAULT_READER_SETTINGS.marginX);

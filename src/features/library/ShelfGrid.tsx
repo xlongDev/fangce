@@ -1,4 +1,4 @@
-import type { ReactNode, RefObject } from "react";
+import type { CSSProperties, ReactNode, RefObject } from "react";
 import { BookOpen, CaretDown, X } from "@phosphor-icons/react";
 
 import { EmptyState } from "@/components/common/EmptyState";
@@ -10,7 +10,15 @@ import { ShelfEmptyState } from "@/features/library/ShelfEmptyState";
 import type { useShelfWindow } from "@/hooks/useShelfWindow";
 import { cn } from "@/lib/cn";
 import { staggerDelay, useMotion } from "@/lib/motion";
+import type { ShelfDensity } from "@/stores/settings";
 import type { BookSummary } from "@/types/ipc";
+
+/** Cover width per density. `normal` is the shipping token in globals.css. */
+export const SHELF_TRACK: Record<ShelfDensity, string> = {
+  compact: "112px",
+  normal: "138px",
+  comfortable: "172px",
+};
 
 /**
  * The windowed card grid.
@@ -26,6 +34,7 @@ export function ShelfGrid({
   shelf,
   gridRef,
   layout,
+  density,
   tagRow,
   collapsed,
   onToggleSection,
@@ -56,6 +65,7 @@ export function ShelfGrid({
   shelf: ReturnType<typeof useShelfWindow>;
   gridRef: RefObject<HTMLDivElement | null>;
   layout: "grid" | "list";
+  density: ShelfDensity;
   tagRow: boolean;
   collapsed: ReadonlySet<string>;
   onToggleSection: (key: string) => void;
@@ -86,7 +96,7 @@ export function ShelfGrid({
 }) {
   const m = useMotion();
 
-  if (pending) return <ShelfSkeleton />;
+  if (pending) return <ShelfSkeleton density={density} />;
   if (error) {
     // The raw rejection used to *be* the description: a database lock or a
     // missing file, in English, under a heading that says 书架暂时打不开. What
@@ -163,10 +173,17 @@ export function ShelfGrid({
         // fallback (the class, used until the first measurement lands) on
         // one number.
         style={
-          layout === "grid" && shelf.columns > 0
-            ? {
-                gridTemplateColumns: `repeat(${shelf.columns}, minmax(0, var(--shelf-track)))`,
-              }
+          layout === "grid"
+            ? ({
+                // The density's own track, overriding the :root default so the
+                // window arithmetic and the auto-fill fallback read the same one.
+                "--shelf-track": SHELF_TRACK[density],
+                ...(shelf.columns > 0
+                  ? {
+                      gridTemplateColumns: `repeat(${shelf.columns}, minmax(0, var(--shelf-track)))`,
+                    }
+                  : {}),
+              } as CSSProperties)
             : undefined
         }
         className={cn(
@@ -302,7 +319,7 @@ function SectionHeading({
   );
 }
 
-function ShelfSkeleton() {
+function ShelfSkeleton({ density }: { density: ShelfDensity }) {
   return (
     // Mirrors the real tile's box (cover + two text lines) so the grid does not
     // jump when the books land, and announces itself once for screen readers.
@@ -310,6 +327,7 @@ function ShelfSkeleton() {
     // shift sideways the moment the books arrive.
     <output
       aria-label="正在加载书架"
+      style={{ "--shelf-track": SHELF_TRACK[density] } as CSSProperties}
       className="grid grid-cols-[repeat(auto-fill,minmax(0,var(--shelf-track)))] gap-x-5 gap-y-6"
     >
       {Array.from({ length: 6 }, (_, index) => (

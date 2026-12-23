@@ -40,6 +40,7 @@ function setup(overrides: Partial<Props> = {}) {
     shelf: NO_WINDOW,
     gridRef: { current: null },
     layout: "grid",
+    density: "normal",
     tagRow: false,
     collapsed: new Set<string>(),
     onToggleSection: vi.fn(),

@@ -40,6 +40,7 @@ import {
   accentHex,
   useSettings,
   type AccentChoice,
+  type ShelfDensity,
   type ThemeMode,
 } from "@/stores/settings";
 import { resetAllSettings } from "@/stores/reset";
@@ -730,9 +731,11 @@ const SettingsBody = memo(function SettingsBody() {
   const theme = useSettings((s) => s.theme);
   const accent = useSettings((s) => s.accent);
   const transparency = useSettings((s) => s.transparency);
+  const shelfDensity = useSettings((s) => s.shelfDensity);
   const setTheme = useSettings((s) => s.setTheme);
   const setAccent = useSettings((s) => s.setAccent);
   const setTransparency = useSettings((s) => s.setTransparency);
+  const setShelfDensity = useSettings((s) => s.setShelfDensity);
   return (
     <div className="flex min-w-0 flex-1 flex-col gap-6">
       <AppearanceSection
@@ -742,6 +745,8 @@ const SettingsBody = memo(function SettingsBody() {
         onAccentChange={setAccent}
         reducedTransparency={transparency === "reduced"}
         onTransparencyChange={(reduced) => setTransparency(reduced ? "reduced" : "full")}
+        shelfDensity={shelfDensity}
+        onShelfDensityChange={setShelfDensity}
       />
       <AiSection />
       <DictionarySection />
@@ -765,6 +770,8 @@ interface AppearanceSectionProps {
   onAccentChange: (choice: AccentChoice) => void;
   reducedTransparency: boolean;
   onTransparencyChange: (reduced: boolean) => void;
+  shelfDensity: ShelfDensity;
+  onShelfDensityChange: (density: ShelfDensity) => void;
 }
 
 function AppearanceSection({
@@ -774,6 +781,8 @@ function AppearanceSection({
   onAccentChange,
   reducedTransparency,
   onTransparencyChange,
+  shelfDensity,
+  onShelfDensityChange,
 }: AppearanceSectionProps) {
   const reduce = useReducedMotion();
   const trackRef = useRef<HTMLDivElement>(null);
@@ -864,6 +873,46 @@ function AppearanceSection({
       </Row>
 
       <AccentRow accent={accent} onChange={onAccentChange} />
+
+      <Row label="书架封面大小" hint="调整网格视图中封面的大小；每行本数会随窗口宽度自动变化。">
+        <div className="glass relative inline-flex h-9 items-center rounded-lg p-0.5">
+          {(
+            [
+              { value: "compact", label: "紧凑" },
+              { value: "normal", label: "标准" },
+              { value: "comfortable", label: "舒适" },
+            ] as const
+          ).map((option) => {
+            const active = shelfDensity === option.value;
+            return (
+              <label
+                key={option.value}
+                className={cn(
+                  "focus-within:focus-ring relative inline-flex h-8 cursor-pointer items-center rounded-md px-3 text-[13px] transition-colors",
+                  active ? "text-text-1" : "text-text-2 hover:text-text-1",
+                )}
+              >
+                <input
+                  type="radio"
+                  name="shelfDensity"
+                  value={option.value}
+                  checked={active}
+                  onChange={() => onShelfDensityChange(option.value)}
+                  className="sr-only"
+                />
+                {active && (
+                  <motion.span
+                    layoutId="shelf-density-thumb"
+                    className="glass-thumb absolute inset-0 rounded-md"
+                    transition={reduce ? { duration: 0 } : SPRING.layout}
+                  />
+                )}
+                <span className="relative">{option.label}</span>
+              </label>
+            );
+          })}
+        </div>
+      </Row>
 
       <Row
         label="减少透明度"

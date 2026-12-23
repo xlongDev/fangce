@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type RefObject } from "react";
 import { flushSync } from "react-dom";
 
+import { SHELF_TRACK } from "@/features/library/ShelfGrid";
 import {
   SECTION_HEADER_H,
   shelfItems,
@@ -8,6 +9,7 @@ import {
   type ShelfItem,
 } from "@/features/library/group";
 import { useBookHandoff } from "@/stores/book-handoff";
+import type { ShelfDensity } from "@/stores/settings";
 
 /**
  * Which lines of the shelf actually render.
@@ -169,6 +171,9 @@ function sameItems(a: ShelfItem[], b: ShelfItem[]): boolean {
  * @param layout the grid's shape, because the column count is derived here and
  * the caller pins it back (see `ShelfWindow.columns`). `list` is one column
  * whatever the pane is doing.
+ * @param density the cover width, which changes `--shelf-track` without
+ * changing the pane: the window has to be re-read when it changes, or the
+ * pinned column count would stay stale until the next resize.
  */
 export function useShelfWindow(
   scrollerRef: RefObject<HTMLElement | null>,
@@ -179,6 +184,7 @@ export function useShelfWindow(
   contentKey: string,
   initialScroll: number,
   layout: "grid" | "list",
+  density: ShelfDensity,
 ) {
   const [range, setRange] = useState<ShelfWindow>(() => ({
     // Cut at one column: nothing has been measured yet, and one column is the
@@ -223,7 +229,10 @@ export function useShelfWindow(
     // never came back from a narrow window — the pin only ever grew. The token
     // is the number the tracks are meant to be, so it is the number to divide
     // by, and it is read rather than repeated here so there is one of it.
-    const track = Number.parseFloat(style.getPropertyValue("--shelf-track")) || 0;
+    // The grid declares the token inline from the density; the fallback covers
+    // the frame before that style lands.
+    const track =
+      Number.parseFloat(style.getPropertyValue("--shelf-track") || SHELF_TRACK[density]) || 0;
     if (!(track > 0)) return null;
     // The grid is a block-level box, so this is the room its tracks have — and
     // it is a read of the *pane*, not of the tracks, which is why pinning the
@@ -292,7 +301,7 @@ export function useShelfWindow(
       bottom: height - (off[end] ?? 0),
       columns,
     };
-  }, [scrollerRef, gridRef, sections, total, collapsed, layout]);
+  }, [scrollerRef, gridRef, sections, total, collapsed, layout, density]);
 
   const sync = useCallback(() => {
     const next = read();

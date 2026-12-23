@@ -11,6 +11,15 @@ import type { LibrarySort } from "@/types/ipc";
 export type ThemeMode = "system" | "light" | "dark";
 export type TransparencyMode = "full" | "reduced";
 export type ShelfLayout = "grid" | "list";
+/** Cover size on the shelf grid; the column count still follows the pane. */
+export type ShelfDensity = "compact" | "normal" | "comfortable";
+export const SHELF_DENSITIES: readonly ShelfDensity[] = ["compact", "normal", "comfortable"];
+
+export function normalizeShelfDensity(value: unknown): ShelfDensity | null {
+  return typeof value === "string" && SHELF_DENSITIES.includes(value as ShelfDensity)
+    ? (value as ShelfDensity)
+    : null;
+}
 
 /** One hue, with a lighter step for night and a darker one for paper. */
 export const ACCENT_PRESETS = [
@@ -104,6 +113,8 @@ interface SettingsState {
   /** Per-reader shelf density; `grid` is the cover-on-top tiles the app
    *  shipped with, `list` is a single-column row per book. */
   shelfLayout: ShelfLayout;
+  /** Cover width on the grid; `normal` is the shipping 138px track. */
+  shelfDensity: ShelfDensity;
   /** Each shelf's arrangement, kept across a trip into the reader — which
    *  unmounts the shelf — and across a restart. */
   shelfViews: ShelfViews;
@@ -134,6 +145,7 @@ interface SettingsState {
   toggleSidebar: () => void;
   setSidebarHidden: (hidden: boolean) => void;
   setShelfLayout: (layout: ShelfLayout) => void;
+  setShelfDensity: (density: ShelfDensity) => void;
   setShelfView: (filter: LibraryFilter, patch: Partial<ShelfView>) => void;
   setNotesView: (patch: Partial<NotesView>) => void;
   setLookupSources: (patch: Partial<LookupSources>) => void;
@@ -169,6 +181,7 @@ export const DEFAULT_SETTINGS = {
   sidebarCollapsed: false,
   sidebarHidden: false,
   shelfLayout: "grid",
+  shelfDensity: "normal",
   // 最近 is the shelf a reader opens to *carry on*, so its order is the one
   // that answers that: the book opened last is first. Everywhere else the
   // shelf is a library, and a library reads newest-added first.
@@ -253,6 +266,8 @@ export const useSettings = create<SettingsState>()(
       toggleSidebar: () => set((state) => ({ sidebarCollapsed: !state.sidebarCollapsed })),
       setSidebarHidden: (sidebarHidden) => set({ sidebarHidden }),
       setShelfLayout: (shelfLayout) => set({ shelfLayout }),
+      setShelfDensity: (shelfDensity) =>
+        set({ shelfDensity: normalizeShelfDensity(shelfDensity) ?? DEFAULT_SETTINGS.shelfDensity }),
       setShelfView: (filter, patch) =>
         set((state) => ({
           shelfViews: {
@@ -297,6 +312,7 @@ export const useSettings = create<SettingsState>()(
           ...current,
           ...stored,
           accent: normalizeAccent(stored.accent) ?? current.accent,
+          shelfDensity: normalizeShelfDensity(stored.shelfDensity) ?? current.shelfDensity,
           // One level deeper for the three records: these are the places a new
           // key gets added, and the shallow spread above would leave it missing.
           shelfViews: normalizeShelfViews(stored.shelfViews, current.shelfViews),

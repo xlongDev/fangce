@@ -392,6 +392,7 @@ export function LibraryPage({
   const { cards, sections } = useMemo(() => shelfSections(list, group), [list, group]);
   const shelfLayout = useSettings((s) => s.shelfLayout);
   const setShelfLayout = useSettings((s) => s.setShelfLayout);
+  const shelfDensity = useSettings((s) => s.shelfDensity);
   // Window and selection changes re-render the shelf; finding the most recent
   // book is a whole-shelf scan, so it belongs to the list, not to every frame.
   const continueReading = useMemo(
@@ -421,6 +422,7 @@ export function LibraryPage({
     `${filter}|${sort}|${reversed}|${group}|${search}|${tag ?? ""}`,
     shelfScroll.get(filter) ?? 0,
     shelfLayout,
+    shelfDensity,
   );
   /**
    * The label line is part of every tile in a list that has labels anywhere, so
@@ -679,6 +681,7 @@ export function LibraryPage({
         shelf={shelf}
         gridRef={gridRef}
         layout={shelfLayout}
+        density={shelfDensity}
         tagRow={tagRow}
         collapsed={collapsed}
         onToggleSection={toggleSection}
