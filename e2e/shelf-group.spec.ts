@@ -155,22 +155,21 @@ test("a grouped shelf still ends where the scroll does", async ({ page }) => {
   await page.goto("/?demo=1&books=84");
   await page.getByLabel("分组方式").selectOption("progress");
 
-  const shelf = page.locator("[data-shelf-scroller]");
-  await shelf.evaluate((el) => {
-    el.scrollTop = el.scrollHeight;
-  });
-
   // The arithmetic of the whole feature, in one assertion: the spacers are
   // computed from a heading height and a row pitch, and if either is off the
-  // last row stops short of the end of the scroll — or runs past it.
+  // last row stops short of the end of the scroll — or runs past it. Re-pin the
+  // scroll on every look: the virtual window can resize the spacers just after
+  // a jump, leaving `scrollTop` a few pixels shy of the new bottom.
   await expect
     .poll(
       async () =>
         page.evaluate(() => {
           const scroller = document.querySelector("[data-shelf-scroller]");
+          if (!scroller) return 999;
+          scroller.scrollTop = scroller.scrollHeight;
           const covers = document.querySelectorAll("[data-book-cover]");
           const card = covers[covers.length - 1]?.parentElement?.parentElement;
-          if (!scroller || !card) return 999;
+          if (!card) return 999;
           const padding = Number.parseFloat(getComputedStyle(scroller).paddingBottom) || 0;
           return Math.abs(
             Math.round(

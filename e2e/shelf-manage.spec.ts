@@ -113,7 +113,8 @@ test("the shelf glides up when the count's second line folds away", async ({ pag
   await page.waitForTimeout(400);
 
   const sample = await page.evaluate(async () => {
-    const shell = document.querySelector("[data-shelf-toolbar]")!.parentElement as HTMLElement;
+    const inner = document.querySelector("[data-shelf-toolbar]") as HTMLElement;
+    const shell = inner.parentElement as HTMLElement;
     const cover = document.querySelector("[data-book-cover]") as HTMLElement;
     const search = document.querySelector("[data-shelf-toolbar] input") as HTMLElement;
     const heights: number[] = [];
@@ -132,6 +133,19 @@ test("the shelf glides up when the count's second line folds away", async ({ pag
         ),
       );
     };
+    // The count pill arrives with the stats query, and on a slow runner the
+    // shell's animated height can still be catching up when the click lands —
+    // starting from 36px instead of the two-line 80px makes the fold look like
+    // growth. Wait until the shell and its measured inner row agree.
+    const ready = performance.now() + 10_000;
+    while (performance.now() < ready) {
+      if (
+        Math.abs(shell.getBoundingClientRect().height - inner.getBoundingClientRect().height) < 1
+      ) {
+        break;
+      }
+      await new Promise((resolve) => setTimeout(resolve, 16));
+    }
     take();
     const h0 = heights[0]!;
     const toggle = [...shell.querySelectorAll("button")].find((b) =>
