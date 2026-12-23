@@ -10,8 +10,10 @@ import {
   type ReactElement,
   type ReactNode,
 } from "react";
+import { AnimatePresence, motion } from "motion/react";
 
 import { cn } from "@/lib/cn";
+import { DURATION, EASE_OUT, useMotion } from "@/lib/motion";
 
 /**
  * A trigger and the glass panel it opens.
@@ -55,6 +57,7 @@ export function GlassMenu({
   children: ReactNode;
 }) {
   const [open, setOpen] = useState(false);
+  const m = useMotion();
   const rootRef = useRef<HTMLSpanElement>(null);
   const close = useCallback(() => setOpen(false), []);
 
@@ -88,27 +91,53 @@ export function GlassMenu({
   return (
     <span ref={rootRef} className="relative inline-flex">
       {button}
-      {open && (
-        <div
-          role="menu"
-          aria-label={label}
-          // A menu opened over a clickable surface (a book card, a row) is
-          // still part of that surface in the DOM. Stop the click here so
-          // picking a row acts on the row, not on whatever was underneath.
-          onClick={(event) => event.stopPropagation()}
-          onKeyDown={(event) => event.stopPropagation()}
-          tabIndex={-1}
-          className={cn(
-            "shadow-glass absolute z-50 rounded-[14px] border p-1.5",
-            panelClassName,
-            widthClass,
-            align === "right" ? "right-0" : "left-0",
-            placement === "up" ? "bottom-[calc(100%+8px)]" : "top-[calc(100%+8px)]",
-          )}
-        >
-          <MenuClose.Provider value={close}>{children}</MenuClose.Provider>
-        </div>
-      )}
+      <AnimatePresence>
+        {open && (
+          <motion.div
+            key="panel"
+            role="menu"
+            aria-label={label}
+            // A menu opened over a clickable surface (a book card, a row) is
+            // still part of that surface in the DOM. Stop the click here so
+            // picking a row acts on the row, not on whatever was underneath.
+            onClick={(event) => event.stopPropagation()}
+            onKeyDown={(event) => event.stopPropagation()}
+            tabIndex={-1}
+            // It drops in from the trigger's edge rather than fading in place:
+            // a 6px travel and a hinge at the anchor corner tie the panel to
+            // the button that opened it, and `AnimatePresence` lets the same
+            // movement play in reverse on close.
+            initial={{
+              opacity: 0,
+              scale: m.reduce ? 1 : 0.97,
+              y: m.reduce ? 0 : placement === "up" ? 6 : -6,
+            }}
+            animate={{ opacity: 1, scale: 1, y: 0, transition: m.panel }}
+            exit={{
+              opacity: 0,
+              scale: m.reduce ? 1 : 0.98,
+              y: m.reduce ? 0 : placement === "up" ? 4 : -4,
+              // A duration on exit, not the entry spring: on WebKit's coarse
+              // frame grid a spring can settle a pixel short of its target and
+              // never fire the completion AnimatePresence needs to unmount the
+              // menu, leaving an inert ghost over the shelf.
+              transition: { duration: m.reduce ? 0 : DURATION.fast, ease: EASE_OUT },
+            }}
+            style={{
+              transformOrigin: `${placement === "up" ? "bottom" : "top"} ${align === "right" ? "right" : "left"}`,
+            }}
+            className={cn(
+              "shadow-glass absolute z-50 rounded-[14px] border p-1.5",
+              panelClassName,
+              widthClass,
+              align === "right" ? "right-0" : "left-0",
+              placement === "up" ? "bottom-[calc(100%+8px)]" : "top-[calc(100%+8px)]",
+            )}
+          >
+            <MenuClose.Provider value={close}>{children}</MenuClose.Provider>
+          </motion.div>
+        )}
+      </AnimatePresence>
     </span>
   );
 }

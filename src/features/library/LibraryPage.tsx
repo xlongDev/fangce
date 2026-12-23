@@ -279,6 +279,9 @@ export function LibraryPage({
   /** The import-clippings sheet; a file picker plus a preview lives inside. */
   const [clippingsOpen, setClippingsOpen] = useState(false);
   const [duplicatesOpen, setDuplicatesOpen] = useState(false);
+  /** Once the lazy chunk has loaded, keep the sheet mounted so GlassDialog's
+   *  AnimatePresence can play its exit instead of vanishing on close. */
+  const [duplicatesSeen, setDuplicatesSeen] = useState(false);
   const [calibreOpen, setCalibreOpen] = useState(false);
   /** True when the import button was clicked in the browser, which has no backend. */
   /** Books the label sheet is open for; one book = edit, several = batch. */
@@ -660,7 +663,10 @@ export function LibraryPage({
         onLayout={setShelfLayout}
         managing={selection.managing}
         onToggleManaging={() => (selection.managing ? selection.exit() : selection.begin())}
-        onDuplicates={() => setDuplicatesOpen(true)}
+        onDuplicates={() => {
+          setDuplicatesSeen(true);
+          setDuplicatesOpen(true);
+        }}
         trash={trashed}
         stats={stats.data}
       />
@@ -855,10 +861,10 @@ export function LibraryPage({
         </Suspense>
       )}
 
-      {duplicatesOpen && (
+      {(duplicatesOpen || duplicatesSeen) && (
         <Suspense fallback={null}>
           <DuplicateDialog
-            open
+            open={duplicatesOpen}
             onClose={() => setDuplicatesOpen(false)}
             onLocate={(term) => {
               setDuplicatesOpen(false);

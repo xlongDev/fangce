@@ -1,4 +1,4 @@
-import { expect, test } from "@playwright/test";
+import { expect, test, type Page } from "@playwright/test";
 
 /**
  * The 筛选 panel: it opens, it counts, and a chip it cannot honour is not
@@ -198,4 +198,94 @@ test("publisher chips fold, keep picks visible, and search when expanded", async
   await section.getByLabel("搜索出版社").fill("没有这家出版社");
   await expect(chips).toHaveCount(0);
   await expect(section.getByText("没有匹配的出版社")).toBeVisible();
+});
+
+/**
+ * Both the filter menu and the duplicate sheet ease in and out. Sampling
+ * opacity from inside the page catches a snap (one or two values) while still
+ * allowing WebKit's coarse CI frame grid, where a 200ms spring only hands out
+ * a handful of frames. The sampling window starts when the element appears —
+ * the duplicate sheet's lazy chunk can land well after the click.
+ */
+async function sampleOpacity(
+  page: Page,
+  selector: string,
+  trigger: () => Promise<void>,
+): Promise<number[]> {
+  // Sampling starts after the click resolves: Playwright's actionability wait
+  // can outlast a short animation window on WebKit, which would otherwise read
+  // nothing but the resting opacity before the exit even began.
+  await trigger();
+  return page.evaluate(async (sel) => {
+    if (!document.querySelector(sel)) {
+      await new Promise<void>((resolve) => {
+        const observer = new MutationObserver(() => {
+          if (document.querySelector(sel)) {
+            observer.disconnect();
+            resolve();
+          }
+        });
+        observer.observe(document.body, { childList: true, subtree: true });
+      });
+    }
+    const seen: number[] = [];
+    const until = performance.now() + 600;
+    while (performance.now() < until) {
+      const el = document.querySelector(sel);
+      if (el) seen.push(Math.round(parseFloat(getComputedStyle(el).opacity) * 100) / 100);
+      else if (seen.length > 0) break;
+      await new Promise((resolve) => setTimeout(resolve, 16));
+    }
+    return seen;
+  }, selector);
+}
+
+test("the filter panel eases in and out instead of snapping", async ({ page }) => {
+  await page.goto(SHELF);
+  await expect(page.locator("[data-book-cover]").first()).toBeVisible();
+  const selector = '[role="menu"][aria-label="筛选书库"]';
+
+  const opening = await sampleOpacity(page, selector, () =>
+    page.getByRole("button", { name: "筛选" }).click(),
+  );
+  expect(
+    new Set(opening).size,
+    `open passed through ${[...new Set(opening)].join(",")}`,
+  ).toBeGreaterThan(3);
+  expect(Math.min(...opening)).toBeLessThan(0.2);
+  expect(Math.max(...opening)).toBeGreaterThan(0.9);
+
+  const closing = await sampleOpacity(page, selector, () => page.keyboard.press("Escape"));
+  expect(
+    new Set(closing).size,
+    `close passed through ${[...new Set(closing)].join(",")}`,
+  ).toBeGreaterThan(3);
+  expect(Math.min(...closing)).toBeLessThan(0.2);
+  await expect(page.getByRole("menu", { name: "筛选书库" })).toHaveCount(0);
+});
+
+test("the duplicate sheet eases in and out instead of snapping", async ({ page }) => {
+  await page.goto(SHELF);
+  await expect(page.locator("[data-book-cover]").first()).toBeVisible();
+  const selector = '[role="dialog"]';
+
+  const opening = await sampleOpacity(page, selector, () =>
+    page.getByRole("button", { name: "查找疑似重复" }).click(),
+  );
+  expect(
+    new Set(opening).size,
+    `open passed through ${[...new Set(opening)].join(",")}`,
+  ).toBeGreaterThan(3);
+  expect(Math.min(...opening)).toBeLessThan(0.2);
+  expect(Math.max(...opening)).toBeGreaterThan(0.9);
+
+  const closing = await sampleOpacity(page, selector, () =>
+    page.getByRole("button", { name: "关闭", exact: true }).click(),
+  );
+  expect(
+    new Set(closing).size,
+    `close passed through ${[...new Set(closing)].join(",")}`,
+  ).toBeGreaterThan(3);
+  expect(Math.min(...closing)).toBeLessThan(0.2);
+  await expect(page.getByRole("dialog")).toHaveCount(0);
 });
