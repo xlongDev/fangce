@@ -48,7 +48,10 @@ export function Chip({
       onClick={onClick}
       className={cn(
         "press focus-visible:focus-ring shrink-0 rounded-full px-3 py-1.5 text-[12px] font-medium",
-        active ? "bg-accent text-on-accent" : "text-text-2 hover:text-text-1 bg-surface-2",
+        // Both states are lit panes now: the accent choice carries the liquid
+        // material the rest of the app uses, and the resting choices keep the
+        // same rim and specular wash instead of a flat surface fill.
+        active ? "glass-accent-liquid" : "glass-liquid text-text-2 hover:text-text-1",
       )}
     >
       {children}

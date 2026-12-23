@@ -170,7 +170,7 @@ export function SourcePicker({
                 step(current === -1 ? 0 : current, event.key === "ArrowDown" ? 1 : -1);
               }
             }}
-            className="glass-2 shadow-panel border-hairline absolute top-full right-0 left-0 z-10 mt-1.5 max-h-52 overflow-y-auto rounded-2xl border p-1"
+            className="glass-legible border-hairline absolute top-full right-0 left-0 z-10 mt-1.5 max-h-52 overflow-y-auto rounded-2xl border p-1"
           >
             {sources.map((entry, index) => {
               const selected = entry.id === value;

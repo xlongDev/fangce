@@ -881,7 +881,7 @@ export function LibraryPage({
             initial={{ opacity: 0, y: m.reduce ? 0 : 12 }}
             animate={{ opacity: 1, y: 0 }}
             transition={m.panel}
-            className="glass-2 shadow-panel text-text-1 fixed right-6 bottom-6 z-40 flex items-center gap-3 rounded-2xl px-5 py-4"
+            className="glass-legible text-text-1 fixed right-6 bottom-6 z-40 flex items-center gap-3 rounded-2xl px-5 py-4"
           >
             <Upload size={16} className="text-accent" />
             <span className="text-sm">
@@ -903,7 +903,7 @@ export function LibraryPage({
             initial={{ opacity: 0, y: m.reduce ? 0 : 12 }}
             animate={{ opacity: 1, y: 0 }}
             transition={m.panel}
-            className="glass-2 shadow-panel text-text-1 fixed right-6 bottom-6 z-40 flex items-center gap-3 rounded-2xl px-5 py-4"
+            className="glass-legible text-text-1 fixed right-6 bottom-6 z-40 flex items-center gap-3 rounded-2xl px-5 py-4"
             data-delete-progress
           >
             <Trash size={16} className="text-danger" />

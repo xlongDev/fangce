@@ -50,6 +50,8 @@ interface GlassDialogProps {
    * cap and scrolling here instead of letting the centred pane be clipped.
    */
   contentClassName?: string;
+  /** Glass material of the pane; defaults to `glass-2 shadow-panel`. */
+  material?: string;
   /**
    * Runs before the dialog acts on Escape, and can stand it down with
    * `preventDefault`.
@@ -72,6 +74,7 @@ export function GlassDialog({
   children,
   widthClass = "w-[min(92vw,640px)]",
   contentClassName,
+  material = "glass-2 shadow-panel",
   onEscapeKeyDown,
 }: GlassDialogProps) {
   const m = useMotion();
@@ -149,7 +152,8 @@ export function GlassDialog({
                   "fixed top-1/2 left-[var(--dialog-centre,50%)] z-50 -translate-x-1/2 -translate-y-1/2",
                   widthClass,
                   contentClassName,
-                  "glass-2 shadow-panel rounded-2xl p-5 outline-none",
+                  material,
+                  "rounded-2xl p-5 outline-none",
                 )}
                 initial={{ opacity: 0, scale: m.reduce ? 1 : 0.96, y: m.reduce ? 0 : 8 }}
                 animate={{ opacity: 1, scale: 1, y: 0 }}

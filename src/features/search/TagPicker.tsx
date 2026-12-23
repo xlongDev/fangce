@@ -162,7 +162,7 @@ export function TagPicker({
             exit={{ opacity: 0, y: m.reduce ? 0 : -4, scale: m.reduce ? 1 : 0.98 }}
             transition={m.panel}
             onKeyDown={onKeyDown}
-            className="glass-2 shadow-panel border-hairline absolute top-full right-0 z-30 mt-1.5 w-52 rounded-2xl border p-1"
+            className="glass-legible border-hairline absolute top-full right-0 z-30 mt-1.5 w-52 rounded-2xl border p-1"
           >
             <div className="p-1">
               <GlassInput

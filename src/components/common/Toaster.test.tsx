@@ -47,4 +47,15 @@ describe("Toaster", () => {
     expect(stack?.className).toContain("items-end");
     expect(stack?.className).not.toMatch(/(?:^|\s)w-\[/);
   });
+
+  it("keeps an overlong error message inside the toast stack", () => {
+    useToasts.getState().push({
+      tone: "error",
+      message: `连不上 NeoDB：error sending request for url (https://neodb.social/api/catalog/search?query=${"%E8%A7%A3".repeat(40)})`,
+    });
+    renderToaster();
+    const toast = screen.getByRole("alert");
+    expect(toast.className).toContain("max-w-full");
+    expect(toast.querySelector("p")?.className).toContain("wrap-anywhere");
+  });
 });

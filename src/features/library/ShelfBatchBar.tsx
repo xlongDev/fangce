@@ -562,7 +562,7 @@ export function ShelfBatchBar({
                         placement="up"
                         align="right"
                         widthClass="w-56"
-                        panelClassName="glass-liquid shadow-panel p-1 [--liquid-density:92%]"
+                        panelClassName="glass-menu-legible shadow-panel p-1 [&_[role=menuitem]]:text-text-1"
                         trigger={
                           <GlassButton size="sm" variant="subtle" title="更多批量操作">
                             <DotsThreeVertical size={13} /> 更多

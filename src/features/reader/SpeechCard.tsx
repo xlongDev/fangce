@@ -628,7 +628,7 @@ export function SpeechCard({
                     applyCustomSleep();
                   }}
                   className={cn(
-                    "bg-surface-2 focus-within:ring-accent flex shrink-0 items-center gap-1 rounded-full py-1 pr-1 pl-3.5 focus-within:ring-1",
+                    "glass-liquid focus-within:ring-accent flex shrink-0 items-center gap-1 rounded-full py-1 pr-1 pl-3.5 focus-within:ring-1",
                     isCustomSleep && "ring-accent ring-1",
                   )}
                 >
@@ -646,7 +646,7 @@ export function SpeechCard({
                   <span className="text-text-3 text-[12px]">分钟</span>
                   <button
                     type="submit"
-                    className="press bg-accent text-on-accent focus-visible:focus-ring rounded-full px-2.5 py-1 text-[12px] font-medium"
+                    className="press glass-accent-liquid focus-visible:focus-ring rounded-full px-2.5 py-1 text-[12px] font-medium"
                   >
                     开始
                   </button>

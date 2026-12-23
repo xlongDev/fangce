@@ -155,6 +155,7 @@ export function AudiobookBatchDialog({ open, books, onClose }: AudiobookBatchDia
   return (
     <GlassDialog
       open
+      material="glass-legible"
       onOpenChange={(next) => {
         if (!next) onClose();
       }}

@@ -90,7 +90,7 @@ export function GuideBatchPill() {
               }
               title={collapsed ? "展开生成进度" : undefined}
               className={cn(
-                "glass-2 shadow-panel text-text-1 relative overflow-hidden",
+                "glass-legible text-text-1 relative overflow-hidden",
                 collapsed ? "rounded-full" : "rounded-2xl",
                 collapsed && "focus-visible:focus-ring cursor-default",
               )}

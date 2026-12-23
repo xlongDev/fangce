@@ -48,11 +48,11 @@ export function Toaster() {
               transition={m.enter}
               role={toast.tone === "error" ? "alert" : "status"}
               aria-live={toast.tone === "error" ? "assertive" : "polite"}
-              className="glass-liquid pointer-events-auto flex items-start gap-2.5 rounded-lg p-3"
+              className="glass-legible pointer-events-auto flex max-w-full items-start gap-2.5 rounded-lg p-3"
             >
               <Icon size={18} className={cn("mt-px shrink-0", ink)} aria-hidden />
               <div className="min-w-0 flex-1">
-                <p className="text-text-1 text-[13px] leading-relaxed break-words">
+                <p className="text-text-1 text-[13px] leading-relaxed wrap-anywhere">
                   {toast.message}
                 </p>
                 {/* The fix is one click from the complaint. A reader told their

@@ -876,6 +876,21 @@ fn is_strong(found: &[Candidate]) -> bool {
     found.first().is_some_and(|best| best.match_score >= MIN_SCORE)
 }
 
+/// A short, actionable reason for a failed HTTP request.
+///
+/// `reqwest::Error`'s Display impl includes the full request URL — percent-encoded
+/// Chinese queries and all — which once made a NeoDB lookup error run wider than
+/// the window and drown the book sheet. The reader needs the cause, not the URL.
+fn network_error_message(err: &reqwest::Error) -> &'static str {
+    if err.is_timeout() {
+        "请求超时，请检查网络或代理设置后重试"
+    } else if err.is_connect() {
+        "连接失败，请检查网络或代理设置"
+    } else {
+        "网络请求失败，请稍后重试"
+    }
+}
+
 /// NeoDB in one request.
 async fn search_neodb(
     client: &Client,
@@ -892,7 +907,9 @@ async fn search_neodb(
         .header("User-Agent", "fangce (https://github.com/xlongDev/fangce)")
         .send()
         .await
-        .map_err(|err| AppError::Message(format!("连不上 NeoDB：{err}")))?;
+        .map_err(|err| {
+            AppError::Message(format!("连不上 NeoDB：{}", network_error_message(&err)))
+        })?;
 
     let status = response.status();
     if !status.is_success() {
@@ -962,7 +979,7 @@ async fn suggest(client: &Client, query: &str) -> AppResult<Value> {
         .header("Referer", "https://book.douban.com/")
         .send()
         .await
-        .map_err(|err| AppError::Message(format!("连不上豆瓣：{err}")))?;
+        .map_err(|err| AppError::Message(format!("连不上豆瓣：{}", network_error_message(&err))))?;
     let status = response.status();
     if !status.is_success() {
         let wait = retry_after_of(response.headers());
@@ -1299,7 +1316,9 @@ pub async fn download_cover(client: &Client, url: &str) -> AppResult<Vec<u8>> {
         .header("Referer", "https://book.douban.com/")
         .send()
         .await
-        .map_err(|err| AppError::Message(format!("下载封面失败：{err}")))?;
+        .map_err(|err| {
+            AppError::Message(format!("下载封面失败：{}", network_error_message(&err)))
+        })?;
     if !response.status().is_success() {
         return Err(AppError::Message(format!("封面返回了 {}", response.status().as_u16())));
     }
@@ -2602,5 +2621,19 @@ mod tests {
             .expect("live search");
         assert!(!found.is_empty(), "真实目录里不可能没有《人类简史》");
         assert!(found[0].title.contains("人类简史"), "{:?}", found[0]);
+    }
+
+    #[test]
+    fn a_network_error_does_not_leak_the_request_url() {
+        let err = tauri::async_runtime::block_on(
+            client()
+                .get("http://127.0.0.1:1/api/catalog/search?query=%E8%A7%A3%E4%BC%98%E6%9D%82%E8%B4%A7%E9%93%BA")
+                .send(),
+        )
+        .expect_err("no server listens on port 1");
+        let message = format!("连不上 NeoDB：{}", network_error_message(&err));
+        assert!(!message.contains("http"), "{message}");
+        assert!(!message.contains("%E8"), "{message}");
+        assert!(message.chars().count() < 40, "{message}");
     }
 }

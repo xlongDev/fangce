@@ -127,7 +127,7 @@ export function FillRunPill() {
               }
               title={collapsed ? "展开补全进度" : undefined}
               className={cn(
-                "glass-2 shadow-panel text-text-1 overflow-hidden",
+                "glass-legible text-text-1 overflow-hidden",
                 collapsed ? "rounded-full" : "rounded-2xl",
                 collapsed && "focus-visible:focus-ring cursor-default",
               )}

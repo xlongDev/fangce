@@ -108,6 +108,7 @@ export function BatchFillDialog({
   return (
     <GlassDialog
       open={open}
+      material="glass-legible"
       onOpenChange={(next) => {
         if (!next) close();
       }}
