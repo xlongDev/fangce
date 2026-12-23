@@ -504,9 +504,12 @@ export function BookCard({
 
       {selecting ? (
         <span
+          // The circle is a sibling of the card button, so it has to let clicks
+          // through to the cover underneath — otherwise its own 24px area is a
+          // dead spot in the middle of the card's selection target.
           className={cn(
-            "absolute top-2 left-2 flex h-6 w-6 items-center justify-center rounded-full border transition-colors",
-            selected ? "border-accent bg-accent text-on-accent" : "border-hairline glass-solid",
+            "pointer-events-none absolute top-2 left-2 flex h-6 w-6 items-center justify-center rounded-full",
+            selected ? "glass-accent-liquid" : "glass-liquid text-text-2 [--liquid-density:92%]",
           )}
         >
           <motion.span

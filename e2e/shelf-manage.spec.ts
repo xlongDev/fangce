@@ -255,7 +255,10 @@ test("cards select instead of opening, and Escape leaves the mode", async ({ pag
   // demo-2 (the most recently read of the fixture) under its own button with
   // that title. demo-1 and demo-3 exist only on the shelf.
   const first = page.getByRole("button", { name: /我们为什么会生病/ }).first();
-  await first.click();
+  // The selection circle sits at top-2 left-2 (24px, centre 20,20) as a
+  // sibling of the button. Clicking its centre has to select too — a hit test
+  // on the circle itself used to swallow the click.
+  await first.click({ position: { x: 20, y: 20 } });
   await expect(bar).toContainText("已选 1 本");
 
   await page
