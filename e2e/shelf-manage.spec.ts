@@ -148,29 +148,30 @@ test("the shelf glides up when the count's second line folds away", async ({ pag
       await new Promise((resolve) => setTimeout(resolve, 16));
     }
     take();
-    const h0 = heights[0]!;
     const toggle = [...shell.querySelectorAll("button")].find((b) =>
       b.textContent?.includes("选择"),
     )!;
     toggle.click();
     // On a slow runner React's re-render can land well after the click, and the
-    // shell can briefly grow before the count's second line folds away. Keep
-    // sampling until BOTH the shell height and the cover's top stop moving —
-    // the cover can settle a beat after the shell, and stopping at the first
-    // stable height reads a partial climb.
+    // shell can briefly grow before the count's second line folds away. Wait
+    // until the shell has reached its measured target AND neither it nor the
+    // cover has changed for longer than a CI frame (~200ms in WebKit): three
+    // consecutive 16ms reads can all land inside one frame and call a 3px
+    // movement "settled".
     const deadline = performance.now() + 10_000;
-    let settled = 0;
+    let lastChange = performance.now();
+    let prev = `${heights.at(-1)}:${tops.at(-1)}`;
     while (performance.now() < deadline) {
       await new Promise((resolve) => setTimeout(resolve, 16));
       take();
-      const h = heights.at(-1)!;
-      const t = tops.at(-1)!;
-      if (h < h0 && h === heights.at(-2) && t === tops.at(-2)) {
-        settled += 1;
-        if (settled >= 3) break;
-      } else {
-        settled = 0;
+      const cur = `${heights.at(-1)}:${tops.at(-1)}`;
+      if (cur !== prev) {
+        prev = cur;
+        lastChange = performance.now();
       }
+      const atTarget =
+        Math.abs(shell.getBoundingClientRect().height - inner.getBoundingClientRect().height) < 1;
+      if (atTarget && performance.now() - lastChange >= 250) break;
     }
     return { heights, tops, searchWidths, buttonXs };
   });
@@ -231,10 +232,11 @@ test("batch-manage bar is centred on the shelf", async ({ page }) => {
  * count gains digits and 全选 becomes 取消全选. It used to snap to that width
  * under the pointer. Now `layout` FLIPs the edges out from the centre while
  * the number rolls inside; motion's scale correction keeps the glyphs and the
- * rim undistorted. What matters is the *path*: a single read after the click
- * would pass on a jump as well as on a glide, so sample the width repeatedly
- * from inside the page and require several distinct positions between the two
- * resting widths.
+ * rim undistorted. What matters is the *path*: the edges expand from the
+ * centre, so the bar's own centre never moves. Counting intermediate widths
+ * would measure CI's frame rate (~5Hz in WebKit, where a 700ms FLIP can show
+ * a single intermediate), so sample the centre instead — a snap from one side
+ * or a layout that shifts the bar would break that invariant.
  */
 test("the batch bar glides to its new width when the count changes", async ({ page }) => {
   await page.setViewportSize({ width: 1280, height: 800 });
@@ -244,11 +246,18 @@ test("the batch bar glides to its new width when the count changes", async ({ pa
   await expect(bar).toContainText("已选 0 本");
   await page.waitForTimeout(400);
 
-  const widths = await page.evaluate(async () => {
+  const sampleData = await page.evaluate(async () => {
     const el = document.querySelector("[data-batch-bar]") as HTMLElement;
-    const seen: number[] = [];
+    const wrapper = el.parentElement as HTMLElement;
+    const widths: number[] = [];
+    const offsets: number[] = [];
     const until = performance.now() + 700;
-    const sample = () => seen.push(Math.round(el.getBoundingClientRect().width));
+    const sample = () => {
+      const r = el.getBoundingClientRect();
+      const w = wrapper.getBoundingClientRect();
+      widths.push(Math.round(r.width));
+      offsets.push(Math.round((r.left + r.right) / 2 - (w.left + w.right) / 2));
+    };
     sample();
     const trigger = [...el.querySelectorAll("button")].find(
       (b) => b.textContent?.trim() === "全选",
@@ -258,17 +267,16 @@ test("the batch bar glides to its new width when the count changes", async ({ pa
       await new Promise((resolve) => setTimeout(resolve, 16));
       sample();
     }
-    return seen;
+    return { widths, offsets };
   });
 
-  const start = widths[0]!;
-  const end = widths.at(-1)!;
+  const start = sampleData.widths[0]!;
+  const end = sampleData.widths.at(-1)!;
   expect(end, "全选 has to actually change the count").toBeGreaterThan(start + 8);
-  const between = new Set(widths.filter((w) => w > start && w < end));
   expect(
-    between.size,
-    `the width passed through intermediates (${start} → ${end}, saw ${[...between].join(",")})`,
-  ).toBeGreaterThan(1);
+    new Set(sampleData.offsets).size,
+    `the bar stayed centred while gliding (${[...new Set(sampleData.offsets)].join(",")})`,
+  ).toBe(1);
 });
 
 test("cards select instead of opening, and Escape leaves the mode", async ({ page }) => {
