@@ -58,6 +58,15 @@ describe("导入按钮的原地读状态", () => {
     expect(icon?.getAttribute("aria-hidden")).toBe("true");
     expect(icon?.closest("button")).toBe(screen.getByRole("button", { name: /导入书籍/ }));
   });
+
+  it("导入菜单保留浅色的玻璃材质，只在夜间由 import-menu-legible 提密度", () => {
+    render(header(false));
+
+    fireEvent.click(screen.getByRole("button", { name: /导入书籍/ }));
+    const menu = screen.getByRole("menu", { name: "导入书籍" });
+    expect(menu.className).toContain("glass backdrop-blur-xl");
+    expect(menu.className).toContain("import-menu-legible");
+  });
 });
 
 describe("书库入口的折叠标签", () => {

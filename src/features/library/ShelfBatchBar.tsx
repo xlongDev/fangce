@@ -800,7 +800,7 @@ export function ShelfBatchBar({
                 checked={exportIncludeAi}
                 onChange={(event) => setExportIncludeAi(event.target.checked)}
                 disabled={exportBatch.isPending}
-                className="border-hairline accent-accent focus-visible:focus-ring mt-0.5 h-4 w-4 shrink-0 rounded"
+                className="glass-checkbox mt-0.5 h-4 w-4 rounded"
               />
               <span className="text-text-2 text-xs leading-relaxed">
                 包含 AI 导读与对话

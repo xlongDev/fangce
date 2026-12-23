@@ -485,7 +485,7 @@ function Report({
         <label className="text-text-2 flex items-start gap-2 text-xs leading-relaxed">
           <input
             type="checkbox"
-            className="mt-0.5"
+            className="glass-checkbox mt-0.5 h-4 w-4 rounded"
             checked={withMetadata}
             onChange={(event) => onWithMetadataChange(event.target.checked)}
           />
@@ -528,6 +528,7 @@ function Report({
               checked={allSelected}
               disabled={importableCount === 0}
               onChange={onToggleAll}
+              className="glass-checkbox h-4 w-4 rounded"
             />
             选中筛选结果中可导入的 {importableCount} 本（跨页保留）
           </label>
@@ -550,7 +551,7 @@ function Report({
                     checked={selected.has(book.id)}
                     disabled={book.files.length === 0}
                     onChange={() => onToggle(book.id)}
-                    className="h-3.5 w-3.5 shrink-0"
+                    className="glass-checkbox h-3.5 w-3.5 shrink-0 rounded"
                   />
                   <span
                     className="text-text-1 min-w-0 flex-[2] truncate"

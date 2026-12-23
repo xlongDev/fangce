@@ -219,7 +219,7 @@ function ReplaceCoversToggle({
         checked={checked}
         disabled={disabled}
         onChange={(event) => onChange(event.target.checked)}
-        className="border-hairline accent-accent focus-visible:focus-ring mt-0.5 h-4 w-4 shrink-0 rounded"
+        className="glass-checkbox mt-0.5 h-4 w-4 rounded"
       />
       <span className="text-text-2 text-xs leading-relaxed">
         替换已有封面
@@ -258,7 +258,7 @@ function RenameTitlesToggle({
         checked={checked}
         disabled={disabled}
         onChange={(event) => onChange(event.target.checked)}
-        className="border-hairline accent-accent focus-visible:focus-ring mt-0.5 h-4 w-4 shrink-0 rounded"
+        className="glass-checkbox mt-0.5 h-4 w-4 rounded"
       />
       <span className="text-text-2 text-xs leading-relaxed">
         按来源改书名
@@ -648,12 +648,9 @@ function Row({
                 : `选择《${proposal.bookTitle}》`
           }
           className={cn(
-            "press focus-visible:focus-ring mt-0.5 flex h-4 w-4 shrink-0 items-center justify-center rounded border transition-colors",
-            nothing
-              ? "border-hairline cursor-default"
-              : ticked
-                ? "border-accent bg-accent text-on-accent"
-                : "border-hairline hover:border-accent",
+            "glass-checkbox press focus-visible:focus-ring mt-0.5 flex h-4 w-4 shrink-0 items-center justify-center rounded transition-colors",
+            nothing ? "cursor-default" : "hover:border-accent",
+            ticked && "glass-checkbox-on text-on-accent",
           )}
         >
           {/* An icon rather than a ✓ character: at 10px the glyph rendered as
@@ -782,11 +779,11 @@ function Row({
                 fill.field === "description" ? (
                   <div key={fill.field}>
                     <dt className="text-text-3 text-[11px]">简介</dt>
-                    {/* `surface-3`, not `surface-1`: this is a paragraph the
-                        reader is meant to read, and surface-1 is 58% opaque —
-                        saturated book covers showed straight through the
-                        words. The opaque step is what a reading surface gets. */}
-                    <dd className="text-text-1 bg-surface-3 border-hairline mt-1 max-h-28 overflow-y-auto rounded-md border p-2 text-[12px] leading-relaxed whitespace-pre-wrap">
+                    {/* Accent-tinted liquid glass, not a flat white slab: on
+                        light paper a near-white translucent fill still reads
+                        as white, while this keeps the sheen, rim, blurred
+                        cover wash and dark ink legible. */}
+                    <dd className="glass-accent-quiet text-text-1 mt-1 max-h-28 overflow-y-auto rounded-md p-2 text-[12px] leading-relaxed whitespace-pre-wrap">
                       {fill.to}
                     </dd>
                   </div>

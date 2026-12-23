@@ -1,4 +1,4 @@
-import { Plus, Trash } from "@phosphor-icons/react";
+import { Check, Plus, Trash } from "@phosphor-icons/react";
 
 import { GlassButton } from "@/components/glass/button";
 import { GlassInput, GlassSelect } from "@/components/glass/input";
@@ -238,10 +238,12 @@ export function ConnectionRows({
                 >
                   <span
                     className={cn(
-                      "h-3.5 w-3.5 shrink-0 rounded border",
-                      on ? "border-accent bg-accent" : "border-hairline",
+                      "glass-checkbox flex h-3.5 w-3.5 shrink-0 items-center justify-center rounded",
+                      on && "glass-checkbox-on text-on-accent",
                     )}
-                  />
+                  >
+                    {on && <Check size={9} weight="bold" />}
+                  </span>
                   <span className="truncate">{model}</span>
                 </button>
               );

@@ -321,7 +321,7 @@ export function PluginsPage() {
                   checked={selected.has(entry.id)}
                   onChange={() => toggle(entry.id)}
                   aria-label={`选择${entry.name}`}
-                  className="h-4 w-4 shrink-0"
+                  className="glass-checkbox h-4 w-4 shrink-0 rounded"
                 />
                 <button
                   type="button"

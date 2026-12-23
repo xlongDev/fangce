@@ -64,12 +64,9 @@ export function TitleCandidates({
                 aria-pressed={on}
                 aria-label={`${on ? "取消改名" : "改名"}《${proposal.bookTitle}》`}
                 className={cn(
-                  "press focus-visible:focus-ring mt-0.5 flex h-4 w-4 shrink-0 items-center justify-center rounded border transition-colors",
-                  !candidate
-                    ? "border-hairline cursor-default"
-                    : on
-                      ? "border-accent bg-accent text-on-accent"
-                      : "border-hairline hover:border-accent",
+                  "glass-checkbox press focus-visible:focus-ring mt-0.5 flex h-4 w-4 shrink-0 items-center justify-center rounded transition-colors",
+                  !candidate ? "cursor-default" : "hover:border-accent",
+                  on && "glass-checkbox-on text-on-accent",
                 )}
               >
                 {on && <Check size={10} weight="bold" />}

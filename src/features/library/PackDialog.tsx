@@ -192,7 +192,7 @@ export function ExportPackDialog({ book, busy, error, onCancel, onConfirm }: Exp
               type="checkbox"
               checked={includeAi}
               onChange={(event) => setIncludeAi(event.target.checked)}
-              className="border-hairline accent-accent focus-visible:focus-ring mt-0.5 h-4 w-4 shrink-0 rounded"
+              className="glass-checkbox mt-0.5 h-4 w-4 rounded"
             />
             <span className="text-text-2 text-xs leading-relaxed">
               包含 AI 导读与对话

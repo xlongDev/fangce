@@ -363,10 +363,8 @@ export function TagIndex({ tags, selected, onSelect, total }: TagIndexProps) {
               <span
                 aria-hidden
                 className={cn(
-                  "flex h-4 w-4 shrink-0 items-center justify-center rounded border",
-                  checked.has(tag.id)
-                    ? "border-accent bg-accent text-on-accent"
-                    : "border-text-3/50",
+                  "glass-checkbox flex h-4 w-4 shrink-0 items-center justify-center rounded",
+                  checked.has(tag.id) && "glass-checkbox-on text-on-accent",
                 )}
               >
                 {checked.has(tag.id) && <Check size={10} weight="bold" />}

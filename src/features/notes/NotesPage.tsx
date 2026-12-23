@@ -1179,8 +1179,8 @@ function CheckMark({ selected }: { selected: boolean }) {
   return (
     <span
       className={cn(
-        "flex h-5 w-5 shrink-0 items-center justify-center rounded-full border transition-colors",
-        selected ? "border-accent bg-accent text-on-accent" : "border-hairline",
+        "glass-checkbox flex h-5 w-5 shrink-0 items-center justify-center rounded-full transition-colors",
+        selected && "glass-checkbox-on text-on-accent",
       )}
     >
       <motion.span

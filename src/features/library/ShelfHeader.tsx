@@ -357,7 +357,15 @@ export function ShelfHeader({
                 className="bg-hairline mx-1 h-5 w-px shrink-0"
               />
               {isDesktopRuntime ? (
-                <GlassMenu label="导入书籍" trigger={importButton} widthClass="w-64">
+                <GlassMenu
+                  label="导入书籍"
+                  trigger={importButton}
+                  widthClass="w-64"
+                  // Light keeps its exact `glass backdrop-blur-xl`; dark gets
+                  // the dense liquid pane so bright covers cannot wash out the
+                  // 11px hint (see `.import-menu-legible` in globals.css).
+                  panelClassName="glass backdrop-blur-xl import-menu-legible"
+                >
                   <GlassMenuItem
                     icon={<FilePlus size={15} />}
                     label="选择书籍文件"
@@ -381,7 +389,7 @@ export function ShelfHeader({
                       aria-checked={inPlace}
                       checked={inPlace}
                       onChange={(event) => onInPlaceChange(event.target.checked)}
-                      className="border-hairline accent-accent focus-visible:focus-ring mt-0.5 h-[15px] w-[15px] shrink-0 rounded"
+                      className="glass-checkbox mt-0.5 h-4 w-4 rounded"
                     />
                     <span className="min-w-0">
                       <span className="text-text-2 block">原地读（不复制进书库）</span>
