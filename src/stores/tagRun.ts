@@ -64,10 +64,18 @@ export interface TagRunState {
   /** 只有点了「后台运行」才置 true：前台生成时进度留在对话框里，不弹胶囊。 */
   background: boolean;
   setBackground: (background: boolean) => void;
+  /** 前台在飞那批已移交、正等结果回来接手：此时 running 为真但循环未启动，
+   *  store 的 start() 要允许从这一态接手，不被「已在运行」挡住。 */
+  handoff: boolean;
   /** 胶囊折叠成小徽章（照 GuideBatchPill）；纯展示态。 */
   collapsed: boolean;
   setCollapsed: (collapsed: boolean) => void;
   start: (ids: string[]) => void;
+  /** 前台在飞那批移交后台时先点亮通知条：此时不能 start()（会重拉同一批），
+   *  但要让右下角立刻显示进度，等在飞结果写库后再由 start() 接手。 */
+  beginHandoff: (ids: string[]) => void;
+  /** 在飞那批就是最后一批（或失败）：结算 store，让胶囊刷新书架并提示。 */
+  finishHandoff: (written: number, total: number, stopped?: string | null) => void;
   /** `seed` 是从前台在飞那批接住的建议：token 已花，作为第一批攒进审阅，
    *  后续块按 bookId 跳过它们，不重复请求。 */
   startReview: (ids: string[], seed?: ReviewRow[]) => void;
@@ -92,6 +100,7 @@ const idle = {
   review: null as TagReview | null,
   reviewSheetOpen: false,
   background: false,
+  handoff: false,
   collapsed: false,
 };
 
@@ -144,13 +153,20 @@ export const useTagRun = create<TagRunState>((set, get) => ({
   /** 胶囊上的「关闭」：整批丢弃，顺手把可能开着的对话框也关掉。 */
   dismissReview: () => set({ review: null, reviewSheetOpen: false }),
   start: (ids) => {
-    if (get().running || get().review?.running) {
+    if (!get().handoff && (get().running || get().review?.running)) {
       showToast("error", "正在批量打标签，等这轮结束再开始。");
       return;
     }
     if (ids.length === 0) return;
     set({ ...idle, running: true, total: ids.length });
     void loop(ids, set, get);
+  },
+  beginHandoff: (ids) => {
+    if (get().running || get().review?.running) return;
+    set({ ...idle, handoff: true, running: true, background: true, total: ids.length });
+  },
+  finishHandoff: (written, total, stopped = null) => {
+    set({ ...idle, done: total, written, remaining: 0, stopped, background: true });
   },
   startReview: (ids, seed) => {
     if (get().running || get().review?.running) {

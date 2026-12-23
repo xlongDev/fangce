@@ -5,6 +5,7 @@ import { GlassButton } from "@/components/glass/button";
 import { GlassInput, GlassSwitch } from "@/components/glass/input";
 import { GlassDialog } from "@/components/glass/overlay";
 import { SpectrumBar } from "@/components/common/SpectrumBar";
+import { ipc } from "@/lib/ipc";
 import { useApplySuggestedTags, useSuggestTags } from "@/hooks/useTags";
 import { useTagRun, type TagReview } from "@/stores/tagRun";
 import type { TagAdd, TagRun as TagRunData } from "@/types/ipc";
@@ -156,8 +157,10 @@ export function AiTagDialog({
       startReview();
       return;
     }
-    suggest.mutate(ids, {
-      onSuccess: (data) => {
+    // 挂 mutation promise 而不是 observer 回调：点空白转后台会卸载对话框，
+    // 在飞那批的 token 已花，必须在卸载后照样接住结果、写库并交给 store。
+    void suggest.mutateAsync(ids).then(
+      (data) => {
         const target = handoffRef.current;
         if (target) {
           setHandoff(null);
@@ -168,20 +171,17 @@ export function AiTagDialog({
               bookId: s.bookId,
               tags: s.tags,
             }));
-            apply.mutate(items, {
-              onSuccess: () => {
-                // 在飞的只是最后一批：全部写完，没有下一批要接，也就没有后台任务。
+            void ipc.tagSuggestApply(items).then(
+              (count) => {
                 if (data.remaining > 0) {
                   useTagRun.getState().start(ids);
                   useTagRun.getState().setBackground(true);
+                } else {
+                  useTagRun.getState().finishHandoff(count, ids.length);
                 }
-                close();
               },
-              onError: (err) => {
-                setHandoff(null);
-                setError(String(err));
-              },
-            });
+              (err) => useTagRun.getState().finishHandoff(0, ids.length, String(err)),
+            );
           } else if (target === "review") {
             // 在飞结果作为审阅的第一批攒进去，后续块按 bookId 跳过它们。
             setLoadedReview(null);
@@ -203,26 +203,32 @@ export function AiTagDialog({
         setRemaining(data.remaining);
         setRows(data.suggestions.map((item) => ({ ...item, on: true })));
       },
-      onError: (err) => {
-        // 移交中失败：没有结果可复用，留在窗口里说明原因（不启动 store 重拉，
+      (err) => {
+        // 移交中失败：没有结果可复用，不让 store 悬在 running 上（不重拉，
         // 那正是要避免的二次烧钱）。正常失败也照旧报一次。
-        if (handoffRef.current) setHandoff(null);
+        if (handoffRef.current) {
+          setHandoff(null);
+          useTagRun.getState().finishHandoff(0, ids.length, String(err));
+        }
         setError(String(err));
       },
-    });
+    );
   };
 
   const runInBackground = () => {
-    if (autoApply) {
-      startReview();
+    if (autoApply || reviewing) {
+      // 审阅循环已经在 store 里时不能重启；只点亮后台标记并关窗。
+      if (!reviewing) startReview();
       useTagRun.getState().setBackground(true);
       close();
       return;
     }
-    if (suggest.isPending) {
-      // 逐批在飞：标记移交，等在飞结果回来先写库（复用已花的 token），
-      // 再启动 store 循环从下一批接手。此时不能关窗 —— 卸载会丢掉回调。
+    if (suggest.isPending || apply.isPending) {
+      // 逐批在飞：标记移交并立刻点亮通知条、关窗。回调挂在 mutation promise
+      // 上，卸载也会执行：先写库（复用已花的 token），再让 store 接手下一批。
       setHandoff("background");
+      useTagRun.getState().beginHandoff(ids);
+      close();
       return;
     }
     // 没有在飞结果可复用（初始态或预览态），照旧让 store 重新发起。
@@ -234,8 +240,19 @@ export function AiTagDialog({
   };
 
   const write = (items: TagAdd[], nextRemaining: number) => {
-    apply.mutate(items, {
-      onSuccess: (count) => {
+    void apply.mutateAsync(items).then(
+      (count) => {
+        // 写库途中转后台：对话框已卸载，由 store 接手后续批次或结算胶囊。
+        if (handoffRef.current === "background") {
+          setHandoff(null);
+          if (nextRemaining > 0) {
+            useTagRun.getState().start(ids);
+            useTagRun.getState().setBackground(true);
+          } else {
+            useTagRun.getState().finishHandoff(count, ids.length);
+          }
+          return;
+        }
         setWritten(count);
         setTotal((done) => done + count);
         // 审阅模式的建议已经落定（或读者主动放弃），胶囊上的入口该撤了。
@@ -248,8 +265,14 @@ export function AiTagDialog({
           ask();
         }
       },
-      onError: (err) => setError(String(err)),
-    });
+      (err) => {
+        if (handoffRef.current === "background") {
+          setHandoff(null);
+          useTagRun.getState().finishHandoff(0, ids.length, String(err));
+        }
+        setError(String(err));
+      },
+    );
   };
 
   const applyNow = () => {
@@ -339,7 +362,11 @@ export function AiTagDialog({
       open={open}
       material="glass-legible"
       onOpenChange={(next) => {
-        if (!next) close();
+        if (next) return;
+        // 前台正在生成/写入时点空白处（或按 Esc）：不丢弃在飞任务，自动转
+        // 后台并点亮右下角通知条；没有任务时才照常关闭。
+        if (busy || handoff) runInBackground();
+        else close();
       }}
       title="AI 打标签"
       description={

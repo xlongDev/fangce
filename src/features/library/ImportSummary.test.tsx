@@ -22,14 +22,54 @@ afterEach(() => {
 });
 
 describe("ImportSummary — 导入结果", () => {
-  it("stays until dismissed, even when everything landed", () => {
+  it("auto-closes after 5s when there is no detail to expand", () => {
     const onClose = vi.fn();
     render(<ImportSummary outcomes={[imported]} onClose={onClose} />);
 
     expect(screen.getByText("1 本已导入")).toBeInTheDocument();
-    act(() => vi.advanceTimersByTime(60_000));
+    act(() => vi.advanceTimersByTime(4999));
     expect(onClose).not.toHaveBeenCalled();
+    act(() => vi.advanceTimersByTime(1));
+    act(() => vi.advanceTimersByTime(1000));
+    expect(onClose).toHaveBeenCalledTimes(1);
+  });
+
+  it("plays the exit animation before dismissing when closed manually", () => {
+    const onClose = vi.fn();
+    render(<ImportSummary outcomes={[imported]} onClose={onClose} />);
+
     fireEvent.click(screen.getByRole("button", { name: "关闭" }));
+    expect(onClose).not.toHaveBeenCalled();
+    act(() => vi.advanceTimersByTime(1000));
+    expect(onClose).toHaveBeenCalledTimes(1);
+    act(() => vi.advanceTimersByTime(10_000));
+    expect(onClose).toHaveBeenCalledTimes(1);
+  });
+
+  it("collapses expanded details as the card animates out", () => {
+    const onClose = vi.fn();
+    render(<ImportSummary outcomes={[imported, duplicate]} onClose={onClose} />);
+
+    fireEvent.click(screen.getByRole("button", { name: "查看明细" }));
+    expect(screen.getByText("三体")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "关闭" }));
+    // The card stays mounted for its exit animation while the detail rows
+    // collapse and the toggle leaves with the card.
+    expect(screen.queryByRole("button", { name: "收起明细" })).not.toBeInTheDocument();
+    expect(document.querySelector("[data-import-summary]")).toBeInTheDocument();
+    expect(onClose).not.toHaveBeenCalled();
+    act(() => vi.advanceTimersByTime(1000));
+    expect(onClose).toHaveBeenCalledTimes(1);
+  });
+
+  it("does not flash the failure preview while closing from an expanded card", () => {
+    const onClose = vi.fn();
+    render(<ImportSummary outcomes={[imported, failed]} onClose={onClose} />);
+
+    fireEvent.click(screen.getByRole("button", { name: "查看明细" }));
+    fireEvent.click(screen.getByRole("button", { name: "关闭" }));
+    expect(screen.queryAllByText("broken.epub：文件损坏")).toHaveLength(1);
+    act(() => vi.advanceTimersByTime(1000));
     expect(onClose).toHaveBeenCalledTimes(1);
   });
 

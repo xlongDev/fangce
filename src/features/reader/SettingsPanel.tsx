@@ -59,6 +59,43 @@ import { SPRING } from "@/lib/motion";
  *  pad opens on something instead of on black. */
 const RULER_CUSTOM_FALLBACK = "#7cd92c";
 
+/** Settings-panel-only wording for shared option lists. Other surfaces that
+ *  use the same keys keep their existing labels. */
+function panelOptions<K extends string, T extends { key: K; label: string }>(
+  options: readonly T[],
+  labels: Partial<Record<NoInfer<K>, string>>,
+): T[] {
+  return options.map((option) => ({ ...option, label: labels[option.key] ?? option.label }));
+}
+
+const LAYOUT_LABELS: Partial<Record<(typeof LAYOUT_MODES)[number]["key"], string>> = {
+  scroll: "连续滚动",
+  single: "单页显示",
+  double: "双页显示",
+};
+const FONT_LABELS = { book: "原书字体", system: "系统默认" };
+const WRITING_LABELS = { auto: "跟随原书" };
+const PAGE_NUMBER_SCOPE_LABELS = { off: "不显示", chapter: "当前章节", book: "全书进度" };
+const PAGE_TRANSITION_LABELS = {
+  none: "无动画",
+  pan: "左右平移",
+  slide: "覆盖滑动",
+  fade: "淡入淡出",
+  flip: "翻页",
+  paper: "仿真翻页",
+};
+const SPEECH_PLAYER_LABELS = { minimal: "精简" };
+const ZH_MODE_LABELS: Partial<Record<(typeof ZH_MODES)[number]["key"], string>> = {
+  s2t: "简体 → 繁体",
+  t2s: "繁体 → 简体",
+  s2tw: "简体 → 繁体（中国台湾）",
+  s2hk: "简体 → 繁体（中国香港）",
+  s2twp: "简体 → 繁体（中国台湾，含习惯用语）",
+  tw2s: "繁体（中国台湾）→ 简体",
+  hk2s: "繁体（中国香港）→ 简体",
+  tw2sp: "繁体（中国台湾）→ 简体（含习惯用语）",
+};
+
 /**
  * Reading typography and viewing preferences. Every control writes straight
  * into the persisted reader store; the page re-renders live off the same
@@ -124,7 +161,7 @@ export function SettingsPanel({
       <Section title="排版">
         <Group label="排版模式">
           <Chips
-            options={LAYOUT_MODES}
+            options={panelOptions(LAYOUT_MODES, LAYOUT_LABELS)}
             value={settings.layoutMode}
             onChange={(key) => update({ layoutMode: key })}
           />
@@ -138,7 +175,7 @@ export function SettingsPanel({
             // family from the key, which is what keeps the picker a plain list
             // of names.
             options={[
-              ...FONT_STACKS,
+              ...panelOptions(FONT_STACKS, FONT_LABELS),
               ...catalog,
               ...fonts.map((font) => ({ key: customFontKey(font.id), label: font.name })),
             ]}
@@ -185,7 +222,7 @@ export function SettingsPanel({
               onChange={(value) => update({ bodyBold: value })}
             />
             <p className="text-text-3 mt-2 w-full text-[11px] leading-relaxed">
-              正文统一用加粗字重。字体带粗体面的用真粗体，只有单面的由浏览器合成。
+              正文统一应用加粗字重。字体提供粗体字面时调用原生粗体；仅含单一字面时由渲染引擎合成。
             </p>
           </Group>
         )}
@@ -195,14 +232,14 @@ export function SettingsPanel({
         <Group label="书籍排版">
           <Chips
             options={[
-              { key: true, label: "跟随书籍" },
+              { key: true, label: "跟随原书" },
               { key: false, label: "自定义" },
             ]}
             value={settings.bookTypography}
             onChange={(value) => update({ bookTypography: value })}
           />
           <p className="text-text-3 mt-2 w-full text-[11px] leading-relaxed">
-            跟随书籍：行距、段距与缩进用书里排好的，字体用原书字体。
+            跟随原书：沿用原书设定的行距、段距与缩进，并使用原书字体。
           </p>
         </Group>
         {!settings.bookTypography && (
@@ -270,7 +307,7 @@ export function SettingsPanel({
               })}
             </div>
             <SliderRow
-              label="左右"
+              label="水平边距"
               readout={`${Math.round(settings.marginX)} px`}
               min={MIN_MARGIN_X}
               max={MAX_MARGIN_X}
@@ -278,7 +315,7 @@ export function SettingsPanel({
               onChange={(value) => update({ marginX: value })}
             />
             <SliderRow
-              label="上下"
+              label="垂直边距"
               readout={`${Math.round(settings.marginY)} px`}
               min={MIN_MARGIN_Y}
               max={MAX_MARGIN_Y}
@@ -292,7 +329,7 @@ export function SettingsPanel({
             <Chips
               options={[
                 { key: false, label: "关闭" },
-                { key: true, label: "缩进两字" },
+                { key: true, label: "首行缩进两字符" },
               ]}
               value={settings.indent}
               onChange={(value) => update({ indent: value })}
@@ -305,12 +342,12 @@ export function SettingsPanel({
         {verticalAvailable && (
           <Group label="排版方向">
             <Chips
-              options={WRITING_MODES}
+              options={panelOptions(WRITING_MODES, WRITING_LABELS)}
               value={settings.writingMode}
               onChange={(value) => update({ writingMode: value })}
             />
             <p className="text-text-3 mt-2 w-full text-[11px] leading-relaxed">
-              跟随书籍：书是竖排就竖排。竖排是古籍与日漫的排法——字自上而下，行自右向左。
+              跟随原书：沿用原书排版方向。竖排适用于古籍与日式漫画，文字自上而下排列，行序自右向左。
             </p>
           </Group>
         )}
@@ -329,7 +366,7 @@ export function SettingsPanel({
               onChange={(value) => update({ quoteReplace: value })}
             />
             <p className="text-text-3 mt-2 w-full text-[11px] leading-relaxed">
-              把西文引号 “ ” ‘ ’ 换成竖排角引号 ﹁ ﹂ ﹃ ﹄，只改显示不改书源。
+              将西文引号 “ ” ‘ ’ 替换为竖排角引号 ﹁ ﹂ ﹃ ﹄；仅影响显示，不修改书源文件。
             </p>
           </Group>
         )}
@@ -341,13 +378,13 @@ export function SettingsPanel({
           <Group label="简繁转换">
             <Select
               label="简繁转换模式"
-              options={ZH_MODES}
+              options={panelOptions(ZH_MODES, ZH_MODE_LABELS)}
               value={settings.zhConvert}
               onChange={(key) => update({ zhConvert: key })}
             />
             <div className="flex w-full items-start gap-3">
               <p className="text-text-3 min-w-0 flex-1 text-[12px] leading-relaxed">
-                只改显示不改书源：检索与朗读语料仍是原文。台湾、香港变体含当地习惯用语。
+                仅转换显示文本，不修改书源文件；检索与朗读仍使用原文。中国台湾、中国香港地区变体包含当地习惯用语。
               </p>
               <GlassSwitch
                 checked={settings.zhToolbarButton}
@@ -367,7 +404,7 @@ export function SettingsPanel({
             onChange={(value) => update({ readingRuler: value })}
           />
           <p className="text-text-3 mt-2 w-full text-[11px] leading-relaxed">
-            在页面上留一条亮带、其余压暗，长段落不容易串行。带上下来拖动即可挪位置。
+            以高亮带突出当前阅读行并压暗其余区域，降低长段落串行概率。可拖动高亮带调整其垂直位置。
           </p>
           {/* Only where it does something: a ruler that is off has no band for
               these to describe. */}
@@ -382,7 +419,7 @@ export function SettingsPanel({
                 onChange={(value) => update({ rulerLines: value })}
               />
               <div className="mt-2 flex items-center gap-2.5">
-                <span className="text-text-3 shrink-0 text-[12px]">尺子颜色</span>
+                <span className="text-text-3 shrink-0 text-[12px]">标尺颜色</span>
                 <div className="flex items-center gap-1.5">
                   {RULER_COLORS.map(({ key, hex, label }) => (
                     <button
@@ -485,7 +522,7 @@ export function SettingsPanel({
       <Section title="页面">
         <Group label="页码">
           <Chips
-            options={PAGE_NUMBER_SCOPES}
+            options={panelOptions(PAGE_NUMBER_SCOPES, PAGE_NUMBER_SCOPE_LABELS)}
             value={settings.pageNumbers}
             onChange={(value) => update({ pageNumbers: value })}
           />
@@ -502,7 +539,7 @@ export function SettingsPanel({
                 />
               </div>
               <div className="mt-1.5 flex w-full items-center gap-3">
-                <p className="text-text-3 min-w-0 flex-1 text-[12px]">自动隐藏，悬浮时显示</p>
+                <p className="text-text-3 min-w-0 flex-1 text-[12px]">自动隐藏，悬停时显示</p>
                 <GlassSwitch
                   checked={settings.pageIndicatorAutoHide}
                   onCheckedChange={(next) => update({ pageIndicatorAutoHide: next })}
@@ -514,7 +551,7 @@ export function SettingsPanel({
         </Group>
         <Group label="翻页动画">
           <Chips
-            options={PAGE_TRANSITIONS}
+            options={panelOptions(PAGE_TRANSITIONS, PAGE_TRANSITION_LABELS)}
             value={settings.pageTransition}
             onChange={(key) => update({ pageTransition: key })}
           />
@@ -530,8 +567,8 @@ export function SettingsPanel({
             onChange={(value) => update({ gamepadPaging: value })}
           />
           <p className="text-text-3 mt-2 w-full text-[11px] leading-relaxed">
-            手柄的 L1 /
-            R1、方向键左右、摇杆左右都能翻页；摇杆上下移动阅读标尺。关闭后手柄不再操作阅读。
+            支持通过手柄 L1 /
+            R1、方向键左右及左摇杆左右翻页；左摇杆上下用于移动阅读标尺。关闭后手柄输入不再控制阅读界面。
           </p>
         </Group>
 
@@ -539,7 +576,7 @@ export function SettingsPanel({
           <Chips
             options={[
               { key: true, label: "显示" },
-              { key: false, label: "关闭" },
+              { key: false, label: "隐藏" },
             ]}
             value={settings.searchMark}
             onChange={(value) => update({ searchMark: value })}
@@ -551,7 +588,7 @@ export function SettingsPanel({
               onClick={() => setMarkMore((open) => !open)}
               className="focus-visible:focus-ring text-text-3 hover:text-text-1 flex w-full items-center gap-1 px-0.5 text-[12px] transition-colors"
             >
-              {markMore ? "收起样式与颜色" : "更多样式与颜色"}
+              {markMore ? "收起样式与颜色" : "展开样式与颜色"}
               <CaretDown
                 size={11}
                 className={cn("transition-transform", markMore && "rotate-180")}
@@ -608,7 +645,7 @@ export function SettingsPanel({
             </motion.div>
           )}
           <p className="text-text-3 mt-2 w-full text-[11px] leading-relaxed">
-            关闭后搜索照常工作：点结果仍然跳到那一处，抽屉里仍有结果列表，只是不在正文里画命中标记。悬浮在命中上会出现一个小的关闭按钮，逐条去掉标记。
+            关闭后搜索功能不受影响：点击结果仍跳转至对应位置，侧栏保留结果列表，仅不在正文中绘制命中标记。悬停于命中项可显示清除按钮，逐条移除标记。
           </p>
         </Group>
 
@@ -621,8 +658,8 @@ export function SettingsPanel({
             <div className="flex flex-wrap gap-1.5">
               <Chips
                 options={[
-                  { key: true, label: "铺满屏幕" },
-                  { key: false, label: "页边留白" },
+                  { key: true, label: "铺满视口" },
+                  { key: false, label: "保留页边留白" },
                 ]}
                 value={settings.pdfFill}
                 onChange={(value) => update({ pdfFill: value })}
@@ -651,8 +688,8 @@ export function SettingsPanel({
               />
             </div>
             <p className="text-text-3 mt-2 w-full text-[11px] leading-relaxed">
-              跟随主题：白天保持文件原色，夜间文字与纸底重新上墨，小图片保留原色；整页扫描图随纸底一起变暗。PDF
-              是文档，不因为外壳变暗就被重新上墨。
+              跟随主题：日间保持文档原始色彩；夜间对文字与纸底重新着色，小尺寸图片保留原色，整页扫描图随纸底一并变暗。PDF
+              作为版式文档，不随界面主题切换而整体反色。
             </p>
             {pdfNightOn && (
               <div className="mt-3 w-full">
@@ -666,10 +703,10 @@ export function SettingsPanel({
                 </div>
                 <p className="text-text-3 mt-2 w-full text-[11px] leading-relaxed">
                   {settings.pdfImageNight === "photo"
-                    ? "照片保色：人像、彩色插图保持出版时的颜色，白底标题、气泡、线稿随夜间反色。"
+                    ? "照片保色：人像与彩色插图保留出版原色；白底标题、对话气泡及线稿随夜间模式反色。"
                     : settings.pdfImageNight === "keep"
-                      ? "全部保色：所有位图保持原样，包括整页扫描；白底标题、气泡、线稿在夜间会变回白底黑字方块。"
-                      : "全部反色：整页连同照片一起上墨，人像会变负片；适合扫描版或纯文字 PDF。"}
+                      ? "全部保色：所有位图（含整页扫描图）保持原样；白底标题、对话气泡及线稿在夜间将呈现为白底黑字区块。"
+                      : "全部反色：整页含照片一并反色，人像将呈现负片效果；适用于扫描版或纯文字 PDF。"}
                 </p>
               </div>
             )}
@@ -691,11 +728,11 @@ export function SettingsPanel({
               stylesheet into every loaded section and re-paginate them all. */}
           {(settings.pageTheme ?? "follow") === "follow" ? (
             <p className="text-text-3 mt-2 text-[11px] leading-relaxed">
-              跟随主题时，切换主题会重排整本书；固定为日间或夜间则不会。
+              跟随主题时，切换应用主题将触发全书重新排版；固定为日间或夜间时，切换主题不会重排正文。
             </p>
           ) : (
             <p className="text-text-3 mt-2 text-[11px] leading-relaxed">
-              书页已固定，切换主题只改界面，不再重排这本书。
+              书页配色已固定，切换应用主题仅影响界面，不再重排当前书籍。
             </p>
           )}
         </Group>
@@ -777,12 +814,12 @@ export function SettingsPanel({
               }}
               className="focus-visible:focus-ring text-text-3 hover:text-text-1 px-1 text-[12px] transition-colors"
             >
-              移除
+              移除自定义背景
             </button>
           )}
           {appTheme === "dark" && (
             <p className="text-text-3 mt-1.5 text-[12px]">
-              当前为深色外观的阅读背景，浅色外观可在浅色模式下单独设置
+              当前正在设置深色外观的阅读背景；浅色外观的背景可在浅色模式下单独配置。
             </p>
           )}
         </Group>
@@ -808,8 +845,8 @@ export function SettingsPanel({
         <Group label="续读简报">
           <div className="w-full">
             <SwitchRow
-              label="打开书时自动弹简报"
-              hint="默认关闭；开启后换章或补齐摘要时也会自动更新，按次调用模型。关掉后不再主动请求，摘要面板里的「生成前情提要」「生成续读简报」仍可手动使用。"
+              label="打开书籍时自动生成续读简报"
+              hint="默认关闭。启用后，切换章节或补全摘要时将自动更新简报，并按次调用模型。关闭后不再主动发起请求，摘要面板中的「生成前情提要」「生成续读简报」仍可手动执行。"
               checked={settings.briefAutoEnabled}
               onChange={(next) => update({ briefAutoEnabled: next })}
             />
@@ -825,20 +862,20 @@ export function SettingsPanel({
           <div className="w-full space-y-2.5">
             <SwitchRow
               label="显示朗读按钮"
-              hint="在 AI 导读、助手回答、摘要与图谱证据上显示朗读入口。"
+              hint="在 AI 导读、助手回答、摘要及图谱证据中显示朗读入口。"
               checked={settings.aiSpeechEnabled}
               onChange={(next) => update({ aiSpeechEnabled: next })}
             />
             <SwitchRow
-              label="生成完自动朗读"
-              hint="回答写完后自动开始，不用再点一次喇叭。"
+              label="生成完成后自动朗读"
+              hint="回答生成完毕后自动开始朗读，无需再次手动触发。"
               checked={settings.aiSpeechAutoPlay}
               disabled={!settings.aiSpeechEnabled}
               onChange={(next) => update({ aiSpeechAutoPlay: next })}
             />
             <SwitchRow
-              label="高亮正在读的内容"
-              hint="复用上面的朗读高亮、高亮样式与高亮颜色。"
+              label="高亮当前朗读内容"
+              hint="沿用下方「朗读高亮」的粒度、样式与颜色设置。"
               checked={settings.aiSpeechHighlight}
               disabled={!settings.aiSpeechEnabled}
               onChange={(next) => update({ aiSpeechHighlight: next })}
@@ -906,7 +943,7 @@ export function SettingsPanel({
                   {settings.speechWashColors.includes(hex) && (
                     <button
                       type="button"
-                      aria-label="移除这个颜色"
+                      aria-label="移除该颜色"
                       onClick={() =>
                         update({
                           speechWashColors: settings.speechWashColors.filter((c) => c !== hex),
@@ -927,7 +964,7 @@ export function SettingsPanel({
                 className="border-hairline text-text-3 hover:text-text-1 focus-visible:focus-ring inline-flex size-6 items-center justify-center rounded-full border transition-colors"
               >
                 <Plus size={12} weight="bold" />
-                <span className="sr-only">固定当前颜色</span>
+                <span className="sr-only">将当前颜色加入快速颜色</span>
               </button>
             )}
           </div>
@@ -935,7 +972,7 @@ export function SettingsPanel({
 
         <Group label="播放器样式">
           <Chips
-            options={SPEECH_PLAYER_STYLES}
+            options={panelOptions(SPEECH_PLAYER_STYLES, SPEECH_PLAYER_LABELS)}
             value={settings.speechPlayerStyle}
             onChange={(key) => update({ speechPlayerStyle: key })}
           />
@@ -947,7 +984,7 @@ export function SettingsPanel({
         <Group label="悬浮播放条">
           <div className="flex w-full items-start gap-3">
             <p className="text-text-3 min-w-0 flex-1 text-[12px] leading-relaxed">
-              最小化或关闭主窗口后，正在朗读时会在桌面底部浮出一条播放条，可以直接控制播放。
+              最小化或关闭主窗口后，若处于朗读状态，将在桌面底部显示悬浮播放条，可直接控制播放。
             </p>
             <GlassSwitch
               checked={settings.speechMiniPlayer}
@@ -989,11 +1026,11 @@ export function SettingsPanel({
                   settings.autoScrollSpeed === DEFAULT_AUTO_SCROLL_SPEED && "opacity-40",
                 )}
               >
-                恢复默认
+                恢复默认值
               </motion.button>
             </div>
             <SliderRow
-              label="速度"
+              label="滚动速度"
               readout={`${Math.round(settings.autoScrollSpeed)} px/秒`}
               min={MIN_AUTO_SCROLL_SPEED}
               max={MAX_AUTO_SCROLL_SPEED}
@@ -1249,7 +1286,7 @@ function ColorField({
             onClick={onReset}
             className="focus-visible:focus-ring text-text-3 hover:text-text-1 px-1 text-[12px] transition-colors"
           >
-            跟随主题色
+            恢复主题色
           </button>
         )}
       </div>
@@ -1409,7 +1446,7 @@ export function SliderRow({
       <span className="text-text-3 shrink-0 text-[12px]">{label}</span>
       <input
         type="range"
-        aria-label={label === "速度" ? "自动滚动速度微调" : `${label}微调`}
+        aria-label={label === "滚动速度" ? "自动滚动速度微调" : `${label}微调`}
         className="range min-w-0 flex-1"
         min={min}
         max={max}
@@ -1433,10 +1470,10 @@ export function SliderRow({
 
 /** Suggested auto-scroll speeds; the slider fine-tunes between them. */
 const AUTO_SCROLL_PRESETS = [
-  { speed: 20, label: "慢" },
-  { speed: 40, label: "适中" },
-  { speed: 80, label: "快" },
-  { speed: 160, label: "极快" },
+  { speed: 20, label: "缓慢" },
+  { speed: 40, label: "标准" },
+  { speed: 80, label: "快速" },
+  { speed: 160, label: "极速" },
 ];
 
 /** The preset closest to `speed`, highlighted so fine-tuning keeps context. */

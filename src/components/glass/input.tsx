@@ -104,8 +104,8 @@ export function GlassSwitch({
       disabled={disabled}
       aria-label={ariaLabel}
       className={cn(
-        "glass relative inline-flex h-6 w-11 shrink-0 cursor-pointer items-center rounded-full",
-        // A 44x24 track is too small to read a radial highlight or a blur —
+        "glass relative inline-flex h-[22px] w-10 shrink-0 cursor-pointer items-center rounded-full",
+        // A 40x22 track is too small to read a radial highlight or a blur —
         // the strong pane just muddies the accent. The on state is a lit solid:
         // no sweep, one top highlight and a shaded underside.
         "data-[state=checked]:bg-accent data-[state=checked]:border-transparent data-[state=checked]:[background-image:none]",
@@ -116,12 +116,15 @@ export function GlassSwitch({
     >
       <SwitchPrimitive.Thumb
         className={cn(
-          "bg-text-1 block h-5 w-5 translate-x-0.5 rounded-full",
+          // A glass bead rather than an ink disc: on light paper a `text-1`
+          // thumb read as a heavy black dot against both the glass track and
+          // the amber accent, and outweighed the 12px copy beside it.
+          "border-hairline block h-4 w-4 translate-x-[3px] rounded-full border bg-white/90 shadow-[0_1px_2px_rgba(0,0,0,0.16),inset_0_1px_0_var(--highlight)]",
           // Back-out bezier: the thumb overshoots slightly before settling,
           // reading as a physical toggle rather than a linear slide.
           "transition-transform duration-300 ease-[cubic-bezier(0.34,1.56,0.64,1)]",
           "motion-reduce:transition-none",
-          "data-[state=checked]:bg-on-accent data-[state=checked]:translate-x-[22px]",
+          "data-[state=checked]:translate-x-[19px]",
         )}
       />
     </SwitchPrimitive.Root>

@@ -19,12 +19,12 @@ vi.mock("@/lib/ipc", () => ({
 function openWith(ids: string[]) {
   const onClose = vi.fn();
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-  render(
+  const view = render(
     <QueryClientProvider client={client}>
       <AiTagDialog open ids={ids} onClose={onClose} />
     </QueryClientProvider>,
   );
-  return { onClose, user: userEvent.setup() };
+  return { onClose, user: userEvent.setup(), unmount: view.unmount };
 }
 
 function open() {
@@ -497,11 +497,12 @@ describe("AI 打标签", () => {
     await user.click(screen.getByRole("button", { name: /开始建议/ }));
     await waitFor(() => expect(tagSuggest).toHaveBeenCalledTimes(1));
 
-    // 生成中点后台运行：先只标记移交，不立刻关窗（要等在飞结果回来接住）。
+    // 生成中点后台运行：立刻关窗并点亮通知条，但不在飞结果回来前重拉同一批。
     await user.click(screen.getByRole("button", { name: "后台运行" }));
-    expect(onClose).not.toHaveBeenCalled();
+    expect(onClose).toHaveBeenCalled();
+    expect(useTagRun.getState().background).toBe(true);
+    expect(useTagRun.getState().running).toBe(true);
     expect(tagSuggest).toHaveBeenCalledTimes(1);
-    expect(await screen.findByText(/正在移交后台/)).toBeTruthy();
 
     // 放行在飞结果：先写库（复用那批 token），再让 store 接手下一批。
     await act(async () => {
@@ -594,5 +595,53 @@ describe("AI 打标签", () => {
 
     expect(await screen.findByText("第六十一本")).toBeTruthy();
     expect(tagSuggest).toHaveBeenCalledTimes(2);
+  });
+
+  /** 前台生成中点空白处：立刻关窗、右下角通知条点亮，即使组件卸载，在飞
+   *  那批的 token 仍被接住复用，不重复请求同一批。 */
+  it("前台生成中点空白处自动转后台并点亮通知条，卸载后仍接住在飞结果", async () => {
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      release = () => resolve();
+    });
+    const ids = Array.from({ length: 70 }, (_, i) => `b${i}`);
+    tagSuggest
+      .mockImplementationOnce(() =>
+        gate.then(() => ({
+          suggestions: [{ bookId: "b0", title: "第一本", tags: ["标签"] }],
+          considered: 60,
+          remaining: 10,
+          failedBatches: 0,
+        })),
+      )
+      .mockImplementationOnce(() =>
+        Promise.resolve({
+          suggestions: [{ bookId: "b60", title: "第六十一本", tags: ["标签"] }],
+          considered: 10,
+          remaining: 0,
+          failedBatches: 0,
+        }),
+      );
+    tagSuggestApply.mockResolvedValue(1);
+    const { onClose, user, unmount } = openWith(ids);
+
+    await user.click(screen.getByRole("button", { name: /开始建议/ }));
+    await waitFor(() => expect(tagSuggest).toHaveBeenCalledTimes(1));
+
+    await user.click(document.querySelector("[data-dialog-overlay]") as HTMLElement);
+    expect(onClose).toHaveBeenCalled();
+    expect(useTagRun.getState().background).toBe(true);
+    expect(useTagRun.getState().running).toBe(true);
+    expect(useTagRun.getState().total).toBe(ids.length);
+    unmount();
+
+    await act(async () => {
+      release();
+      await gate;
+    });
+    await vi.waitFor(() => expect(tagSuggest).toHaveBeenCalledTimes(2));
+    await vi.waitFor(() => expect(useTagRun.getState().running).toBe(false));
+    expect(useTagRun.getState().background).toBe(true);
+    expect(tagSuggestApply).toHaveBeenCalledWith([{ bookId: "b0", tags: ["标签"] }]);
   });
 });
