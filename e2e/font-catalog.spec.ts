@@ -123,7 +123,23 @@ test("a catalogue font installs, renders in a book, and uninstalls", async ({ pa
   await page.goto("/");
   await page.getByRole("button", { name: "设置", exact: true }).first().click();
   await page.getByRole("button", { name: "字体", exact: true }).click();
-  await page.getByRole("button", { name: "删除 思源宋体 / Noto Serif SC" }).click();
+  const remove = page.getByRole("button", { name: "删除 思源宋体 / Noto Serif SC" });
+  await expect(remove).toBeVisible();
+  await remove.scrollIntoViewIfNeeded();
+  // Adopting the font sheet can leave the settings list reflowing for a moment
+  // on a loaded runner; wait for this button's own box to stop moving.
+  await expect
+    .poll(
+      async () => {
+        const a = await remove.boundingBox();
+        await page.waitForTimeout(120);
+        const b = await remove.boundingBox();
+        return !!a && !!b && Math.abs(a.y - b.y) < 0.5 && Math.abs(a.x - b.x) < 0.5;
+      },
+      { timeout: 10_000 },
+    )
+    .toBe(true);
+  await remove.click();
   await expect(page.getByText("「思源宋体 / Noto Serif SC」已移除。")).toBeVisible();
   await expect(page.getByRole("button", { name: "下载 思源宋体 / Noto Serif SC" })).toBeVisible();
   expect(

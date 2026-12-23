@@ -55,8 +55,22 @@ test("each rail entry shows the group it names, and stays lit on it", async ({ p
 
   for (const [label, id] of ENTRIES) {
     await page.getByRole("button", { name: label, exact: true }).click();
-    // The scroll is smooth; give it somewhere to finish.
-    await page.waitForTimeout(900);
+    // The scroll is smooth; on a loaded CI runner a fixed 900ms can expire
+    // before it starts. Wait for the group to land near the top, or for the
+    // pane to reach its bottom (where the last two groups stop).
+    await expect
+      .poll(
+        async () => {
+          const atEnd = await page
+            .locator(SCROLLER)
+            .evaluate((el) => el.scrollTop + el.clientHeight >= el.scrollHeight - 2);
+          const box = (await page.locator(`[data-section="${id}"]`).boundingBox())!;
+          const off = box.y - pane.y;
+          return atEnd || (off >= -8 && off <= 40);
+        },
+        { timeout: 10_000 },
+      )
+      .toBe(true);
 
     const group = (await page.locator(`[data-section="${id}"]`).boundingBox())!;
     const off = group.y - pane.y;

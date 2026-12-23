@@ -294,13 +294,23 @@ test("picking a label on a book card brings the rail to it", async ({ page }) =>
   // Open the long band and park the rail at the bottom, so the target row is
   // definitely out of view before the click.
   await rail(page).locator('button[aria-expanded="false"]').click();
-  await list(page).evaluate((el) => {
-    el.scrollTop = el.scrollHeight;
-  });
+  // The band's expansion animates its height; keep pushing the list to the
+  // bottom until the target row is actually out of view, instead of measuring
+  // against a box that is still growing on a slow runner.
+  await expect
+    .poll(
+      async () => {
+        await list(page).evaluate((el) => {
+          el.scrollTop = el.scrollHeight;
+        });
+        const box = (await list(page).boundingBox())!;
+        const row = (await rowNamed(page, name!).boundingBox())!;
+        return row.y + row.height < box.y;
+      },
+      { timeout: 10_000 },
+    )
+    .toBe(true);
   const target = rowNamed(page, name!);
-  const listBox = (await list(page).boundingBox())!;
-  const before = (await target.boundingBox())!;
-  expect(before.y + before.height).toBeLessThan(listBox.y);
 
   await cardTag.click();
   const dialog = page.getByRole("dialog", { name: "选择标签" });

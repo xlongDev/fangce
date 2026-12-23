@@ -69,7 +69,18 @@ test("a long author name marquees on hover instead of staying truncated", async 
   // catchable at any frame rate, while a frame-by-frame minimum over a fixed 3s
   // window measures how far the animation got inside that window, which is a
   // statement about the runner rather than about the marquee.
-  await expect.poll(x, { timeout: 15_000 }).toBeLessThanOrEqual(-(overflow - 1));
+  await expect
+    .poll(
+      async () => {
+        const moved = await x();
+        // A hover that lands before the card's own hover styles settle can end up
+        // off the inner span; re-arm it until the slide actually starts.
+        if (moved === 0) await slot.hover();
+        return moved;
+      },
+      { timeout: 15_000 },
+    )
+    .toBeLessThanOrEqual(-(overflow - 1));
 });
 
 /**
@@ -114,5 +125,16 @@ test("a long label run marquees on hover instead of hiding the last tag", async 
       const match = /matrix\(([^)]+)\)/.exec(getComputedStyle(inner).transform);
       return match ? Math.round(Number((match[1] ?? "").split(",")[4] ?? 0)) : 0;
     });
-  await expect.poll(x, { timeout: 15_000 }).toBeLessThanOrEqual(-(overflow - 1));
+  await expect
+    .poll(
+      async () => {
+        const moved = await x();
+        // A hover that lands before the card's own hover styles settle can end up
+        // off the inner span; re-arm it until the slide actually starts.
+        if (moved === 0) await slot.hover();
+        return moved;
+      },
+      { timeout: 15_000 },
+    )
+    .toBeLessThanOrEqual(-(overflow - 1));
 });

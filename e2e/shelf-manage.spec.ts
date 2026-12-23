@@ -120,7 +120,6 @@ test("the shelf glides up when the count's second line folds away", async ({ pag
     const tops: number[] = [];
     const searchWidths: number[] = [];
     const buttonXs: number[] = [];
-    const until = performance.now() + 700;
     const take = () => {
       heights.push(Math.round(shell.getBoundingClientRect().height));
       tops.push(Math.round(cover.getBoundingClientRect().top));
@@ -134,10 +133,20 @@ test("the shelf glides up when the count's second line folds away", async ({ pag
       );
     };
     take();
+    const h0 = heights[0]!;
     const toggle = [...shell.querySelectorAll("button")].find((b) =>
       b.textContent?.includes("选择"),
     )!;
     toggle.click();
+    // On a slow runner React's re-render can land well after the click, so a
+    // fixed window from the click would sample only the resting state. Wait
+    // for the collapse to actually start, then sample the whole animation.
+    const start = performance.now() + 10_000;
+    while (performance.now() < start && heights.at(-1) === h0) {
+      await new Promise((resolve) => setTimeout(resolve, 16));
+      take();
+    }
+    const until = performance.now() + 700;
     while (performance.now() < until) {
       await new Promise((resolve) => setTimeout(resolve, 16));
       take();
