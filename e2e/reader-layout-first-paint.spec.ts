@@ -95,7 +95,7 @@ test("切换单页 → 双页只重排一次", async ({ page }) => {
 
   await page.getByRole("button", { name: "阅读设置" }).first().click();
   await page.waitForTimeout(700);
-  await page.getByRole("button", { name: "双页", exact: true }).first().click();
+  await page.getByRole("button", { name: "双页显示", exact: true }).first().click();
   await page.waitForTimeout(2000);
 
   const after: number[] = await page.evaluate(RENDERS);

@@ -228,7 +228,7 @@ test("手柄翻页：肩键、方向键、摇杆三者都驱动阅读，滚动�
   // the pedal before any paged layout is involved. Chosen rather than assumed —
   // the store's default is 单页 since 2026-10-21, and a test that does not say
   // which layout it is in is testing whatever the default happens to be.
-  await chooseLayout(page, "滚动");
+  await chooseLayout(page, "连续滚动");
   const start = await progress(page);
   await press(page, 5); // R1
   await page.waitForTimeout(900);
@@ -265,7 +265,7 @@ test("手柄翻页：肩键、方向键、摇杆三者都驱动阅读，滚动�
   // 滚动's own scroll answers a step inside a chapter. 单页 cannot scroll — it is
   // paged, so the same stick turns the page instead, which is the fallback the
   // down arrow has and the reason the two share one call.
-  await chooseLayout(page, "单页");
+  await chooseLayout(page, "单页显示");
   const beforePaged = await progress(page);
   await pushStick(page, 1, 1);
   await page.waitForTimeout(900);
@@ -386,7 +386,7 @@ test("手柄翻页：肩键、方向键、摇杆三者都驱动阅读，滚动�
   // repeated and whose d-pad did not would be the bug this catches, and it would
   // pass either assertion above on its own.
 
-  await chooseLayout(page, "单页");
+  await chooseLayout(page, "单页显示");
   await page.waitForTimeout(1200);
   await page.getByRole("button", { name: "阅读设置" }).first().click();
   await page.waitForTimeout(700);
@@ -409,7 +409,7 @@ test("手柄翻页：肩键、方向键、摇杆三者都驱动阅读，滚动�
   // chapter. Measured: 33 → 33 across a real spread turn on WebKit, with the
   // chapter unmoved and the column moved. Same trap as the scroll layout's
   // `scrollTop` earlier: the witness has to be the thing that actually changes.
-  await chooseLayout(page, "双页");
+  await chooseLayout(page, "双页显示");
   await page.waitForTimeout(1200);
   const columnBefore = await spreadColumn(page);
   await press(page, 5);
@@ -493,7 +493,7 @@ test("滚动排版下真书：越过触发线后页面跟上来，且一章读�
   await page.setViewportSize({ width: 1280, height: 860 });
   // The real EPUB, not routed: the point is which renderer owns the scrollport.
   await openBook(page, "/?demo=1&epub=1", /页码样书/);
-  await chooseLayout(page, "滚动");
+  await chooseLayout(page, "连续滚动");
   await page.getByRole("button", { name: "阅读设置" }).first().click();
   await page.waitForTimeout(700);
   await page

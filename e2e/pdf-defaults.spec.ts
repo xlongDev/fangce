@@ -40,7 +40,7 @@ test("a freshly opened PDF is seeded to a spread with no page turn", async ({ pa
   // The panel reads the same per-book slot: it shows the seeded values, not
   // the shared defaults.
   await page.getByRole("button", { name: "阅读设置" }).first().click();
-  await expect(page.getByRole("button", { name: "双页", exact: true })).toHaveAttribute(
+  await expect(page.getByRole("button", { name: "双页显示", exact: true })).toHaveAttribute(
     "aria-pressed",
     "true",
   );
@@ -63,7 +63,7 @@ test("reopening a PDF keeps a value the reader changed", async ({ page }) => {
   // The reader sets 单页 back through the panel — the one key they touched must
   // win over the seed on every subsequent open.
   await page.getByRole("button", { name: "阅读设置" }).first().click();
-  await page.getByRole("button", { name: "单页", exact: true }).click();
+  await page.getByRole("button", { name: "单页显示", exact: true }).click();
   await page.keyboard.press("Escape");
 
   const changed = await readerStore(page);

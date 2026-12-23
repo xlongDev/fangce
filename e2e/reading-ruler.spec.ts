@@ -847,7 +847,7 @@ test("a page with no words on it gets no band", async ({ page }) => {
     }),
   );
   await openBook(page, "/?demo=1&epub=1", /页码样书/);
-  await choose(page, "单页");
+  await choose(page, "单页显示");
   await enableRuler(page);
   await page.waitForTimeout(1200);
 
@@ -1032,7 +1032,7 @@ test("the band's padding comes off the page's own leading, not the setting's", a
   // larger fraction of a real line than the intended three tenths — and the band
   // reached past the words it was marking into the line above and the line below.
   //
-  // Measured on a real book (《认识世界》, 18px type, 跟随书籍): the page advanced
+  // Measured on a real book (《认识世界》, 18px type, 跟随原书): the page advanced
   // 21.6px a line, the ruler padded by 10px — 46% of a line — and the band came
   // out 66.6px over 46.6px of words, three lines under a two-line setting. That
   // is the whole of 「没有适配」: the ruler was padding against a number that was
@@ -1055,7 +1055,7 @@ test("the band's padding comes off the page's own leading, not the setting's", a
   //   and the padding was a rounding error — green again, for a different reason.
   //
   // The demo prose book was tried here too and cannot be used: it ships no
-  // stylesheet, so 跟随书籍 leaves it on the browser's `normal` leading, which on
+  // stylesheet, so 跟随原书 leaves it on the browser's `normal` leading, which on
   // WebKit is an 18px advance against a 25.2px glyph box — the line boxes
   // *overlap*, which no real book sets and which makes "how many lines did the
   // band cover" meaningless.
@@ -1066,7 +1066,7 @@ test("the band's padding comes off the page's own leading, not the setting's", a
     }),
   );
   await openBook(page, "/?demo=1&epub=1", /页码样书/);
-  await choose(page, "单页");
+  await choose(page, "单页显示");
   await enableRuler(page);
   // Off the plate, onto the opener, and one page on to the prose: a leading is a
   // leading there, where it is not a chapter title's own (this book sets its h1
@@ -1117,7 +1117,7 @@ test("the band's padding comes off the page's own leading, not the setting's", a
     };
   };
 
-  /** 书籍排版 group, not 字体 — both carry a 跟随书籍 chip. */
+  /** 书籍排版 group, not 字体 — both carry a 跟随原书 chip. */
   const typography = async (label: string) => {
     await openSettings(page);
     await page
@@ -1132,17 +1132,17 @@ test("the band's padding comes off the page's own leading, not the setting's", a
     await page.waitForTimeout(1800);
   };
 
-  await typography("跟随书籍");
-  const follow = await padding("跟随书籍");
+  await typography("跟随原书");
+  const follow = await padding("跟随原书");
   // The page's own leading, and the band's own ends: three tenths of a line each,
   // give or take the rounding. A pad off the 1.8 preset on a page advancing 25px
   // is 0.4 of a line and lands here red.
-  expect(follow.head, "跟随书籍：带的上边留白不是一个行距的三成").toBeLessThan(0.38);
-  expect(follow.tail, "跟随书籍：带的下边留白不是一个行距的三成").toBeLessThan(0.38);
+  expect(follow.head, "跟随原书：带的上边留白不是一个行距的三成").toBeLessThan(0.38);
+  expect(follow.tail, "跟随原书：带的下边留白不是一个行距的三成").toBeLessThan(0.38);
   // The over-padded band's other half: its extra reach swallows a third line.
   // (Under 自定义 the block can legitimately span a paragraph gap, which is its
   // own rule — so the count is only pinned where the block is intra-paragraph.)
-  expect(follow.count, "跟随书籍：带子多罩了一行（padding 是按设置的行距算的）").toBe(2);
+  expect(follow.count, "跟随原书：带子多罩了一行（padding 是按设置的行距算的）").toBe(2);
 
   // The same page with the reader owning the leading again: same words, same
   // settings, a different line height on the page. The band has to follow the
@@ -1176,13 +1176,13 @@ test("the band's padding never outgrows the air between the lines", async ({ pag
   // paragraph styles.
   //
   // Measured on the book that reported it (《认识世界》, 18px type): under
-  // 跟随书籍 the page advanced 21.6px a line while each line's box was 25px tall
+  // 跟随原书 the page advanced 21.6px a line while each line's box was 25px tall
   // — 3.4px of overlap — and the ruler padded 6px at each end regardless. The
   // band was 46.6px over 46.6px of words and its edges sat 6px *inside* the
   // neighbouring lines, which is the whole of 「上下均超出了一些」. The same page
   // under 自定义 advances 32.4px, leaves 7.4px of air, and the same arithmetic
   // reached 2.6px in — close enough to look right, which is why only the tight
-  // book was reported and why this was read as 「跟随书籍坏了」 rather than as an
+  // book was reported and why this was read as 「跟随原书坏了」 rather than as an
   // arithmetic that ignores its own inputs.
   //
   // The rule asserted is that the band never reaches further from the lines it
@@ -1198,7 +1198,7 @@ test("the band's padding never outgrows the air between the lines", async ({ pag
     }),
   );
   await openBook(page, "/?demo=1&epub=1", /页码样书/);
-  await choose(page, "单页");
+  await choose(page, "单页显示");
   await enableRuler(page);
   // Onto the prose: the fixture's leading is 1.2, and its chapter opener sets
   // its own title's leading besides, so this is the page where a leading is a
@@ -1208,7 +1208,7 @@ test("the band's padding never outgrows the air between the lines", async ({ pag
   await page.keyboard.press("PageDown");
   await page.waitForTimeout(1800);
 
-  /** 书籍排版 group, not 字体 — both carry a 跟随书籍 chip. */
+  /** 书籍排版 group, not 字体 — both carry a 跟随原书 chip. */
   const typography = async (label: string) => {
     await openSettings(page);
     await page
@@ -1309,10 +1309,10 @@ test("the band's padding never outgrows the air between the lines", async ({ pag
   // exactly as padded as the air allows can read a hundredth over. The overrun
   // being caught is 5–6px on this book, so nothing here hides it.
   const SLACK = 0.5;
-  await typography("跟随书籍");
-  const follow = await overreach("跟随书籍");
-  expect(follow.worstHead, "跟随书籍：带子上缘伸得比两行之间的空隙还远").toBeLessThanOrEqual(SLACK);
-  expect(follow.worstTail, "跟随书籍：带子下缘伸得比两行之间的空隙还远").toBeLessThanOrEqual(SLACK);
+  await typography("跟随原书");
+  const follow = await overreach("跟随原书");
+  expect(follow.worstHead, "跟随原书：带子上缘伸得比两行之间的空隙还远").toBeLessThanOrEqual(SLACK);
+  expect(follow.worstTail, "跟随原书：带子下缘伸得比两行之间的空隙还远").toBeLessThanOrEqual(SLACK);
 
   // And the roomier page, where the design's three tenths has real air to sit in:
   // the same rule holds, and the band is still padded rather than welded on.
@@ -1461,8 +1461,8 @@ test("the page next door does not widen the band, in either page layout", async 
   // what puts the phantom inside the pane's margin in the first place, and the
   // toggles are only on screen while the sidebar is showing.
   for (const [mode, collapse] of [
-    ["单页", "折叠侧边栏"],
-    ["双页", "隐藏侧边栏"],
+    ["单页显示", "折叠侧边栏"],
+    ["双页显示", "隐藏侧边栏"],
   ] as const) {
     await choose(page, mode);
     await page.getByRole("button", { name: collapse, exact: true }).first().click();
@@ -1499,7 +1499,7 @@ test("the page next door does not widen the band, in either page layout", async 
     // band is on. On a spread the band covers one column and washes the other,
     // and the merged fragments span both sides of the gutter — the cross-axis
     // claim for a spread belongs to `on a spread the band covers one column`.
-    if (mode === "单页") hugsText(drawn, covered.covered, `${mode}：`);
+    if (mode === "单页显示") hugsText(drawn, covered.covered, `${mode}：`);
     // …and the probe is still out there, untouched. A band that had counted it
     // would have its right edge on the probe's own left, which is 40px past the
     // page the reader is looking at; this is the whole failure in one number,
@@ -1817,7 +1817,7 @@ test("vertical type turns the band into a column, as tall as the text it washes"
     }),
   );
   await openBook(page, "/?demo=1&epub=1", /页码样书/);
-  await choose(page, "单页");
+  await choose(page, "单页显示");
   await enableRuler(page);
   await choose(page, "竖排");
   // To the one-line section: a whole page of one line. Every page of the other two
@@ -1970,7 +1970,7 @@ test("in vertical type the band lands on columns, inside the type", async ({ pag
   // covering the page's right margin where there is no type at all. On a page it
   // happened to land on something, it looked merely misaligned.
   //
-  // The fixture is the sparse-title book rather than the reader's own: 跟随书籍
+  // The fixture is the sparse-title book rather than the reader's own: 跟随原书
   // hands the book its paragraph styles back, and this is a bug about the axis the
   // ruler measures, so what matters is that the page's columns are far enough
   // apart for the two extents to differ — which any paginated vertical page is,
@@ -1982,7 +1982,7 @@ test("in vertical type the band lands on columns, inside the type", async ({ pag
     }),
   );
   await openBook(page, "/?demo=1&epub=1", /页码样书/);
-  await choose(page, "单页");
+  await choose(page, "单页显示");
   await enableRuler(page);
   await choose(page, "竖排");
   // Off the plate and the opener, onto a page of ordinary columns. The fixture
@@ -2068,7 +2068,7 @@ test("on a spread the band covers one column, and the other one is washed", asyn
   // so it covers the column being read and the other one goes with the rest of
   // the washed page.
   await openBook(page, "/?demo=1", /我们为什么会生病/);
-  await choose(page, "双页");
+  await choose(page, "双页显示");
   await enableRuler(page);
 
   const drawn = await rulerDrawn(page);
@@ -2105,7 +2105,7 @@ test("an arrow steps the band a whole block at a time, and the step is a move", 
   // they are the reader's own scrolling, and the band stays where it is while the
   // text moves under it.
   await openBook(page, "/?demo=1", /我们为什么会生病/);
-  await choose(page, "单页");
+  await choose(page, "单页显示");
   await enableRuler(page);
 
   // A step declares a transition on the band; a jump declares none. Counting the
@@ -2192,7 +2192,7 @@ test("an arrow still reaches the ruler with the caret inside the book", async ({
     }),
   );
   await openBook(page, "/?demo=1&epub=1", /页码样书/);
-  await choose(page, "单页");
+  await choose(page, "单页显示");
   await choose(page, "竖排");
   await enableRuler(page);
   // Off the plate and off the chapter opener: the fixture's first section is a
@@ -2261,7 +2261,7 @@ test("dragging the band sideways in 竖排 follows the hand, not the axis", asyn
     }),
   );
   await openBook(page, "/?demo=1&epub=1", /页码样书/);
-  await choose(page, "单页");
+  await choose(page, "单页显示");
   await enableRuler(page);
   // Off the plate: the fixture's first section is a whole page with no text node
   // on it, and the ruler has nothing there to measure.

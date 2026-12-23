@@ -77,7 +77,7 @@ async function paper(page: Page, n: number): Promise<"light" | "dark"> {
  * render starts, so waiting for it is waiting for the page itself rather than
  * for a fixed number of milliseconds.
  */
-async function openPdf(page: Page, layout: "单页" | "双页") {
+async function openPdf(page: Page, layout: "单页显示" | "双页显示") {
   await page.setViewportSize({ width: 1280, height: 820 });
   await page.goto("/?demo=1&pdf=1");
   await page.getByRole("button", { name: "PDF 样书" }).first().click();
@@ -149,7 +149,7 @@ async function letPrefetchSettle(page: Page) {
 }
 
 test("a paged PDF rasterises into a canvas, and carries its own text layer", async ({ page }) => {
-  await openPdf(page, "单页");
+  await openPdf(page, "单页显示");
 
   // One page at a time in the single-page layout.
   await expect(page.locator("[data-pdf-page]")).toHaveCount(1);
@@ -165,7 +165,7 @@ test("a paged PDF rasterises into a canvas, and carries its own text layer", asy
 });
 
 test("a single-page turn is served from the prefetched raster", async ({ page }) => {
-  await openPdf(page, "单页");
+  await openPdf(page, "单页显示");
   await letPrefetchSettle(page);
 
   await page.keyboard.press("ArrowRight");
@@ -185,7 +185,7 @@ test("a single-page turn is served from the prefetched raster", async ({ page })
 });
 
 test("a double-page turn warms both halves of the spread", async ({ page }) => {
-  await openPdf(page, "双页");
+  await openPdf(page, "双页显示");
 
   // A spread is two page views, and a turn advances the pair: [1,2] → [3,4].
   await expect(page.locator("[data-pdf-page]")).toHaveCount(2);
@@ -201,7 +201,7 @@ test("a double-page turn warms both halves of the spread", async ({ page }) => {
 });
 
 test("a turn with no warm raster still lands on the right page", async ({ page }) => {
-  await openPdf(page, "单页");
+  await openPdf(page, "单页显示");
 
   // No settle: the prefetch has not run, so this turn rasterises for real. It
   // is the path a reader gets whenever they outrun the prefetch, and it has to
@@ -365,8 +365,8 @@ async function setTransition(page: Page, label: string) {
 test("the paper turn bends the sheet inside the book box, and leaves nothing behind", async ({
   page,
 }) => {
-  await openPdf(page, "单页");
-  await setTransition(page, "仿真");
+  await openPdf(page, "单页显示");
+  await setTransition(page, "仿真翻页");
   await letPrefetchSettle(page);
   const book = await bookBox(page);
   const radius = await pageRadius(page);
@@ -410,9 +410,9 @@ test("a spread's curl/fold scales its duration to the sheet's travel", async ({ 
   // turn. The resolved duration must scale by sheet-width / one-page-pitch,
   // keeping the paper's surface speed equal to the single-page turn.
   const durations: Record<string, number> = {};
-  for (const layout of ["单页", "双页"] as const) {
+  for (const layout of ["单页显示", "双页显示"] as const) {
     await openPdf(page, layout);
-    await setTransition(page, "仿真");
+    await setTransition(page, "仿真翻页");
     await letPrefetchSettle(page);
     await watchTurns(page);
     const book = await bookBox(page);
@@ -430,15 +430,15 @@ test("a spread's curl/fold scales its duration to the sheet's travel", async ({ 
     expect(turn.turnMs).toBe(expected);
     await expect(page.locator("[data-pdf-turn]")).toHaveCount(0);
   }
-  expect(durations["单页"]).toBe(500);
+  expect(durations["单页显示"]).toBe(500);
   // A spread travels further than one page, so it must take longer than the
   // single-page baseline — a ratio assertion, not a hard-coded ms threshold.
-  expect(durations["双页"]!).toBeGreaterThan(durations["单页"]!);
+  expect(durations["双页显示"]!).toBeGreaterThan(durations["单页显示"]!);
 });
 
 test("a swipe too short to finish springs the sheet back instead of turning", async ({ page }) => {
-  await openPdf(page, "单页");
-  await setTransition(page, "仿真");
+  await openPdf(page, "单页显示");
+  await setTransition(page, "仿真翻页");
   await letPrefetchSettle(page);
 
   // Past the travel that starts a turn, nowhere near far enough to finish one.
@@ -457,8 +457,8 @@ test("a swipe too short to finish springs the sheet back instead of turning", as
 });
 
 test("a swipe that carries the sheet far enough turns the page", async ({ page }) => {
-  await openPdf(page, "单页");
-  await setTransition(page, "仿真");
+  await openPdf(page, "单页显示");
+  await setTransition(page, "仿真翻页");
   await letPrefetchSettle(page);
   await watchTurns(page);
 
@@ -474,7 +474,7 @@ test("a swipe that carries the sheet far enough turns the page", async ({ page }
 });
 
 test("a paged PDF turn animates the page it is leaving, then clears it away", async ({ page }) => {
-  await openPdf(page, "单页");
+  await openPdf(page, "单页显示");
   await letPrefetchSettle(page);
   await watchTurns(page);
   const book = await bookBox(page);
@@ -512,7 +512,7 @@ test("a paged PDF turn animates the page it is leaving, then clears it away", as
 });
 
 test("a spread turns the whole sheet, with both live pages travelling", async ({ page }) => {
-  await openPdf(page, "双页");
+  await openPdf(page, "双页显示");
   // The flash was reported with the sidebar collapsed: that widens the pane,
   // which is what made the missing gutter visible on the backward turn.
   await page.getByRole("button", { name: "折叠侧边栏" }).first().click();
@@ -578,7 +578,7 @@ test("a spread turns the whole sheet, with both live pages travelling", async ({
  * and the live animation had been cancelled, so no later sample could recover.
  */
 test("push moves the live page and the snapshot on the same clock", async ({ page }) => {
-  await openPdf(page, "单页");
+  await openPdf(page, "单页显示");
   await letPrefetchSettle(page);
 
   await page.evaluate(() => {
@@ -630,7 +630,7 @@ test("push moves the live page and the snapshot on the same clock", async ({ pag
  * a single value is the claim that no blit lands during the travel.
  */
 test("push rasterises the incoming page before the live sheet travels", async ({ page }) => {
-  await openPdf(page, "单页");
+  await openPdf(page, "单页显示");
   await letPrefetchSettle(page);
 
   await page.evaluate(() => {
@@ -744,7 +744,7 @@ test("rapid pushes retire the previous live animation instead of stacking it", a
   // either half would still show up — the screenshot that found this came from
   // a two-page view. Alternate direction so a turn reverses
   // mid-flight, the case where a stale animation is most visible.
-  for (const layout of ["单页", "双页"] as const) {
+  for (const layout of ["单页显示", "双页显示"] as const) {
     await openPdf(page, layout);
     await letPrefetchSettle(page);
 
@@ -781,7 +781,7 @@ test("rapid pushes retire the previous live animation instead of stacking it", a
 test("hiding the sidebar mid-turn drops the sheet instead of leaving a stale strip", async ({
   page,
 }) => {
-  await openPdf(page, "双页");
+  await openPdf(page, "双页显示");
   await letPrefetchSettle(page);
 
   // Hide the sidebar while the sheet is still in flight. The pane widens under
@@ -815,7 +815,7 @@ test("hiding the sidebar mid-turn drops the sheet instead of leaving a stale str
 test("a turn past the last page is a no-op, not an animation over the same page", async ({
   page,
 }) => {
-  await openPdf(page, "单页");
+  await openPdf(page, "单页显示");
   await letPrefetchSettle(page);
   await watchTurns(page);
 
@@ -842,7 +842,7 @@ test("a turn past the last page is a no-op, not an animation over the same page"
 });
 
 test("a spread's last turn reveals the final page on its own, then stops", async ({ page }) => {
-  await openPdf(page, "双页");
+  await openPdf(page, "双页显示");
   await letPrefetchSettle(page);
   await watchTurns(page);
 
@@ -875,8 +875,8 @@ test("a spread's last turn reveals the final page on its own, then stops", async
 });
 
 test("覆盖 slides only the old sheet, with an edge shadow (readest Slide)", async ({ page }) => {
-  await openPdf(page, "单页");
-  await setTransition(page, "覆盖");
+  await openPdf(page, "单页显示");
+  await setTransition(page, "覆盖滑动");
   await letPrefetchSettle(page);
   await watchTurns(page);
   const book = await bookBox(page);
@@ -916,8 +916,8 @@ test("覆盖 slides only the old sheet, with an edge shadow (readest Slide)", as
 });
 
 test("the flat fold pivots on the sheet's spine, not the viewport's", async ({ page }) => {
-  await openPdf(page, "单页");
-  await setTransition(page, "翻牌");
+  await openPdf(page, "单页显示");
+  await setTransition(page, "翻页");
   await letPrefetchSettle(page);
   await watchTurns(page);
 
@@ -946,7 +946,7 @@ test("a reduced-motion turn puts no overlay on the page", async ({ page, browser
   // all — which is what a paged PDF did before this existed.
   const context = await browser.newContext({ reducedMotion: "reduce" });
   const still = await context.newPage();
-  await openPdf(still, "单页");
+  await openPdf(still, "单页显示");
   await letPrefetchSettle(still);
   await watchTurns(still);
 
@@ -957,7 +957,7 @@ test("a reduced-motion turn puts no overlay on the page", async ({ page, browser
   expect((await turnSeen(still)).count).toBe(0);
   await context.close();
 
-  await openPdf(page, "单页");
+  await openPdf(page, "单页显示");
   await letPrefetchSettle(page);
   await watchTurns(page);
 
@@ -971,7 +971,7 @@ test("a reduced-motion turn puts no overlay on the page", async ({ page, browser
 test("a theme change repaints the page instead of reusing the paper it was rasterised on", async ({
   page,
 }) => {
-  await openPdf(page, "单页");
+  await openPdf(page, "单页显示");
 
   // Starts on 原色: `pdfNight` is `follow` and the page is a day page, so the
   // file shows the colours it was published with. Pinned to the night axis for
@@ -1012,7 +1012,7 @@ test("a theme change repaints the page instead of reusing the paper it was raste
 });
 
 test("a PDF on 跟随主题 is re-inked by the theme and only by the theme", async ({ page }) => {
-  await openPdf(page, "单页");
+  await openPdf(page, "单页显示");
 
   // The default, and the promise the setting makes: a document shows its own
   // colours in the day, and is darkened for a reader who works at night —
@@ -1037,7 +1037,7 @@ test("a PDF on 跟随主题 is re-inked by the theme and only by the theme", asy
 });
 
 test("a PDF pinned to 原色 keeps it while the theme turns", async ({ page }) => {
-  await openPdf(page, "单页");
+  await openPdf(page, "单页显示");
 
   // The other half of the promise: 跟随 is a *default*, not a rule. A reader
   // who reads a book whose colours matter can hold it there, and the theme

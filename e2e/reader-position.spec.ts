@@ -191,7 +191,7 @@ test("分页模式下翻页推进列，而不是换章", async ({ page }) => {
   // 单页 layout: one column per screenful, so a turn has somewhere to go.
   await page.getByRole("button", { name: "阅读设置" }).click();
   await page.waitForTimeout(700);
-  await page.getByRole("button", { name: "单页" }).click();
+  await page.getByRole("button", { name: "单页显示" }).click();
   await page.waitForTimeout(400);
   await page.keyboard.press("Escape");
   await page.waitForTimeout(700);

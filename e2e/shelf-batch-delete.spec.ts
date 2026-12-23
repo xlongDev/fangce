@@ -173,9 +173,13 @@ async function importFixtures(page: Page): Promise<void> {
     await expect(page.getByRole("button", { name: TITLES[index]! }).first()).toBeVisible({
       timeout: 15_000,
     });
-    // The corner summary would otherwise sit over the shelf's next actions.
+    // The corner summary would otherwise sit over the shelf's next actions. It
+    // also auto-dismisses on a timer, so it can vanish between `isVisible()`
+    // and `click()` on a slow runner — either way, it must be gone before the
+    // next import.
     const summary = page.getByRole("button", { name: "关闭" });
-    if (await summary.isVisible()) await summary.click();
+    if (await summary.isVisible()) await summary.click({ timeout: 1500 }).catch(() => {});
+    await expect(summary).toBeHidden();
   }
 }
 

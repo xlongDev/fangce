@@ -73,9 +73,9 @@ async function openReader(
 async function choose(page: Page, group: string, label: string) {
   await page.getByRole("button", { name: "阅读设置" }).first().click();
   await page.waitForTimeout(700);
-  // Scoped to the group: 单页 and 双页 are layout chips, and 隐藏 / 当前章 /
-  // 全书 are the page-number ones, but a bare label match would also find the
-  // 排版模式 group's own rows.
+  // Scoped to the group: 单页显示 and 双页显示 are layout chips, and 不显示 /
+  // 当前章节 / 全书进度 are the page-number ones, but a bare label match would
+  // also find the 排版模式 group's own rows.
   const row = page
     .locator("aside div")
     .filter({ has: page.getByText(group, { exact: true }) })
@@ -175,8 +175,8 @@ test("a foliate book's whole-book count is the book's own, and never moves", asy
   // as it was read, stood still across a page turn, and printed the section's
   // own "1 / 1" wherever the estimate had nothing to work with.
   await openReader(page, { query: "/?demo=1&epub=1", title: /页码样书/ });
-  await choose(page, "排版模式", "单页");
-  await choose(page, "页码", "全书");
+  await choose(page, "排版模式", "单页显示");
+  await choose(page, "页码", "全书进度");
 
   const first = await readIndicator(page);
   // foliate numbers the book's own bytes, which is measured, not estimated:
@@ -191,8 +191,8 @@ test("a foliate book's whole-book count is the book's own, and never moves", asy
 test("the prose pager's whole-book count does not move as the book is read", async ({ page }) => {
   test.setTimeout(120_000);
   await openReader(page);
-  await choose(page, "排版模式", "单页");
-  await choose(page, "页码", "全书");
+  await choose(page, "排版模式", "单页显示");
+  await choose(page, "页码", "全书进度");
 
   const first = await readIndicator(page);
   expect(first.est, "全书页码必须标出它是估算").toBe(true);
@@ -203,15 +203,15 @@ test("the prose pager's whole-book count does not move as the book is read", asy
 
 test("the chapter scope is not an estimate and the indicator says so", async ({ page }) => {
   await openReader(page);
-  await choose(page, "排版模式", "单页");
-  await choose(page, "页码", "当前章");
+  await choose(page, "排版模式", "单页显示");
+  await choose(page, "页码", "当前章节");
 
   const chapter = await readIndicator(page);
   expect(chapter.est, "当前章页码是实测的，不该带「约」").toBe(false);
 
   // Same position, whole-book scope: an estimate, and a longer book than one
   // chapter of it.
-  await choose(page, "页码", "全书");
+  await choose(page, "页码", "全书进度");
   const book = await readIndicator(page);
   expect(book.est).toBe(true);
   expect(book.total).toBeGreaterThan(chapter.total);
@@ -219,11 +219,11 @@ test("the chapter scope is not an estimate and the indicator says so", async ({ 
 
 test("hiding the indicator takes it off the page", async ({ page }) => {
   await openReader(page);
-  await choose(page, "排版模式", "单页");
-  await choose(page, "页码", "全书");
+  await choose(page, "排版模式", "单页显示");
+  await choose(page, "页码", "全书进度");
   expect(await indicator(page)).not.toBeNull();
 
-  await choose(page, "页码", "隐藏");
+  await choose(page, "页码", "不显示");
   expect(await indicator(page), "隐藏之后不该还有页码").toBeNull();
 });
 
@@ -237,8 +237,8 @@ test("hiding the indicator takes it off the page", async ({ page }) => {
  */
 test("the indicator can sit in either bottom corner, or stay centred", async ({ page }) => {
   await openReader(page);
-  await choose(page, "排版模式", "单页");
-  await choose(page, "页码", "当前章");
+  await choose(page, "排版模式", "单页显示");
+  await choose(page, "页码", "当前章节");
 
   const pane = (await page.locator("[data-reading-viewport]").boundingBox())!;
   const box = async () => (await page.locator("[data-page-indicator]").boundingBox())!;
@@ -269,8 +269,8 @@ test("the indicator can sit in either bottom corner, or stay centred", async ({ 
  */
 test("自动隐藏：静置 3 秒页码自己收起，指针一动就回来", async ({ page }) => {
   await openReader(page);
-  await choose(page, "排版模式", "单页");
-  await choose(page, "页码", "当前章");
+  await choose(page, "排版模式", "单页显示");
+  await choose(page, "页码", "当前章节");
 
   const indicatorEl = page.locator("[data-page-indicator]");
   const pane = page.locator("[data-reading-viewport]");
@@ -311,8 +311,8 @@ test("自动隐藏：静置 3 秒页码自己收起，指针一动就回来", as
  */
 test("静置之后，指针在 EPUB 书页上动一下页码也回来", async ({ page }) => {
   await openReader(page, { query: "/?demo=1&epub=1", title: /页码样书/ });
-  await choose(page, "排版模式", "单页");
-  await choose(page, "页码", "当前章");
+  await choose(page, "排版模式", "单页显示");
+  await choose(page, "页码", "当前章节");
 
   const indicatorEl = page.locator("[data-page-indicator]");
   const pane = page.locator("[data-reading-viewport]");
@@ -350,8 +350,8 @@ test("没有屏幕的环境（screen 坐标恒 0），指针动了页码也回�
     }
   });
   await openReader(page);
-  await choose(page, "排版模式", "单页");
-  await choose(page, "页码", "当前章");
+  await choose(page, "排版模式", "单页显示");
+  await choose(page, "页码", "当前章节");
 
   const indicatorEl = page.locator("[data-page-indicator]");
   await expect(indicatorEl).toHaveCSS("opacity", "0.7");
@@ -373,8 +373,8 @@ test("没有屏幕的环境（screen 坐标恒 0），指针动了页码也回�
  */
 test("one turn moves the chapter counter by the two pages a spread shows", async ({ page }) => {
   await openReader(page, { query: "/?demo=1&epub=1", title: /页码样书/ });
-  await choose(page, "排版模式", "双页");
-  await choose(page, "页码", "当前章");
+  await choose(page, "排版模式", "双页显示");
+  await choose(page, "页码", "当前章节");
 
   const before = await readIndicator(page);
   await flip(page, 1);
@@ -386,8 +386,8 @@ test("one turn moves the chapter counter by the two pages a spread shows", async
 
 test("the prose pager also counts a spread's two pages", async ({ page }) => {
   await openReader(page);
-  await choose(page, "排版模式", "双页");
-  await choose(page, "页码", "当前章");
+  await choose(page, "排版模式", "双页显示");
+  await choose(page, "页码", "当前章节");
 
   const before = await readIndicator(page);
   await flip(page, 1);

@@ -26,7 +26,7 @@ async function openLandscape(page: Page) {
   await card.click();
 
   await page.getByRole("button", { name: "阅读设置" }).first().click();
-  await page.getByRole("button", { name: "双页", exact: true }).click();
+  await page.getByRole("button", { name: "双页显示", exact: true }).click();
   await page.keyboard.press("Escape");
 
   for (const n of [1, 2]) {

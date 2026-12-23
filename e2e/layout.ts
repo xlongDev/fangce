@@ -14,12 +14,12 @@ import type { Page } from "@playwright/test";
  * re-flow that follows a layout change.
  */
 export async function useScrollLayout(page: Page): Promise<void> {
-  // `exact` on the layout label, and `.first()` on the gear: 滚动 is a substring
-  // of 自动滚动, and the settings gear sits in the header **and** the rail —
+  // `exact` on the layout label, and `.first()` on the gear: 连续滚动 is a
+  // distinct label, and the settings gear sits in the header **and** the rail —
   // both would otherwise trip strict mode.
   await page.getByRole("button", { name: "阅读设置" }).first().click();
   await page.waitForTimeout(700);
-  await page.getByRole("button", { name: "滚动", exact: true }).first().click();
+  await page.getByRole("button", { name: "连续滚动", exact: true }).first().click();
   await page.waitForTimeout(400);
   await page.keyboard.press("Escape");
   await page.waitForTimeout(700);

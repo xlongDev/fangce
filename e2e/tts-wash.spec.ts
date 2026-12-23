@@ -70,7 +70,7 @@ test("the wash's shape and ink are the reader's, and they outlive the session", 
   // The shipping wash is the app's own tint, and the row offers no way back to
   // it because it has not been left.
   await expect(shape).toHaveValue("highlight");
-  await expect(page.getByRole("button", { name: "跟随主题色" })).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "恢复主题色" })).toHaveCount(0);
 
   // The field shows the accent itself, not a line-ink copy darkened for paper.
   const theme = await page.evaluate(() => document.documentElement.dataset.theme);
@@ -79,14 +79,14 @@ test("the wash's shape and ink are the reader's, and they outlive the session", 
 
   // 快速颜色 leads with the palette the selection toolbar already shows.
   await page.getByRole("button", { name: "高亮颜色 #56aee2" }).click();
-  await expect(page.getByRole("button", { name: "跟随主题色" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "恢复主题色" })).toBeVisible();
 
   // And any hex the reader already has — off a design tool, off another app's
   // picker — not only the five in the row.
   await hex.fill("#FF69B4");
   await hex.press("Enter");
   await expect(hex).toHaveValue("#ff69b4");
-  await page.getByRole("button", { name: "固定当前颜色" }).click();
+  await page.getByRole("button", { name: "将当前颜色加入快速颜色" }).click();
   await expect(page.getByRole("button", { name: "高亮颜色 #ff69b4" })).toBeVisible();
 
   // A value that is not a colour says so while it is typed, and puts the old
@@ -98,18 +98,18 @@ test("the wash's shape and ink are the reader's, and they outlive the session", 
   await expect(hex).toHaveValue("#ff69b4");
 
   await shape.selectOption("squiggly");
-  await page.getByRole("button", { name: "简约" }).click();
+  await page.getByRole("button", { name: "精简" }).click();
 
   await page.reload();
   await openBook(page, "/?demo=1", /我们为什么会生病/);
   await openSpeech(page);
   await expect(page.getByRole("combobox", { name: "高亮样式" })).toHaveValue("squiggly");
   await expect(page.getByRole("button", { name: "高亮颜色 #ff69b4" })).toBeVisible();
-  await expect(page.getByRole("button", { name: "简约" })).toHaveAttribute("aria-pressed", "true");
+  await expect(page.getByRole("button", { name: "精简" })).toHaveAttribute("aria-pressed", "true");
 
   // Back to the theme tint: the disc wears the token, not a hex copied from it.
-  await page.getByRole("button", { name: "跟随主题色" }).click();
-  await expect(page.getByRole("button", { name: "跟随主题色" })).toHaveCount(0);
+  await page.getByRole("button", { name: "恢复主题色" }).click();
+  await expect(page.getByRole("button", { name: "恢复主题色" })).toHaveCount(0);
 });
 
 test("the PDF wash is installed as a rule, and it follows the setting", async ({ page }) => {

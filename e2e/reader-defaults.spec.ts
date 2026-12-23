@@ -33,7 +33,7 @@ test("自定义排版下段首缩进默认开着", async ({ page }) => {
   await page.waitForTimeout(400);
 
   await expect(
-    page.getByRole("button", { name: "缩进两字", exact: true }).first(),
+    page.getByRole("button", { name: "首行缩进两字符", exact: true }).first(),
     "段首缩进没有默认打开",
   ).toHaveAttribute("aria-pressed", "true");
 });
