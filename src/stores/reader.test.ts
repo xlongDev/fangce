@@ -294,16 +294,10 @@ describe("v14 indent and wash-granularity migration", () => {
 });
 
 describe("formatDefaults", () => {
-  it("opens a PDF as a two-page spread with no page-turn animation", () => {
-    expect(formatDefaults("pdf", undefined)).toEqual({
-      layoutMode: "double",
-      pageTransition: "none",
-    });
+  it("opens a PDF on the shared layout with no page-turn animation", () => {
+    expect(formatDefaults("pdf", undefined)).toEqual({ pageTransition: "none" });
     // An empty own-slot is the same as a fresh book.
-    expect(formatDefaults("pdf", {})).toEqual({
-      layoutMode: "double",
-      pageTransition: "none",
-    });
+    expect(formatDefaults("pdf", {})).toEqual({ pageTransition: "none" });
   });
 
   it("opens Markdown as one continuous scroll", () => {
@@ -319,12 +313,10 @@ describe("formatDefaults", () => {
   });
 
   it("never overwrites a key the book already carries, even a falsy one", () => {
-    // A reader who set 单页 back, or picked an animation, keeps it on reopen.
-    // Presence — not truthiness — is the guard: "none"/"single" are real
-    // values, not "unset".
-    expect(formatDefaults("pdf", { layoutMode: "single" })).toEqual({ pageTransition: "none" });
-    expect(formatDefaults("pdf", { pageTransition: "pan" })).toEqual({ layoutMode: "double" });
-    expect(formatDefaults("pdf", { layoutMode: "single", pageTransition: "flip" })).toBeNull();
+    // A reader who picked an animation, or a spread, keeps it on reopen.
+    expect(formatDefaults("pdf", { layoutMode: "double" })).toEqual({ pageTransition: "none" });
+    expect(formatDefaults("pdf", { pageTransition: "pan" })).toBeNull();
+    expect(formatDefaults("pdf", { layoutMode: "double", pageTransition: "flip" })).toBeNull();
   });
 });
 

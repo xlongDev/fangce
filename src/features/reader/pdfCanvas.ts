@@ -56,8 +56,8 @@ export function pageScales(opts: {
   /** The wrapper the page has to fit into, in CSS pixels. */
   boxWidth: number;
   boxHeight: number;
-  /** "width" fills the box's width only; "box" fits both axes. */
-  fit: "width" | "box";
+  /** "width" fills the box's width only; "box" fits both axes; "none" is 1:1. */
+  fit: "width" | "box" | "none";
   /** Caller zoom, 1 = fitted. */
   zoom: number;
   dpr: number;
@@ -65,7 +65,11 @@ export function pageScales(opts: {
   const { unitWidth, unitHeight, boxWidth, boxHeight, fit, zoom, dpr } = opts;
   const widthScale = unitWidth > 0 ? boxWidth / unitWidth : 0;
   const fitScale =
-    fit === "box" && unitHeight > 0 ? Math.min(widthScale, boxHeight / unitHeight) : widthScale;
+    fit === "none"
+      ? 1
+      : fit === "box" && unitHeight > 0
+        ? Math.min(widthScale, boxHeight / unitHeight)
+        : widthScale;
   return {
     fitScale,
     rasterScale:
@@ -105,11 +109,13 @@ export interface PageRaster {
 export function rasterKeyOf(parts: {
   bookId: string;
   pageNumber: number;
-  fit: "width" | "box";
+  fit: "width" | "box" | "none";
   boxWidth: number;
   boxHeight: number;
   zoom: number;
   dpr: number;
+  /** User rotation offset in degrees, added to the page's own /Rotate. */
+  rotation: number;
   nightFg: string | null | undefined;
   nightBg: string | null | undefined;
   imageNight: PdfImageNight;
@@ -121,6 +127,7 @@ export function rasterKeyOf(parts: {
     `${parts.boxWidth}x${parts.boxHeight}`,
     parts.zoom,
     parts.dpr,
+    parts.rotation,
     parts.nightFg ?? "",
     parts.nightBg ?? "",
     // A mode change rerenders the same page with different pixels; without

@@ -246,20 +246,25 @@ export async function readPdfOutline(bookId: string): Promise<PdfOutlineItem[]> 
     .filter((entry) => entry.title !== "" && entry.page >= 0);
 }
 
-const aspects = new Map<string, Promise<number>>();
+const pageSizes = new Map<string, Promise<{ width: number; height: number }>>();
 
-/** Height/width ratio of page 1, for sizing the scroll view's page slots.
+/** PDF-unit width/height of page 1, for sizing slots and reporting real zoom.
     `ponytail:` assumes one page size for the whole document; mixed sizes get
-    per-page heights if the mismatch ever jars. */
-export function loadPageAspect(bookId: string): Promise<number> {
-  let cached = aspects.get(bookId);
+    per-page measurements if the mismatch ever jars. */
+export function loadPageSize(bookId: string): Promise<{ width: number; height: number }> {
+  let cached = pageSizes.get(bookId);
   cached ??= loadDoc(bookId).then(async (doc) => {
     const page = await doc.getPage(1);
     const base = page.getViewport({ scale: 1 });
-    return base.height / base.width;
+    return { width: base.width, height: base.height };
   });
-  aspects.set(bookId, cached);
+  pageSizes.set(bookId, cached);
   return cached;
+}
+
+/** Height/width ratio of page 1, for sizing the scroll view's page slots. */
+export function loadPageAspect(bookId: string): Promise<number> {
+  return loadPageSize(bookId).then(({ width, height }) => height / width);
 }
 
 /** Renders page 1 as a PNG blob, sized for a shelf cover. Used to backfill

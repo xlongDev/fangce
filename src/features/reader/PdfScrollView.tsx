@@ -25,6 +25,7 @@ export function PdfScrollView({
   margin,
   blockMargin,
   zoom = 1,
+  rotation = 0,
   animated = false,
   nightFg,
   nightBg,
@@ -38,6 +39,8 @@ export function PdfScrollView({
   onSearchFocusConsumed,
   onSelection,
   onAnnotationClick,
+  onNavigate,
+  onStep,
   onLayout,
 }: {
   bookId: string;
@@ -46,6 +49,8 @@ export function PdfScrollView({
   blockMargin: number;
   /** CSS zoom over the fitted page; slots scale with it so page↔offset math holds. */
   zoom?: number;
+  /** User rotation offset in degrees, added to each page's own /Rotate. */
+  rotation?: number;
   /** Eases the slot resize to match the button-driven zoom glide. */
   animated?: boolean;
   /** Night axis, forwarded to every page; null renders the document's own colours. */
@@ -69,6 +74,9 @@ export function PdfScrollView({
   onSelection?: (range: TextRange, rect: DOMRect, pageNumber: number, bottom: number) => void;
   /** A click on annotated text on some page. */
   onAnnotationClick?: (annotation: Annotation, x: number, y: number, pageNumber: number) => void;
+  /** Embedded PDF link navigation. */
+  onNavigate?: (pageIdx: number) => void;
+  onStep?: (dir: 1 | -1) => void;
   /** Reports the rendered slot height so the reader can map pages to scroll offsets. */
   onLayout: (slotHeight: number) => void;
 }) {
@@ -88,17 +96,19 @@ export function PdfScrollView({
   }, [bookId]);
 
   // Slot height tracks the measured content width (padding included in
-  // clientWidth, so subtract the inline margins).
+  // clientWidth, so subtract the inline margins). A quarter turn swaps width
+  // and height, so the unrotated aspect inverts.
+  const slotAspect = rotation % 180 === 90 ? 1 / aspect : aspect;
   useEffect(() => {
     const root = rootRef.current;
     if (!root) return;
     const observer = new ResizeObserver(() => {
       const width = root.clientWidth - margin * 2;
-      setSlotH(width > 0 ? Math.round(width * aspect * zoom) : 0);
+      setSlotH(width > 0 ? Math.round(width * slotAspect * zoom) : 0);
     });
     observer.observe(root);
     return () => observer.disconnect();
-  }, [aspect, margin, zoom]);
+  }, [slotAspect, margin, zoom]);
 
   useEffect(() => {
     onLayout(slotH);
@@ -155,6 +165,7 @@ export function PdfScrollView({
                 pageNumber={index + 1}
                 fit="width"
                 zoom={zoom}
+                rotation={rotation}
                 animated={animated}
                 nightFg={nightFg}
                 nightBg={nightBg}
@@ -169,6 +180,8 @@ export function PdfScrollView({
                 onAnnotationClick={(annotation, x, y) =>
                   onAnnotationClick?.(annotation, x, y, index + 1)
                 }
+                onNavigate={onNavigate}
+                onStep={onStep}
               />
             )}
           </div>

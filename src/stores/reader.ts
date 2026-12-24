@@ -56,12 +56,13 @@ const BOOK_SET: ReadonlySet<string> = new Set(BOOK_SETTINGS);
 /**
  * Defaults a freshly opened book gets by format, seedable into its own slot.
  *
- * PDF ships as a two-page spread with no page-turn animation: a PDF is a fixed
- * document, and the reader's first look at one should be two facing pages that
- * do not fly across the screen. Markdown ships as one continuous scroll: it has
- * no physical pages to turn, so a paged layout would invent breaks the source
- * never had. Every other format keeps the app-wide default (`single` + `pan`) —
- * the EPUB first-launch decision is untouched.
+ * PDF ships with no page-turn animation and inherits the app-wide `single`
+ * layout: a fixed page is best met one whole page at a time, on any window
+ * size or page aspect, with a two-page spread one click away. Markdown ships as
+ * one continuous scroll: it has no physical pages to turn, so a paged layout
+ * would invent breaks the source never had. Every other format keeps the
+ * app-wide default (`single` + `pan`) — the EPUB first-launch decision is
+ * untouched.
  *
  * A key that is *present* in the book's own settings wins: the reader changed
  * it (or an earlier seed already set it), so it is never overwritten. Checking
@@ -73,10 +74,10 @@ export function formatDefaults(
   own: BookSettings | undefined,
 ): BookSettings | null {
   if (format === "pdf") {
-    const patch: BookSettings = {};
-    if (!own || !("layoutMode" in own)) patch.layoutMode = "double";
-    if (!own || !("pageTransition" in own)) patch.pageTransition = "none";
-    return Object.keys(patch).length > 0 ? patch : null;
+    // Layout stays on the app-wide default (single); only the animation is
+    // format-specific. A key the book already carries always wins below.
+    if (own && "pageTransition" in own) return null;
+    return { pageTransition: "none" };
   }
   if (format === "markdown" && (!own || !("layoutMode" in own))) {
     return { layoutMode: "scroll" };
@@ -328,6 +329,11 @@ interface ReaderState {
   pdfImageNight: PdfImageNight;
   /** PDF only: gutter between the two pages of a spread, in px (0 = seamless). */
   pdfGap: number;
+  /** PDF only: rotation offset added to each page's own /Rotate, in degrees. */
+  pdfRotation: 0 | 90 | 180 | 270;
+  /** PDF only: what zoom 1 means — the page fitted to the window, fitted to
+   *  its width, or true 1 PDF unit = 1 CSS pixel. */
+  pdfZoomMode: "fit" | "width" | "actual";
   /** Books (EPUB / Kindle / comics) on a night page: invert their pictures
    *  too. Off by default — the injected palette already darkens the paper,
    *  and an inverted photograph is a defect rather than a feature. On is for
@@ -661,6 +667,8 @@ export const DEFAULT_READER_SETTINGS = {
   pdfNight: "follow",
   pdfImageNight: "photo",
   pdfGap: 0,
+  pdfRotation: 0,
+  pdfZoomMode: "fit",
   invertBookImages: false,
   searchMark: true,
   searchMarkStyle: "outline",

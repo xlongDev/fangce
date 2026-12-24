@@ -1962,6 +1962,50 @@ input[type="range"].range-hue::-moz-range-thumb {
   user-select: none;
 }
 
+/* pdf.js annotation layer: embedded links and author annotations. The layer
+   itself is transparent to the pointer so text selection keeps working on the
+   layer underneath; only annotation boxes take clicks. */
+.pdf-annotation-layer {
+  color-scheme: only light;
+  pointer-events: none;
+  z-index: 2;
+  --scale-round-x: 1px;
+  --scale-round-y: 1px;
+  --total-scale-factor: 1;
+}
+.pdf-annotation-layer > section {
+  position: absolute;
+  box-sizing: border-box;
+}
+.pdf-annotation-layer
+  :is(.linkAnnotation, .textAnnotation, .fileAttachmentAnnotation, .stampAnnotation) {
+  pointer-events: auto;
+}
+.pdf-annotation-layer .linkAnnotation > a {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  font-size: 1em;
+  border-radius: 2px;
+  transition: background-color 120ms ease-out;
+}
+.pdf-annotation-layer .linkAnnotation.hasBorder {
+  border: 1px solid color-mix(in srgb, var(--accent) 55%, transparent);
+  border-radius: 2px;
+}
+.pdf-annotation-layer .linkAnnotation > a:hover,
+.pdf-annotation-layer .linkAnnotation.hasBorder:hover {
+  background-color: color-mix(in srgb, var(--accent) 16%, transparent);
+}
+.pdf-annotation-layer .textAnnotation img {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  cursor: pointer;
+}
+
 /* Saved annotations painted through the CSS Custom Highlight API. One name
    serves every mounted page; the ranges come and go from JS. */
 ::highlight(pdf-notes) {

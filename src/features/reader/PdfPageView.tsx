@@ -17,6 +17,7 @@ import {
   takeRaster,
 } from "./pdfCanvas";
 import { imageRectsForMode, pageColorMatrix, remapBitmap } from "./pdfNightFilter";
+import { createPdfLinkService, renderPdfAnnotations } from "./pdfAnnotations";
 import {
   clearPageHighlights,
   clearPageSearchHits,
@@ -79,6 +80,10 @@ export function PdfPageView({
   prefetchPage = null,
   fit,
   zoom = 1,
+  /** User rotation offset in degrees, added to the page's own /Rotate. */
+  rotation = 0,
+  /** Rounded paper corners; off for the halves of a two-page spread. */
+  rounded = true,
   animated = false,
   nightFg,
   nightBg,
@@ -91,13 +96,19 @@ export function PdfPageView({
   onSearchFocusConsumed,
   onSelection,
   onAnnotationClick,
+  onNavigate,
+  onStep,
 }: {
   bookId: string;
   pageNumber: number;
   /** The page after this one, or null at the end of the book. */
   prefetchPage?: number | null;
-  fit: "width" | "box";
+  fit: "width" | "box" | "none";
   zoom?: number;
+  /** User rotation offset in degrees, added to the page's own /Rotate. */
+  rotation?: number;
+  /** Rounded paper corners; off for the halves of a two-page spread. */
+  rounded?: boolean;
   /** Eases the CSS resize; pinch zooming passes false to stay direct. */
   animated?: boolean;
   /** Light end of the night axis, or null to render in the document's own
@@ -129,10 +140,15 @@ export function PdfPageView({
   onSelection?: (range: TextRange, rect: DOMRect, bottom: number) => void;
   /** A click on text covered by an existing annotation. */
   onAnnotationClick?: (annotation: Annotation, x: number, y: number) => void;
+  /** An embedded PDF link to another page (0-based). */
+  onNavigate?: (pageIdx: number) => void;
+  /** An embedded named action moving one page forward or back. */
+  onStep?: (dir: 1 | -1) => void;
 }) {
   const wrapRef = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const layerRef = useRef<HTMLDivElement>(null);
+  const annotationRef = useRef<HTMLDivElement>(null);
   /** Where this page's finished text layer's verdict goes. The footer's scan
       chip reads it — it lives outside the page on purpose, because a notice
       drawn over the paper covers the paper. */
@@ -156,6 +172,14 @@ export function PdfPageView({
       at. A zoom change refreshes the bitmap but leaves the layer alone. */
   const paintedRef = useRef("");
   const layeredRef = useRef("");
+  /** Embedded-link handlers, read through refs so an inline parent callback
+      never restarts the page's render effect. */
+  const onNavigateRef = useRef(onNavigate);
+  const onStepRef = useRef(onStep);
+  useEffect(() => {
+    onNavigateRef.current = onNavigate;
+    onStepRef.current = onStep;
+  }, [onNavigate, onStep]);
 
   useEffect(() => {
     const timer = setTimeout(() => {
@@ -175,9 +199,13 @@ export function PdfPageView({
     const pageSlot: TaskSlot = { task: null };
     const prefetchSlot: TaskSlot = { task: null };
     let textTask: { cancel: () => void } | null = null;
+    let annotationTask: { destroy: () => void } | null = null;
     let prefetchTimer: number | null = null;
 
     const deviceDpr = () => Math.min(window.devicePixelRatio || 1, MAX_DPR);
+    /** The page's own /Rotate plus the reader's offset, normalised to 0/90/180/270. */
+    const effectiveRotation = (page: PDFPageProxy) =>
+      ((((page.rotate ?? 0) + rotation) % 360) + 360) % 360;
 
     /** Everything this raster's pixels depend on, as one string. Built from
         the wrapper's measured box rather than the derived scale so it is
@@ -192,6 +220,7 @@ export function PdfPageView({
         boxHeight: wrap.clientHeight,
         zoom: zoomToRaster,
         dpr,
+        rotation,
         nightFg,
         nightBg,
         imageNight,
@@ -238,7 +267,8 @@ export function PdfPageView({
       dpr: number,
       slot: TaskSlot,
     ) => {
-      const unit = page.getViewport({ scale: 1 });
+      const rot = effectiveRotation(page);
+      const unit = page.getViewport({ scale: 1, rotation: rot });
       const { fitScale, rasterScale } = pageScales({
         unitWidth: unit.width,
         unitHeight: unit.height,
@@ -248,7 +278,7 @@ export function PdfPageView({
         zoom: zoomToRaster,
         dpr,
       });
-      const viewport = page.getViewport({ scale: rasterScale });
+      const viewport = page.getViewport({ scale: rasterScale, rotation: rot });
       // The raster lands in a detached canvas, so the page already on screen
       // survives the whole render — a turn never shows an empty box while
       // pdf.js works. (readest does the same: it builds the canvas off-DOM and
@@ -338,13 +368,15 @@ export function PdfPageView({
       // a turn — or a zoom, or a theme flip — keeps it on screen until the new
       // bitmap is ready; announcing a load would blank the page the reader is
       // looking at, which is the flash this exists to avoid.
-      const signature = `${pageNumber}|${fit}|${nightFg}|${nightBg}|${imageNight}`;
+      const signature = `${pageNumber}|${fit}|${rotation}|${nightFg}|${nightBg}|${imageNight}`;
       if (paintedRef.current === "") setState("loading");
       setTextReady(false);
       // Cleared until this render lands, so the attribute always describes the
       // page currently on screen rather than the one that just left.
       wrapRef.current?.removeAttribute("data-pdf-raster");
       textTask?.cancel();
+      annotationTask?.destroy();
+      annotationTask = null;
       // The reader has asked for a page. Anything still rasterising — the
       // speculative next page, or a render of the page they just left — must
       // neither share the main thread with it nor land on the canvas after it:
@@ -365,7 +397,8 @@ export function PdfPageView({
         if (wrap.clientWidth === 0) return;
         if (fit === "box" && wrap.clientHeight === 0) return;
 
-        const unit = page.getViewport({ scale: 1 });
+        const rot = effectiveRotation(page);
+        const unit = page.getViewport({ scale: 1, rotation: rot });
         // The bitmap spans the zoomed page, not the fitted one: the canvas is
         // displayed at `fitted × zoom`, so rasterising at `fitScale × zoom`
         // keeps one bitmap pixel per device pixel however far the reader zooms
@@ -415,7 +448,7 @@ export function PdfPageView({
         // through its CSS transform. Recorded only once it has rendered, so a
         // cancelled build is redone rather than left half-filled.
         const layer = layerRef.current;
-        const layerKey = `${pageNumber}|${fitScale}`;
+        const layerKey = `${pageNumber}|${fitScale}|${rot}`;
         if (layer && layeredRef.current !== layerKey) {
           layer.replaceChildren();
           // pdf.js v6 rewrites the layer box itself via setLayerDimensions:
@@ -428,7 +461,7 @@ export function PdfPageView({
           const textLayer = new TextLayer({
             textContentSource: page.streamTextContent(),
             container: layer,
-            viewport: page.getViewport({ scale: Math.max(fitScale, 0.01) }),
+            viewport: page.getViewport({ scale: Math.max(fitScale, 0.01), rotation: rot }),
           });
           textTask = textLayer;
           await textLayer.render();
@@ -439,6 +472,28 @@ export function PdfPageView({
           // page of ordinary text. The store's key is what keeps a verdict
           // from being read against a page the reader has turned to.
           report(bookId, pageNumber, (layer.textContent?.trim() ?? "") === "");
+        }
+        // Embedded links and author annotations live in pdf.js's own layer,
+        // aligned to the same display viewport as the text layer.
+        const annotationDiv = annotationRef.current;
+        if (annotationDiv && layeredRef.current === layerKey) {
+          annotationDiv.replaceChildren();
+          // pdf.js v6 sets the layer's own box via --total-scale-factor, same
+          // as the text layer; without it the calc collapses to 0×0.
+          annotationDiv.style.setProperty("--total-scale-factor", String(fitScale));
+          const built = await renderPdfAnnotations({
+            doc,
+            page,
+            div: annotationDiv,
+            viewport: page.getViewport({ scale: Math.max(fitScale, 0.01), rotation: rot }),
+            linkService: createPdfLinkService({
+              doc,
+              onNavigate: (pageIdx) => onNavigateRef.current?.(pageIdx),
+              onStep: (dir) => onStepRef.current?.(dir),
+            }),
+          });
+          if (cancelled) built.destroy();
+          else annotationTask = built;
         }
         if (!cancelled) {
           setTextReady(true);
@@ -477,6 +532,7 @@ export function PdfPageView({
       observer.disconnect();
       pageSlot.task?.cancel();
       textTask?.cancel();
+      annotationTask?.destroy();
       if (prefetchTimer !== null) window.clearTimeout(prefetchTimer);
       prefetchSlot.task?.cancel();
       clearPageHighlights(pageNumber);
@@ -486,7 +542,7 @@ export function PdfPageView({
         washPainted.current = false;
       }
     };
-  }, [bookId, pageNumber, prefetchPage, fit, nightFg, nightBg, imageNight, report]);
+  }, [bookId, pageNumber, prefetchPage, fit, rotation, nightFg, nightBg, imageNight, report]);
 
   // Paint this page's saved annotations onto its text layer whenever either
   // side changes. `annotations` must arrive reference-stable (the parent
@@ -594,7 +650,8 @@ export function PdfPageView({
         <canvas
           ref={canvasRef}
           className={cn(
-            "border-hairline block rounded-lg border",
+            "border-hairline block border",
+            rounded ? "rounded-lg" : "rounded-none",
             animated && "transition-[width,height] duration-200 ease-out",
           )}
           style={shown ? { width: `${shown.w}px`, height: `${shown.h}px` } : undefined}
@@ -603,6 +660,21 @@ export function PdfPageView({
           data-pdf-layer=""
           ref={layerRef}
           className="pdf-text-layer absolute top-0 left-0"
+          style={
+            base
+              ? {
+                  width: `${base.w}px`,
+                  height: `${base.h}px`,
+                  transform: `scale(${zoom})`,
+                  transformOrigin: "0 0",
+                }
+              : undefined
+          }
+        />
+        <div
+          data-pdf-annotations=""
+          ref={annotationRef}
+          className="pdf-annotation-layer absolute top-0 left-0"
           style={
             base
               ? {
