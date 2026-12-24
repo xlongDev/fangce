@@ -87,6 +87,9 @@ async function openPdf(page: Page, layout: "单页显示" | "双页显示") {
 
   await page.getByRole("button", { name: "阅读设置" }).first().click();
   await page.getByRole("button", { name: layout, exact: true }).click();
+  // These turn/swipe tests assume the whole page fits the box; pin the basis
+  // so the default (适应宽度) cannot make a page overflow and turn into a pan.
+  await page.getByRole("button", { name: "适应页面", exact: true }).click();
   // PDF now ships with no page-turn animation. These tests exercise the
   // animation machinery, so pick an animation explicitly instead of relying
   // on the old default; a later setTransition() still overrides this.
@@ -187,15 +190,16 @@ test("a single-page turn is served from the prefetched raster", async ({ page })
 test("a double-page turn warms both halves of the spread", async ({ page }) => {
   await openPdf(page, "双页显示");
 
-  // A spread is two page views, and a turn advances the pair: [1,2] → [3,4].
-  await expect(page.locator("[data-pdf-page]")).toHaveCount(2);
+  // The cover stands alone; the first turn opens the spread [2,3] and warms
+  // both halves of it.
+  await expect(page.locator("[data-pdf-page]")).toHaveCount(1);
   await letPrefetchSettle(page);
 
   await page.keyboard.press("ArrowRight");
-  await expect(pageView(page, 3)).toHaveAttribute("data-pdf-raster", /^(cached|rendered)$/, {
+  await expect(pageView(page, 2)).toHaveAttribute("data-pdf-raster", /^(cached|rendered)$/, {
     timeout: 10_000,
   });
-  await expect(pageView(page, 4)).toHaveAttribute("data-pdf-raster", /^(cached|rendered)$/, {
+  await expect(pageView(page, 3)).toHaveAttribute("data-pdf-raster", /^(cached|rendered)$/, {
     timeout: 10_000,
   });
 });
@@ -414,6 +418,15 @@ test("a spread's curl/fold scales its duration to the sheet's travel", async ({ 
     await openPdf(page, layout);
     await setTransition(page, "仿真翻页");
     await letPrefetchSettle(page);
+    // In double-page mode skip past the lone cover so the measured turn is a
+    // whole-spread one ([2,3] → [4,5]), not the cover's single-page step.
+    if (layout === "双页显示") {
+      await page.keyboard.press("ArrowRight");
+      await expect(pageView(page, 3)).toHaveAttribute("data-pdf-raster", /^(cached|rendered)$/, {
+        timeout: 10_000,
+      });
+      await letPrefetchSettle(page);
+    }
     await watchTurns(page);
     const book = await bookBox(page);
     const pitch = await page.evaluate(() => {
@@ -518,6 +531,12 @@ test("a spread turns the whole sheet, with both live pages travelling", async ({
   await page.getByRole("button", { name: "折叠侧边栏" }).first().click();
   await page.waitForTimeout(400);
   await letPrefetchSettle(page);
+  // Move past the lone cover onto [2,3] before measuring a whole-spread turn.
+  await page.keyboard.press("ArrowRight");
+  await expect(pageView(page, 3)).toHaveAttribute("data-pdf-raster", /^(cached|rendered)$/, {
+    timeout: 10_000,
+  });
+  await letPrefetchSettle(page);
   await watchTurns(page);
   const book = await bookBox(page);
   // One page's pitch is smaller than the book box. A whole-spread turn has to
@@ -532,10 +551,10 @@ test("a spread turns the whole sheet, with both live pages travelling", async ({
   expect(pitch).toBeGreaterThan(0);
 
   await page.keyboard.press("ArrowRight");
-  await expect(pageView(page, 3)).toHaveAttribute("data-pdf-raster", /^(cached|rendered)$/, {
+  await expect(pageView(page, 4)).toHaveAttribute("data-pdf-raster", /^(cached|rendered)$/, {
     timeout: 10_000,
   });
-  await expect(pageView(page, 4)).toHaveAttribute("data-pdf-raster", /^(cached|rendered)$/, {
+  await expect(pageView(page, 5)).toHaveAttribute("data-pdf-raster", /^(cached|rendered)$/, {
     timeout: 10_000,
   });
 
@@ -819,16 +838,16 @@ test("a turn past the last page is a no-op, not an animation over the same page"
   await letPrefetchSettle(page);
   await watchTurns(page);
 
-  // The fixture has four pages. Walk to the last one, waiting each raster in.
-  for (let i = 2; i <= 4; i += 1) {
+  // The fixture has six pages. Walk to the last one, waiting each raster in.
+  for (let i = 2; i <= 6; i += 1) {
     await page.keyboard.press("ArrowRight");
     await expect(pageView(page, i)).toHaveAttribute("data-pdf-raster", /^(cached|rendered)$/, {
       timeout: 10_000,
     });
   }
   const atEnd = await turnSeen(page);
-  expect(atEnd.count).toBe(3);
-  await expect(pageView(page, 4)).toBeVisible();
+  expect(atEnd.count).toBe(5);
+  await expect(pageView(page, 6)).toBeVisible();
 
   // More forward presses must not snapshot the page again. The chrome's next
   // button is already disabled here; keys and wheel have to agree with it.
@@ -836,9 +855,9 @@ test("a turn past the last page is a no-op, not an animation over the same page"
     await page.keyboard.press("ArrowRight");
     await page.waitForTimeout(100);
   }
-  expect((await turnSeen(page)).count).toBe(3);
+  expect((await turnSeen(page)).count).toBe(5);
   await expect(page.locator("[data-pdf-turn]")).toHaveCount(0);
-  await expect(pageView(page, 4)).toBeVisible();
+  await expect(pageView(page, 6)).toBeVisible();
 });
 
 test("a spread's last turn reveals the final page on its own, then stops", async ({ page }) => {
@@ -846,22 +865,29 @@ test("a spread's last turn reveals the final page on its own, then stops", async
   await letPrefetchSettle(page);
   await watchTurns(page);
 
-  // Four pages: [1,2] → [3,4] is the whole-spread turn.
+  // Six pages with a lone cover: [1] → [2,3] → [4,5] → [6].
   await page.keyboard.press("ArrowRight");
+  await expect(pageView(page, 2)).toHaveAttribute("data-pdf-raster", /^(cached|rendered)$/, {
+    timeout: 10_000,
+  });
   await expect(pageView(page, 3)).toHaveAttribute("data-pdf-raster", /^(cached|rendered)$/, {
     timeout: 10_000,
   });
+  await page.keyboard.press("ArrowRight");
   await expect(pageView(page, 4)).toHaveAttribute("data-pdf-raster", /^(cached|rendered)$/, {
     timeout: 10_000,
   });
-  expect((await turnSeen(page)).count).toBe(1);
+  await expect(pageView(page, 5)).toHaveAttribute("data-pdf-raster", /^(cached|rendered)$/, {
+    timeout: 10_000,
+  });
+  expect((await turnSeen(page)).count).toBe(2);
 
-  // The last spread still has one page the reader has not had on the left.
-  // Clamping to the final index shows it alone rather than refusing the turn.
+  // The final page has no partner: the last turn shows it alone rather than
+  // refusing the turn.
   await page.keyboard.press("ArrowRight");
-  await expect(pageView(page, 4)).toBeVisible();
+  await expect(pageView(page, 6)).toBeVisible();
   await expect(page.locator("[data-pdf-page]")).toHaveCount(1);
-  await expect.poll(async () => (await turnSeen(page)).turns.length).toBe(2);
+  await expect.poll(async () => (await turnSeen(page)).turns.length).toBe(3);
 
   // No index beyond that: keys must agree with the disabled next button and
   // must not snapshot the page the reader is already looking at.
@@ -869,9 +895,9 @@ test("a spread's last turn reveals the final page on its own, then stops", async
     await page.keyboard.press("ArrowRight");
     await page.waitForTimeout(100);
   }
-  expect((await turnSeen(page)).count).toBe(2);
+  expect((await turnSeen(page)).count).toBe(3);
   await expect(page.locator("[data-pdf-turn]")).toHaveCount(0);
-  await expect(pageView(page, 4)).toBeVisible();
+  await expect(pageView(page, 6)).toBeVisible();
 });
 
 test("覆盖 slides only the old sheet, with an edge shadow (readest Slide)", async ({ page }) => {

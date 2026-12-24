@@ -112,13 +112,15 @@ test.describe("正文加粗", () => {
     await expect.poll(() => proseWeight(page), { timeout: 10_000 }).toBe(before);
   });
 
-  test("PDF 上不给这个开关：文字是画出来的，没有字重可改", async ({ page }) => {
+  test("PDF 上不给这整组排版开关：文字是画出来的，没有字体、字号或字重可改", async ({ page }) => {
     await openReader(page, { query: "/?demo=1&pdf=1", title: /PDF 样书/ });
 
     await openSettings(page);
-    // The group the reader *can* see on a book, so the count below is about
-    // this one setting and not about the drawer having failed to open.
-    await expect(group(page, "书籍排版")).toBeVisible();
-    await expect(page.getByText("正文加粗", { exact: true })).toHaveCount(0);
+    // The group the reader *can* see on a PDF, so the counts below are about
+    // the typography gate rather than the drawer having failed to open.
+    await expect(group(page, "页边距")).toBeVisible();
+    for (const label of ["字体", "字号", "正文加粗", "书籍排版", "行间距", "段间距", "段首缩进"]) {
+      await expect(page.getByText(label, { exact: true }), label).toHaveCount(0);
+    }
   });
 });

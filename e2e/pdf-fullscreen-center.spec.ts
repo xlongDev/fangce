@@ -6,10 +6,11 @@ import { expect, test, type Page } from "@playwright/test";
  * centred only horizontally, so all of that slack landed under the pages —
  * the reader saw a top-flush sheet and a bare strip at the bottom.
  *
- * The fixture is two landscape pages (420×300), which guarantees width is the
- * limiting axis in a fullscreen spread. Assertions relate the two gaps instead
- * of pinning a pixel height: the contract is that the page is centred, not
- * that a given CI screen has a particular amount of spare room.
+ * The fixture has three landscape pages (420×300): a lone cover followed by a
+ * two-page spread, which guarantees width is the limiting axis in a fullscreen
+ * spread. Assertions relate the two gaps instead of pinning a pixel height: the
+ * contract is that the page is centred, not that a given CI screen has a
+ * particular amount of spare room.
  */
 
 async function openLandscape(page: Page) {
@@ -29,7 +30,9 @@ async function openLandscape(page: Page) {
   await page.getByRole("button", { name: "双页显示", exact: true }).click();
   await page.keyboard.press("Escape");
 
-  for (const n of [1, 2]) {
+  // The cover stands alone; one turn opens the two-page spread [2,3].
+  await page.keyboard.press("ArrowRight");
+  for (const n of [2, 3]) {
     await expect(page.locator(`[data-pdf-page="${n}"]`)).toHaveAttribute(
       "data-pdf-raster",
       /^(cached|rendered)$/,
@@ -56,7 +59,7 @@ test("a fullscreen spread centres its letterboxing on both axes", async ({ page 
   await page.getByRole("button", { name: "全屏阅读" }).first().click();
   await expect(page.getByRole("button", { name: "退出全屏" }).first()).toBeVisible();
 
-  for (const n of [1, 2]) {
+  for (const n of [2, 3]) {
     await expect(page.locator(`[data-pdf-page="${n}"]`)).toHaveAttribute(
       "data-pdf-raster",
       /^(cached|rendered)$/,

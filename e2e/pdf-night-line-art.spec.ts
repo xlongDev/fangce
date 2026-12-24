@@ -56,6 +56,18 @@ test("a white-paper line drawing follows the night axis while a greyscale photo 
     /^(cached|rendered)$/,
     { timeout: 15_000 },
   );
+  // The sample points below are fractions of the fitted-to-box page; pin the
+  // basis so a change to the default zoom basis cannot move them.
+  await page.getByRole("button", { name: "阅读设置" }).first().click();
+  await page.getByRole("button", { name: "适应页面", exact: true }).click();
+  await page.keyboard.press("Escape");
+  await expect
+    .poll(
+      () =>
+        page.locator('[data-pdf-page="1"] canvas').evaluate((c) => c.getBoundingClientRect().width),
+      { timeout: 15_000 },
+    )
+    .toBeLessThan(600);
 
   // Day sanity: the drawing has a white paper border and dark strokes; the
   // photo is mid-grey with no white border.
