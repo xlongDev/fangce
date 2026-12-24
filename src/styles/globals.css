@@ -88,6 +88,17 @@
   --search-hit-rgb: 249 171 58;
 }
 
+/* Switching the app theme changes tokens on every control at once. Colour
+   transitions on hundreds of them turn one style recalc into ~300ms of
+   per-frame recalcs (measured at 4x CPU throttle on the settings page).
+   Paint the new theme in one frame; keep transform glides (the switcher thumb,
+   the nav indicator) on the compositor. Set by themeMode.ts for one frame. */
+html[data-theme-switching] *,
+html[data-theme-switching] *::before,
+html[data-theme-switching] *::after {
+  transition-property: transform !important;
+}
+
 :root,
 [data-theme="dark"] {
   --app-bg: #090b10;
