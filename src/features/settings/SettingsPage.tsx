@@ -547,17 +547,26 @@ export function SettingsPage() {
           const distance = Math.abs(top - from);
           const duration = Math.min(560, Math.max(240, 220 + distance * 0.06));
           const started = performance.now();
+          const reachable = reachableTop(root, top);
+          let last = started;
           const step = (now: number) => {
             const p = Math.min(1, (now - started) / duration);
-            const desired = from + (top - from) * easeInOut(p);
+            const desired = from + (reachable - from) * easeInOut(p);
+            const gap = now - last;
+            last = now;
+            // A fixed 240px/frame cap stretches a 4,500px jump over 20+ frames
+            // when WebKit drops below ~10fps (CI: ~1s/frame = 30s of continuous
+            // scroll, where no control ever settles). Fast frames keep the cap
+            // that bounds each painted band; slow frames land at the target.
             const delta = desired - root.scrollTop;
-            const maxStep = 240;
             root.scrollTop =
-              Math.abs(delta) <= maxStep ? desired : root.scrollTop + Math.sign(delta) * maxStep;
-            if (p < 1 || Math.abs(top - root.scrollTop) >= 1) {
+              gap > 100 || Math.abs(delta) <= 240
+                ? desired
+                : root.scrollTop + Math.sign(delta) * 240;
+            if (p < 1 || Math.abs(reachable - root.scrollTop) >= 1) {
               scrollAnim.current = requestAnimationFrame(step);
             } else {
-              root.scrollTop = top;
+              root.scrollTop = reachable;
               scrollAnim.current = undefined;
             }
           };
