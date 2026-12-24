@@ -25,7 +25,7 @@ Three trade-offs that run through the whole project:
 ## Contents
 
 - [Features](#features) · [Supported formats](#supported-formats) · [Tech stack](#tech-stack)
-- [Quick start](#quick-start) · [Scripts](#scripts) · [Quality gates](#quality-gates) · [Release and deployment](#release-and-deployment)
+- [Install](#install) · [Quick start](#quick-start) · [Scripts](#scripts) · [Quality gates](#quality-gates) · [Release and deployment](#release-and-deployment)
 - [Project structure](#project-structure) · [Documentation](#documentation) · [License](#license)
 
 ---
@@ -134,6 +134,32 @@ EPUB, the four Kindle containers (MOBI / AZW / AZW3 / PRC) and Markdown (via `ma
 
 ---
 
+## Install
+
+Release builds come from [GitHub Releases](https://github.com/xlongDev/fangce/releases): a `.dmg` for macOS (Apple Silicon / Intel), an installer for Windows, and `.deb` / `.AppImage` for Linux.
+
+The macOS builds are **not signed with an Apple Developer ID or notarised**, and the Windows build is **not code-signed**, so the system warns the first time a downloaded build is opened. This is expected and does not affect functionality — the app is ad-hoc signed, which is all Apple Silicon needs once Gatekeeper lets it through.
+
+### macOS first launch
+
+Opening the app from a browser-downloaded DMG triggers Gatekeeper: _"cannot verify the developer"_ or _"is damaged and should be moved to the Trash"_ — the second message means the download carries a quarantine flag, not that the file is corrupt.
+
+- **macOS 15 (Sequoia) and later:** double-click the app once so the warning appears, then open **System Settings → Privacy & Security**, scroll down to **Security**, and click **Open Anyway**. Enter your password when asked.
+- **macOS 14 and earlier:** right-click (Control-click) the app in Finder, choose **Open**, then **Open** again in the dialog.
+- **Or from Terminal** (every macOS version):
+
+  ```bash
+  xattr -dr com.apple.quarantine "/Applications/方册.app"
+  ```
+
+This is needed once per install. In-app auto-updates replace the app without going through the browser, so later versions open normally.
+
+### Windows first launch
+
+SmartScreen shows _"Windows protected your PC"_ — click **More info → Run anyway**. Linux packages do not have this step.
+
+---
+
 ## Quick start
 
 ```bash
@@ -214,7 +240,7 @@ Rust-side hard constraints: the database has **one connection and one writer**, 
 ### Two secrets to back up before anything else
 
 - `TAURI_SIGNING_PRIVATE_KEY` (+ its password, empty if none) — the update signing key. **Lose it and already-installed versions can never receive updates**; you would have to rotate keys and ask users to reinstall manually.
-- **Platform code signing is not set up** (no Apple / Windows certificate). macOS artifacts are ad-hoc signed, so first-time openers must bypass Gatekeeper once (right-click "Open", or `xattr -dr com.apple.quarantine`), and Windows shows SmartScreen's "unknown publisher". Neither blocks functionality.
+- **Platform code signing is not set up** (no Apple / Windows certificate). macOS artifacts are ad-hoc signed and Windows ones are unsigned, so first-time openers bypass Gatekeeper / SmartScreen once — see [Install](#install) for the exact macOS 15, macOS 14 and Terminal steps. Neither blocks functionality.
 
 ---
 

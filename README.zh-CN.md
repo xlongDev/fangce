@@ -25,7 +25,7 @@
 ## 目录
 
 - [能力](#能力) · [支持的格式](#支持的格式) · [技术栈](#技术栈)
-- [快速开始](#快速开始) · [常用脚本](#常用脚本) · [质量门禁](#质量门禁) · [发布与部署](#发布与部署)
+- [安装](#安装) · [快速开始](#快速开始) · [常用脚本](#常用脚本) · [质量门禁](#质量门禁) · [发布与部署](#发布与部署)
 - [目录结构](#目录结构) · [文档](#文档) · [许可](#许可)
 
 ---
@@ -134,6 +134,32 @@ EPUB、四种 Kindle 容器（MOBI / AZW / AZW3 / PRC）与 Markdown（经 `mark
 
 ---
 
+## 安装
+
+发布版本从 [GitHub Releases](https://github.com/xlongDev/fangce/releases) 下载：macOS 是 `.dmg`（Apple Silicon / Intel 各一份），Windows 是安装程序，Linux 是 `.deb` / `.AppImage`。
+
+macOS 包**没有 Apple Developer ID 签名和公证**，Windows 包**没有代码签名**，所以第一次打开从浏览器下载的包时系统会拦一下。这是预期行为，不影响功能——应用本身是 ad-hoc 签名，Gatekeeper 放行后 Apple Silicon 就能正常运行。
+
+### macOS 首次打开
+
+从浏览器下载的 DMG 打开应用时，Gatekeeper 会提示「无法验证开发者」，或者「已损坏，应移到废纸篓」——后者只是下载隔离标记，不是文件真的坏了。
+
+- **macOS 15（Sequoia）及更高版本**：先双击一次应用让提示出现，然后打开 **系统设置 → 隐私与安全性**，滚到「安全性」一栏，点 **仍要打开**，按提示输入密码。
+- **macOS 14 及更早版本**：在访达里右键（Control 点按）应用 → **打开**，在弹窗里再点一次 **打开**。
+- **或者在终端执行**（所有 macOS 版本通用）：
+
+  ```bash
+  xattr -dr com.apple.quarantine "/Applications/方册.app"
+  ```
+
+每个安装只需要做一次。应用内的自动更新不经过浏览器，后续版本直接正常打开。
+
+### Windows 首次打开
+
+SmartScreen 提示「Windows 已保护你的电脑」时点 **更多信息 → 仍要运行**。Linux 安装包没有这一步。
+
+---
+
 ## 快速开始
 
 ```bash
@@ -214,7 +240,7 @@ Rust 侧硬约束：数据库是**单连接单写者**，所以解析、哈希�
 ### 两个必须先备份的机密
 
 - `TAURI_SIGNING_PRIVATE_KEY`（+ 密码，留空即空）——更新签名的私钥。**丢了它，已经装出去的版本再也收不到更新**，只能换密钥并让用户手动重装。
-- **平台代码签名尚未做**（没有 Apple / Windows 证书）。产物在 macOS 上是 ad-hoc 签名，代价只是他人首次打开要绕过一次 Gatekeeper（右键「打开」，或 `xattr -dr com.apple.quarantine`），Windows 侧是 SmartScreen 的「未知发布者」。它不阻塞功能。
+- **平台代码签名尚未做**（没有 Apple / Windows 证书）。macOS 产物是 ad-hoc 签名，Windows 未签名，他人首次打开要绕过一次 Gatekeeper / SmartScreen——macOS 15、macOS 14 与终端的具体步骤见[安装](#安装)。它不阻塞功能。
 
 ---
 
