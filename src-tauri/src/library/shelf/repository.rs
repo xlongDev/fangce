@@ -83,6 +83,11 @@ pub struct BookSummary {
     pub rating_source: Option<String>,
     /// The Douban page this record was linked from, when there is one.
     pub douban_url: Option<String>,
+    /// Read from the user's own file rather than a copy inside the library.
+    pub external: bool,
+    /// Whether the recorded file still exists. Only meaningful when `external`:
+    /// the shelf flags `external && !source_exists` as a broken link.
+    pub source_exists: bool,
     pub authors: Vec<String>,
     pub tags: Vec<String>,
 }
@@ -209,6 +214,11 @@ pub struct BookQuery {
     /// `Some(true)` = only books with a cover, `Some(false)` = only without.
     #[serde(default)]
     pub has_cover: Option<bool>,
+    /// `Some(true)` = only in-place books, `Some(false)` = only copies inside
+    /// the library directory. The external marker is authoritative: a path
+    /// prefix cannot survive a relink or a moved library directory.
+    #[serde(default)]
+    pub external: Option<bool>,
     /// Only books that carry no label. A narrowing like `search`, not a facet
     /// dimension: it rides along with every count the panel prints, so picking
     /// 无标签 leaves each chip showing what is actually left under it.
@@ -251,6 +261,7 @@ enum Dimension {
     Publisher,
     Status,
     Cover,
+    Source,
 }
 
 /// One value of a facet, and how many books the current query would leave if
@@ -275,6 +286,8 @@ pub struct LibraryFacets {
     pub status: Vec<Facet>,
     /// `has` / `none`.
     pub covers: Vec<Facet>,
+    /// `external` / `copied`.
+    pub sources: Vec<Facet>,
     /// How many books the panel would leave if 无标签 were picked. Counted with
     /// that one narrowing cleared, like every other chip in the panel.
     pub untagged_count: i64,
@@ -454,7 +467,8 @@ pub fn cover_path(conn: &Connection, id: &str) -> AppResult<Option<PathBuf>> {
 const SELECT_COLUMNS: &str = "b.id, b.title, b.subtitle, b.description, b.language, b.publisher, \
      b.format, b.file_size, b.cover_path, b.added_at, b.updated_at, b.last_read_at, b.progress, \
      b.location, b.favorite, b.favorite_at, b.isbn, b.published_year, b.rating, b.rating_count, \
-     b.rating_source, b.douban_url";
+     b.rating_source, b.douban_url, b.file_path, \
+     EXISTS (SELECT 1 FROM external_books e WHERE e.book_id = b.id) AS external";
 
 /// SQL conditions and their bound parameters for one shelf query.
 ///
@@ -530,6 +544,14 @@ fn conditions(query: &BookQuery, skip: Option<Dimension>) -> (Vec<String>, Vec<V
         match query.has_cover {
             Some(true) => conditions.push("b.cover_path IS NOT NULL".to_string()),
             Some(false) => conditions.push("b.cover_path IS NULL".to_string()),
+            None => {}
+        }
+    }
+    if keep(Dimension::Source) {
+        let exists = "EXISTS (SELECT 1 FROM external_books e WHERE e.book_id = b.id)";
+        match query.external {
+            Some(true) => conditions.push(exists.to_string()),
+            Some(false) => conditions.push(format!("NOT {exists}")),
             None => {}
         }
     }
@@ -673,6 +695,7 @@ pub fn facets(conn: &Connection, query: &BookQuery) -> AppResult<LibraryFacets> 
         publishers: facet_counts(conn, query, Dimension::Publisher, "b.publisher")?,
         status: status_counts(conn, query)?,
         covers: cover_counts(conn, query)?,
+        sources: source_counts(conn, query)?,
         untagged_count: untagged_count(conn, query)?,
     })
 }
@@ -747,6 +770,25 @@ fn cover_counts(conn: &Connection, query: &BookQuery) -> AppResult<Vec<Facet>> {
     ])
 }
 
+fn source_counts(conn: &Connection, query: &BookQuery) -> AppResult<Vec<Facet>> {
+    let (conditions, binds) = conditions(query, Some(Dimension::Source));
+    let sql = format!(
+        "SELECT COALESCE(SUM(EXISTS (SELECT 1 FROM external_books e WHERE e.book_id = b.id)), 0), \
+                COALESCE(SUM(NOT EXISTS (SELECT 1 FROM external_books e WHERE e.book_id = b.id)), 0) \
+           FROM {} b {}",
+        relation(query),
+        where_clause(&conditions)
+    );
+    let (external, copied) =
+        conn.query_row(&sql, rusqlite::params_from_iter(binds.iter()), |row| {
+            Ok((row.get::<_, i64>(0)?, row.get::<_, i64>(1)?))
+        })?;
+    Ok(vec![
+        Facet { value: "external".to_string(), count: external },
+        Facet { value: "copied".to_string(), count: copied },
+    ])
+}
+
 /// Count of untagged books under the *other* filters — the number beside the
 /// 无标签 chip. The one narrowing is cleared first, so a chip already on does
 /// not report its own result as if it were the whole shelf; see [`facets`].
@@ -779,6 +821,11 @@ pub fn get(conn: &Connection, id: &str) -> AppResult<Option<BookSummary>> {
 /// attach them afterwards with one grouped query.
 fn summary_from_row(row: &rusqlite::Row<'_>) -> AppResult<BookSummary> {
     let id: String = row.get("id")?;
+    let external: bool = row.get("external")?;
+    // Only in-place books can be broken by a moved or deleted file; a copied
+    // book's path is ours, and checking it for every row would stat the whole
+    // shelf on every list query.
+    let source_exists = external && Path::new(&row.get::<_, String>("file_path")?).is_file();
     let has_cover = row.get::<_, Option<String>>("cover_path")?.is_some();
     // The version travels with the URL so a replaced picture is not served
     // from the webview's cache under an unchanged path — see `cover_url`.
@@ -807,6 +854,8 @@ fn summary_from_row(row: &rusqlite::Row<'_>) -> AppResult<BookSummary> {
         rating_count: row.get("rating_count")?,
         rating_source: row.get("rating_source")?,
         douban_url: row.get("douban_url")?,
+        external,
+        source_exists,
         authors: Vec::new(),
         tags: Vec::new(),
     })
@@ -1558,6 +1607,62 @@ mod tests {
         let identity = source_identity(&conn, "b1").expect("identity");
         assert_eq!(identity.content_hash, "h1");
         assert!(identity.external);
+    }
+
+    #[test]
+    fn source_filters_and_facets_split_in_place_from_copied_books() {
+        let conn = seed();
+        add(&conn, "b1", "反抗者", &[], "h1");
+        add(&conn, "b2", "局外人", &[], "h2");
+        conn.execute("INSERT INTO external_books (book_id) VALUES (?1)", params!["b1"])
+            .expect("mark external");
+
+        let in_place = list(&conn, &BookQuery { external: Some(true), ..Default::default() })
+            .expect("list external");
+        assert_eq!(in_place.iter().map(|b| b.id.as_str()).collect::<Vec<_>>(), vec!["b1"]);
+
+        let copied = list(&conn, &BookQuery { external: Some(false), ..Default::default() })
+            .expect("list copied");
+        assert_eq!(copied.iter().map(|b| b.id.as_str()).collect::<Vec<_>>(), vec!["b2"]);
+
+        let all = facets(&conn, &BookQuery::default()).expect("facets");
+        assert_eq!(
+            all.sources,
+            vec![
+                Facet { value: "external".into(), count: 1 },
+                Facet { value: "copied".into(), count: 1 },
+            ]
+        );
+        // The chip's count ignores its own dimension, like every other facet.
+        let narrowed = facets(&conn, &BookQuery { external: Some(true), ..Default::default() })
+            .expect("facets");
+        assert_eq!(narrowed.sources, all.sources);
+    }
+
+    #[test]
+    fn list_reports_whether_an_in_place_file_is_still_there() {
+        let dir = crate::document::fixture::temp_dir("source-exists");
+        let conn = seed();
+        add(&conn, "b1", "反抗者", &[], "h1");
+        add(&conn, "b2", "局外人", &[], "h2");
+        let present = dir.join("present.epub");
+        std::fs::write(&present, b"here").expect("present");
+        conn.execute(
+            "UPDATE books SET file_path = ?1 WHERE id = 'b1'",
+            [present.to_string_lossy().as_ref()],
+        )
+        .expect("path");
+        conn.execute("INSERT INTO external_books (book_id) VALUES (?1)", params!["b1"])
+            .expect("mark b1");
+        conn.execute("INSERT INTO external_books (book_id) VALUES (?1)", params!["b2"])
+            .expect("mark b2");
+
+        let rows = list(&conn, &BookQuery::default()).expect("list");
+        let b1 = rows.iter().find(|b| b.id == "b1").expect("b1");
+        let b2 = rows.iter().find(|b| b.id == "b2").expect("b2");
+        assert!(b1.external && b1.source_exists, "原文件还在");
+        assert!(b2.external && !b2.source_exists, "原文件已缺失");
+        std::fs::remove_dir_all(&dir).ok();
     }
 
     #[test]

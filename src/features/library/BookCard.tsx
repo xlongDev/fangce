@@ -3,6 +3,7 @@ import { AnimatePresence, motion, useAnimationControls } from "motion/react";
 import {
   BookOpen,
   Check,
+  Crosshair,
   DownloadSimple,
   Export,
   PaperPlaneTilt,
@@ -56,6 +57,8 @@ interface BookCardProps {
   onExportFile: (book: BookSummary) => void;
   onEditTags: (book: BookSummary) => void;
   onEditMeta: (book: BookSummary) => void;
+  /** Desktop only: relink an in-place book whose original file has gone. */
+  onRelink?: (book: BookSummary) => void;
   /** Single-author cards only: filter the shelf by that name. Multi-author
    *  lines stay inert — clicking one would have to guess which name was meant. */
   onSearchAuthor?: (name: string) => void;
@@ -107,6 +110,7 @@ export function BookCard({
   onExportFile,
   onEditTags,
   onEditMeta,
+  onRelink,
   onSearchAuthor,
   onSearchTag,
   selecting = false,
@@ -116,6 +120,7 @@ export function BookCard({
 }: BookCardProps) {
   const names = authorNames(book);
   const authors = authorLine(book);
+  const missingSource = book.external && !book.sourceExists;
   /** Which author the line stands for when there is only one. */
   const soloAuthor = names.length === 1 ? names[0] : null;
   /** Same for labels: one label has no choice to offer, however long it is. */
@@ -140,6 +145,7 @@ export function BookCard({
   // separate subtitle line, so its title keeps only the main part.
   const paintedTitle = variant === "list" ? displayTitle(book.title) : book.title;
   const canSend = isDesktopRuntime && book.format === "epub" && !!onSendToKindle;
+  const canRelink = missingSource && isDesktopRuntime && !!onRelink;
   const canSearchAuthor = !!onSearchAuthor && !selecting && names.length > 0;
   const canSearchTag = !!onSearchTag && !selecting && book.tags.length > 0;
   // The list can afford one target per name; the whole line must not light up
@@ -389,6 +395,19 @@ export function BookCard({
               "group-hover:delay-200 motion-reduce:hidden",
             )}
           />
+          {/* Only a broken in-place link is flagged, in the upper-right corner.
+              It yields to the top hover toolbar so the two never overlap.
+              A healthy in-place book is a storage choice, not an anomaly: use
+              the shelf's 导入方式 filter to find those without cluttering covers. */}
+          {missingSource && (
+            <span
+              data-missing-source
+              title="原文件已缺失，请重新定位或重新导入"
+              className="text-danger absolute top-2 right-2 grid size-[18px] place-items-center rounded-full bg-black/45 backdrop-blur-[2px] group-focus-within:opacity-0 group-hover:opacity-0"
+            >
+              <WarningCircle size={11} weight="bold" />
+            </span>
+          )}
           {(book.progress ?? 0) > 0 && (
             <span className="absolute right-0 bottom-0 left-0 block h-1 bg-black/30">
               <span
@@ -525,11 +544,11 @@ export function BookCard({
         <div
           data-book-actions
           className={cn(
-            // Five cells across the cover's own width, six when this EPUB
-            // also offers Send to Kindle: the cells shrink with the cover, so
-            // the actions fit a tile at any breakpoint instead of riding out
-            // past the cover's edge (what a fixed-width pill did on the
-            // 6-column shelf).
+            // Five cells across the cover's own width, plus one for Send to
+            // Kindle and one for a broken in-place link: the cells shrink with
+            // the cover, so the actions fit a tile at any breakpoint instead
+            // of riding out past the cover's edge (what a fixed-width pill did
+            // on the 6-column shelf).
             //
             // The grid tiles slide the row in under the lift; a list row is too
             // shallow for that — its own centering uses `translate-y`, which
@@ -537,7 +556,11 @@ export function BookCard({
             variant === "grid"
               ? cn(
                   "absolute inset-x-1.5 top-1.5 grid place-items-center gap-0.5",
-                  canSend ? "grid-cols-6" : "grid-cols-5",
+                  canSend && canRelink
+                    ? "grid-cols-7"
+                    : canSend || canRelink
+                      ? "grid-cols-6"
+                      : "grid-cols-5",
                 )
               : // Its own cell at the row's right edge, not an overlay: the
                 // format/size line ends there too, and an absolutely placed
@@ -602,6 +625,18 @@ export function BookCard({
           >
             <PencilSimple size={13} />
           </GlassIconButton>
+          {canRelink && (
+            <GlassIconButton
+              label="重新定位原文件"
+              onClick={(event) => {
+                event.stopPropagation();
+                onRelink(book);
+              }}
+              className={cn(coverAction, "hover:bg-danger/70")}
+            >
+              <Crosshair size={13} weight="bold" />
+            </GlassIconButton>
+          )}
           {/* One slot, one export button. The desktop dialog holds all four
               shapes — original file, pack, encrypted pack and catalogue CSV —
               so the card does not need a menu in front of another panel. The

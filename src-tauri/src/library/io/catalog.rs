@@ -429,6 +429,8 @@ mod tests {
             rating_count: None,
             rating_source: None,
             douban_url: None,
+            external: false,
+            source_exists: false,
             authors: vec![],
             tags: vec![],
         }

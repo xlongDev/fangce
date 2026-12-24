@@ -26,6 +26,9 @@ function book(id: string, title: string, authors: string[] = [], tags: string[] 
     ratingCount: null,
     ratingSource: null,
     doubanUrl: null,
+    favoriteAt: null,
+    external: false,
+    sourceExists: true,
     authors,
     tags,
   };

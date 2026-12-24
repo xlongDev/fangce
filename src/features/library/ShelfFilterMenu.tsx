@@ -38,6 +38,11 @@ const COVER_LABELS: Record<"has" | "none", string> = {
   none: "无封面",
 };
 
+const SOURCE_LABELS: Record<"external" | "copied", string> = {
+  external: "原地读",
+  copied: "复制进书库",
+};
+
 /** How many publisher chips the closed section shows. Eight is about two
  *  wrapped rows in this panel — enough to read at a glance, short enough that
  *  the sections below it stay in the same scroll view. */
@@ -227,6 +232,25 @@ export function ShelfFilterMenu({
               }
             >
               {COVER_LABELS[value]}
+            </OptionChip>
+          ))}
+        </Section>
+
+        <Section title="导入方式">
+          {(["external", "copied"] as const).map((value) => (
+            <OptionChip
+              key={value}
+              on={filters.external === (value === "external")}
+              count={countOf(facets?.sources, value)}
+              onClick={() =>
+                onChange({
+                  ...filters,
+                  external:
+                    filters.external === (value === "external") ? null : value === "external",
+                })
+              }
+            >
+              {SOURCE_LABELS[value]}
             </OptionChip>
           ))}
         </Section>

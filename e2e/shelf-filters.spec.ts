@@ -37,6 +37,11 @@ test("the filter panel counts, toggles and clears", async ({ page }) => {
   // an empty heading would read as a broken panel.
   await expect(panel.getByText("出版社")).toHaveCount(0);
 
+  // Two demo samples are in place (one with a gone file); the rest live inside
+  // the library. Both sources are countable and the in-place chip is selectable.
+  await expect(panel.getByRole("menuitemcheckbox", { name: /原地读/ })).toContainText("2");
+  await expect(panel.getByRole("menuitemcheckbox", { name: /复制进书库/ })).toContainText("22");
+
   await txt.click();
   await expect(txt).toHaveAttribute("aria-checked", "true");
   // The panel survives the pick: narrowing is a sequence, not a single choice.
@@ -49,6 +54,27 @@ test("the filter panel counts, toggles and clears", async ({ page }) => {
 
   await page.keyboard.press("Escape");
   await expect(panel).toBeHidden();
+});
+
+test("a missing in-place file flags itself on the shelf", async ({ page }) => {
+  await page.goto(SHELF);
+  const covers = page.locator("[data-book-cover]");
+  const badge = covers.nth(0).locator("[data-missing-source]");
+  await expect(badge).toBeVisible();
+  // An intact in-place book and a copied one stay quiet: only the anomaly is
+  // flagged on the cover, the source itself is a filter dimension.
+  await expect(covers.nth(1).locator("[data-missing-source]")).toHaveCount(0);
+  await expect(covers.nth(2).locator("[data-missing-source]")).toHaveCount(0);
+
+  // Upper-right, yielding to the hover toolbar on hover.
+  const cover = (await covers.nth(0).boundingBox())!;
+  const mark = (await badge.boundingBox())!;
+  expect(mark.x).toBeGreaterThan(cover.x + cover.width / 2);
+  expect(mark.y).toBeLessThan(cover.y + cover.height / 2);
+  await covers.nth(0).hover();
+  await expect(badge).toHaveCSS("opacity", "0");
+  // The relink action itself needs the Tauri file dialog, so it is desktop
+  // only — BookCard.test.tsx covers the button and its click.
 });
 
 /**

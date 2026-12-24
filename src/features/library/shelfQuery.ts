@@ -25,6 +25,8 @@ export interface ShelfFilters {
   status: ReadingStatus;
   /** `null` = don't care; `true` / `false` = has / has not. */
   hasCover: boolean | null;
+  /** `null` = don't care; `true` / `false` = in place / copied into library. */
+  external: boolean | null;
   /** Only books with no label at all. */
   untagged: boolean;
 }
@@ -35,6 +37,7 @@ export const NO_FILTERS: ShelfFilters = {
   publishers: [],
   status: "any",
   hasCover: null,
+  external: null,
   untagged: false,
 };
 
@@ -46,6 +49,7 @@ export function activeFilterCount(filters: ShelfFilters): number {
     (filters.publishers.length > 0 ? 1 : 0) +
     (filters.status !== "any" ? 1 : 0) +
     (filters.hasCover !== null ? 1 : 0) +
+    (filters.external !== null ? 1 : 0) +
     (filters.untagged ? 1 : 0)
   );
 }
@@ -80,6 +84,7 @@ export function shelfScopeLabel(
   if (filters.publishers.length > 0) parts.push(`出版社 ${filters.publishers.join(" / ")}`);
   if (filters.status !== "any") parts.push(STATUS_LABELS[filters.status]);
   if (filters.hasCover !== null) parts.push(filters.hasCover ? "有封面" : "无封面");
+  if (filters.external !== null) parts.push(filters.external ? "原地读" : "复制进书库");
   return parts.length > 0 ? `当前范围：${parts.join(" · ")}` : null;
 }
 
@@ -141,6 +146,7 @@ export function buildBookQuery(
     publishers: filters.publishers.length > 0 ? filters.publishers : undefined,
     status: filters.status === "any" ? undefined : filters.status,
     hasCover: filters.hasCover ?? undefined,
+    external: filters.external ?? undefined,
     // Absent when off, so an untouched panel still sends the old request.
     untagged: filters.untagged || undefined,
     trash: trash ? true : undefined,

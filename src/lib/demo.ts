@@ -236,6 +236,11 @@ const shelf: BookSummary[] = Array.from({ length: COUNT }, (_, index) => ({
   ratingCount: null,
   ratingSource: null,
   doubanUrl: null,
+  favoriteAt: null,
+  // Two sample in-place books: one with a gone file (broken-link badge) and
+  // one intact (原地读 badge), so both source states are visible in the demo.
+  external: index < 2,
+  sourceExists: index !== 0,
   authors: AUTHORS[index % AUTHORS.length]!,
   tags: tagsEnabled() ? tagsOf(index) : index === 1 ? ["小说", "悬疑"] : [],
 })) as unknown as BookSummary[];
@@ -466,6 +471,10 @@ export const demoFacets: LibraryFacets = (() => {
     covers: [
       { value: "has", count: demoBooks.filter((book) => book.coverUrl).length },
       { value: "none", count: demoBooks.filter((book) => !book.coverUrl).length },
+    ],
+    sources: [
+      { value: "external", count: demoBooks.filter((book) => book.external).length },
+      { value: "copied", count: demoBooks.filter((book) => !book.external).length },
     ],
     untaggedCount: demoBooks.filter((book) => book.tags.length === 0).length,
   };

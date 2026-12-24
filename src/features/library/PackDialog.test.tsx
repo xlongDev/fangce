@@ -40,6 +40,9 @@ const baseBook: BookSummary = {
   ratingCount: null,
   ratingSource: null,
   doubanUrl: null,
+  favoriteAt: null,
+  external: false,
+  sourceExists: true,
   authors: ["张三"],
   tags: [],
 };

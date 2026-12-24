@@ -338,7 +338,7 @@ test("batch favourite is one icon toggle that adds before it removes", async ({ 
     const index = buttons.findIndex((button) => button.hasAttribute("data-batch-favorite"));
     return buttons[index - 1]?.textContent?.trim() ?? "";
   });
-  expect(beforeFavorite).toContain("生成导读");
+  expect(beforeFavorite).toContain("转为原地读");
 
   // demo-0 is already favourited; demo-2 is on the shelf, not under the
   // continue-reading card, so its button belongs to a selectable tile.
@@ -479,6 +479,8 @@ test("batch bar folds secondary actions before it outgrows the pane", async ({ p
   await expect(menu).toBeVisible();
   await expect(menu.getByRole("menuitem", { name: "打标签" })).toBeVisible();
   await expect(menu.getByRole("menuitem", { name: "补全信息" })).toBeVisible();
+  await expect(menu.getByRole("menuitem", { name: "复制进书库" })).toBeVisible();
+  await expect(menu.getByRole("menuitem", { name: "转为原地读" })).toBeVisible();
   // Escape would leave manage mode as well as close the menu (the global key
   // handler owns Escape). Toggle the trigger so the mode stays up for the
   // resize below.
@@ -490,6 +492,8 @@ test("batch bar folds secondary actions before it outgrows the pane", async ({ p
   await page.setViewportSize({ width: 1440, height: 800 });
   await expect(bar).toHaveAttribute("data-density", "full");
   await expect(bar.getByRole("button", { name: "打标签" })).toBeVisible();
+  await expect(bar.getByRole("button", { name: "复制进书库" })).toBeVisible();
+  await expect(bar.getByRole("button", { name: "转为原地读" })).toBeVisible();
   await expect(bar.getByRole("button", { name: "更多", exact: true })).toHaveCount(0);
 });
 

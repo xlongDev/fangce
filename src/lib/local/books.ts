@@ -121,6 +121,8 @@ async function importOne(file: File, seen: Set<string>): Promise<ImportOutcome> 
       location: null,
       favorite: false,
       favoriteAt: null,
+      external: false,
+      sourceExists: true,
       authors: parsed.authors,
       tags: [],
       toc: parsed.toc,
@@ -226,7 +228,7 @@ async function describePdf(id: string): Promise<void> {
 
 /** One dimension of the shelf query, so a facet can be counted with its own
  *  filter cleared. Mirrors `repository::Dimension` on the Rust side. */
-type Dimension = "format" | "language" | "publisher" | "status" | "cover";
+type Dimension = "format" | "language" | "publisher" | "status" | "cover" | "source";
 
 /** Which slice of its reading history a row is in. Same thresholds as Rust's
  *  `ReadingStatus`: finished at 99.9%, because the last page of a real book is
@@ -286,6 +288,8 @@ function matches(
   if (skip !== "cover" && query.hasCover != null) {
     if (covered?.has(book.id) !== query.hasCover) return false;
   }
+  // The browser store always keeps the file itself, so no book is in place.
+  if (skip !== "source" && query.external != null && query.external) return false;
   return true;
 }
 
@@ -355,6 +359,7 @@ export async function bookFacets(query: BookQuery): Promise<LibraryFacets> {
   // leave the reader no way back.
   const statusRows = rows.filter((book) => matches(book, query, "status", covered));
   const coverRows = rows.filter((book) => matches(book, query, "cover", covered));
+  const sourceRows = rows.filter((book) => matches(book, query, "source", covered));
   const untaggedRows = rows.filter((book) =>
     matches(book, { ...query, untagged: false }, undefined, covered),
   );
@@ -370,6 +375,10 @@ export async function bookFacets(query: BookQuery): Promise<LibraryFacets> {
     covers: [
       { value: "has", count: coverRows.filter((book) => covered.has(book.id)).length },
       { value: "none", count: coverRows.filter((book) => !covered.has(book.id)).length },
+    ],
+    sources: [
+      { value: "external", count: 0 },
+      { value: "copied", count: sourceRows.length },
     ],
     untaggedCount: untaggedRows.filter((book) => book.tags.length === 0).length,
   };

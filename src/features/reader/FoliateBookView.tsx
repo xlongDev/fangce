@@ -44,29 +44,7 @@ import { useReaderSettings } from "@/stores/reader";
 import { CapturedPageTurn } from "./capturedTurn";
 import { markLoneFigures } from "./loneFigure";
 import type { FoliateStyle } from "./foliateStyle";
-
-/**
- * The relink picker is loaded on demand: the reader's browser build must not
- * pull in the Tauri dialog plugin just so a desktop-only recovery action can
- * exist. The extension list still comes from the importer — one source of
- * truth for what counts as a book.
- */
-async function pickRelinkPath(): Promise<string | null> {
-  try {
-    const [{ open }, { BOOK_EXTENSIONS }] = await Promise.all([
-      import("@tauri-apps/plugin-dialog"),
-      import("@/features/library/importFiles"),
-    ]);
-    const picked = await open({
-      multiple: false,
-      title: "重新定位这本书的原文件",
-      filters: [{ name: "书籍文件", extensions: [...BOOK_EXTENSIONS] }],
-    });
-    return typeof picked === "string" ? picked : null;
-  } catch {
-    return null;
-  }
-}
+import { pickRelinkPath } from "@/features/library/relink";
 
 /**
  * Whether this sheet forces the vertical axis. 跟随书籍 (`auto`) injects no

@@ -288,7 +288,7 @@ pub fn book_source_status(state: State<'_, AppState>, id: String) -> AppResult<B
 /// than size or name: both are easy to keep while changing the content, and a
 /// wrong binding would silently make the shelf show one book and open another.
 fn verify_source_hash(path: &Path, expected: &str) -> AppResult<()> {
-    let actual = import::sha256_file(path)?;
+    let actual = import::sha256_file(path).map_err(|err| AppError::missing_source(path, err))?;
     if actual != expected {
         return Err(AppError::InvalidArgument("选中的文件和这本书不是同一份（内容已变化）".into()));
     }
@@ -321,6 +321,236 @@ pub async fn book_relink(state: State<'_, AppState>, id: String, path: String) -
     })
     .await
     .map_err(|err| AppError::Message(format!("重新定位书籍文件被中断：{err}")))?
+}
+
+#[derive(specta::Type, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CopyIntoLibraryOutcome {
+    pub copied: usize,
+    /// Books that were already inside the library — skipped, not an error.
+    pub skipped: usize,
+    /// In-place books whose original file is gone: the reader has to relink or
+    /// re-import them, which is different from a copy failure.
+    pub missing: Vec<String>,
+    pub failed: Vec<String>,
+}
+
+/// `book.copyIntoLibrary` — copies in-place books into the library directory
+/// and drops their external marker. The original file is never moved or
+/// deleted: the reader verifies and cleans it up themselves.
+#[tauri::command]
+#[specta::specta]
+pub async fn book_copy_into_library(
+    state: State<'_, AppState>,
+    ids: Vec<String>,
+) -> AppResult<CopyIntoLibraryOutcome> {
+    let library = state.library.clone();
+    let books_dir = state.layout.books_dir.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let mut outcome = CopyIntoLibraryOutcome {
+            copied: 0,
+            skipped: 0,
+            missing: Vec::new(),
+            failed: Vec::new(),
+        };
+        for id in ids {
+            match copy_into_library_one(&library, &books_dir, &id) {
+                Ok(true) => outcome.copied += 1,
+                Ok(false) => outcome.skipped += 1,
+                Err(err) => record_migration_failure(
+                    &library,
+                    &id,
+                    err,
+                    &mut outcome.missing,
+                    &mut outcome.failed,
+                ),
+            }
+        }
+        Ok(outcome)
+    })
+    .await
+    .map_err(|err| AppError::Message(format!("复制进书库被中断：{err}")))?
+}
+
+fn record_migration_failure(
+    library: &Library,
+    id: &str,
+    err: AppError,
+    missing: &mut Vec<String>,
+    failed: &mut Vec<String>,
+) {
+    let title = library
+        .with(|conn| repository::get(conn, id))
+        .ok()
+        .flatten()
+        .map(|book| book.title)
+        .unwrap_or_else(|| id.to_string());
+    if matches!(err, AppError::SourceMissing(_)) {
+        missing.push(title);
+    } else {
+        failed.push(format!("{title}：{err}"));
+    }
+}
+
+/// Returns `false` when the book is not in place — the batch caller can pass
+/// any selection without turning already-copied books into failures.
+fn copy_into_library_one(library: &Library, books_dir: &Path, id: &str) -> AppResult<bool> {
+    // One short read for the path, format and identity the copy needs.
+    let (path_text, format, identity) = library.with(|conn| {
+        let (path_text, format) = repository::source(conn, id)?;
+        let identity = repository::source_identity(conn, id)?;
+        Ok((path_text, format, identity))
+    })?;
+    if !identity.external {
+        return Ok(false);
+    }
+    let path = PathBuf::from(path_text);
+    verify_source_hash(&path, &identity.content_hash)?;
+    let dest = books_dir.join(format!("{id}.{}", format.extension()));
+    if path.canonicalize().ok() == dest.canonicalize().ok() {
+        return Err(AppError::InvalidArgument("原文件已经在书库目录中".into()));
+    }
+    if let Err(err) = std::fs::copy(&path, &dest) {
+        std::fs::remove_file(&dest).ok();
+        return Err(err.into());
+    }
+    let stored = dest.to_string_lossy().into_owned();
+    if let Err(err) = library.with_tx(|tx| {
+        tx.execute("UPDATE books SET file_path = ?1 WHERE id = ?2", [&stored, id])?;
+        tx.execute("DELETE FROM external_books WHERE book_id = ?1", [id])?;
+        Ok(())
+    }) {
+        std::fs::remove_file(&dest).ok();
+        return Err(err);
+    }
+    Ok(true)
+}
+
+#[derive(specta::Type, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CopyOutOfLibraryOutcome {
+    pub copied: usize,
+    /// Books that were already in place — skipped, not an error.
+    pub skipped: usize,
+    pub missing: Vec<String>,
+    pub failed: Vec<String>,
+}
+
+/// `book.copyOutOfLibrary` — copies library-owned books into a reader-chosen
+/// directory outside the library and marks them as in place. The library's own
+/// copy is kept: the reader verifies the new files and removes the duplicates
+/// themselves. Never moves or overwrites.
+#[tauri::command]
+#[specta::specta]
+pub async fn book_copy_out_of_library(
+    state: State<'_, AppState>,
+    ids: Vec<String>,
+    dir: String,
+) -> AppResult<CopyOutOfLibraryOutcome> {
+    let library = state.library.clone();
+    let data_dir = state.layout.data_dir.canonicalize().unwrap_or(state.layout.data_dir.clone());
+    let books_dir = state.layout.books_dir.canonicalize().unwrap_or(state.layout.books_dir.clone());
+    tauri::async_runtime::spawn_blocking(move || {
+        let target_dir = PathBuf::from(&dir)
+            .canonicalize()
+            .map_err(|err| AppError::InvalidArgument(format!("选中的目录不可用：{err}")))?;
+        if !target_dir.is_dir() {
+            return Err(AppError::InvalidArgument("选中的不是目录".into()));
+        }
+        if target_dir.starts_with(&data_dir) {
+            return Err(AppError::InvalidArgument("目标目录不能选在书库内".into()));
+        }
+        let mut outcome = CopyOutOfLibraryOutcome {
+            copied: 0,
+            skipped: 0,
+            missing: Vec::new(),
+            failed: Vec::new(),
+        };
+        for id in ids {
+            match copy_out_of_library_one(&library, &books_dir, &target_dir, &id) {
+                Ok(true) => outcome.copied += 1,
+                Ok(false) => outcome.skipped += 1,
+                Err(err) => record_migration_failure(
+                    &library,
+                    &id,
+                    err,
+                    &mut outcome.missing,
+                    &mut outcome.failed,
+                ),
+            }
+        }
+        Ok(outcome)
+    })
+    .await
+    .map_err(|err| AppError::Message(format!("转为原地读被中断：{err}")))?
+}
+
+/// Returns `false` when the book is already in place — skip it rather than
+/// writing a second copy of a file the reader already owns.
+fn copy_out_of_library_one(
+    library: &Library,
+    books_dir: &Path,
+    target_dir: &Path,
+    id: &str,
+) -> AppResult<bool> {
+    let (path_text, format, identity, title) = library.with(|conn| {
+        let (path_text, format) = repository::source(conn, id)?;
+        let identity = repository::source_identity(conn, id)?;
+        let title: String =
+            conn.query_row("SELECT title FROM books WHERE id = ?1", [id], |row| row.get(0))?;
+        Ok((path_text, format, identity, title))
+    })?;
+    if identity.external {
+        return Ok(false);
+    }
+    let path = PathBuf::from(path_text);
+    verify_source_hash(&path, &identity.content_hash)?;
+    let books = books_dir.canonicalize().unwrap_or_else(|_| books_dir.to_path_buf());
+    if !path.canonicalize().map(|p| p.starts_with(&books)).unwrap_or(false) {
+        return Err(AppError::InvalidArgument("书库副本不在书库目录内".into()));
+    }
+    let dest = target_dir.join(safe_filename(&title, format.extension()));
+    if std::fs::symlink_metadata(&dest).is_ok() {
+        return Err(AppError::InvalidArgument("目标位置已有同名文件".into()));
+    }
+    if let Err(err) = std::fs::copy(&path, &dest) {
+        std::fs::remove_file(&dest).ok();
+        return Err(err.into());
+    }
+    // A short read through the copy is cheaper than trusting a partial write.
+    if let Err(err) = verify_source_hash(&dest, &identity.content_hash) {
+        std::fs::remove_file(&dest).ok();
+        return Err(err);
+    }
+    let stored = dest.to_string_lossy().into_owned();
+    if let Err(err) = library.with_tx(|tx| {
+        tx.execute("UPDATE books SET file_path = ?1 WHERE id = ?2", [&stored, id])?;
+        tx.execute("INSERT INTO external_books (book_id) VALUES (?1)", [id])?;
+        Ok(())
+    }) {
+        std::fs::remove_file(&dest).ok();
+        return Err(err);
+    }
+    Ok(true)
+}
+
+/// A readable file name from the shelf's title, bounded by 180 bytes so a
+/// long CJK title cannot hit the filesystem's 255-byte name limit.
+fn safe_filename(title: &str, ext: &str) -> String {
+    let mut stem = String::new();
+    for ch in title.chars() {
+        if stem.len() + ch.len_utf8() > 180 {
+            break;
+        }
+        if matches!(ch, '/' | '\\' | ':' | '*' | '?' | '"' | '<' | '>' | '|') || ch.is_control() {
+            stem.push('_');
+        } else {
+            stem.push(ch);
+        }
+    }
+    let stem = stem.trim().trim_matches('.').trim();
+    let stem = if stem.is_empty() { "book" } else { stem };
+    format!("{stem}.{ext}")
 }
 
 /// `book.export` — saves a copy of the book's own file wherever the reader
@@ -1024,7 +1254,157 @@ mod tests {
 
         verify_source_hash(&source, &hash).expect("same bytes");
         assert!(verify_source_hash(&other, &hash).is_err(), "内容变了就不能把这本书绑到新文件");
+        let missing = dir.join("gone.epub");
+        assert!(
+            matches!(verify_source_hash(&missing, &hash), Err(AppError::SourceMissing(name)) if name == "gone.epub"),
+            "文件不在了要报可读的缺失错误，而不是裸 io error"
+        );
         std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn copy_into_library_drops_the_marker_and_keeps_the_original() {
+        let dir = crate::document::fixture::temp_dir("copy-into-library");
+        let layout = crate::db::Layout::create(dir.clone()).expect("layout");
+        let library = Library::open(&dir).expect("library");
+        let source = dir.join("original.epub");
+        std::fs::write(&source, b"the same book").expect("source");
+        let hash = import::sha256_file(&source).expect("hash");
+        let source_text = source.to_string_lossy().into_owned();
+
+        library
+            .with_tx(|tx| {
+                repository::insert(
+                    tx,
+                    &repository::NewBook {
+                        id: "b1",
+                        title: "反抗者",
+                        subtitle: None,
+                        description: None,
+                        language: None,
+                        publisher: None,
+                        identifier: None,
+                        format: document::BookFormat::Epub,
+                        content_hash: &hash,
+                        file_path: &source_text,
+                        file_size: 13,
+                        cover_path: None,
+                        authors: &[],
+                    },
+                )?;
+                tx.execute("INSERT INTO external_books (book_id) VALUES (?1)", ["b1"])?;
+                Ok(())
+            })
+            .expect("seed");
+
+        copy_into_library_one(&library, &layout.books_dir, "b1").expect("migrate");
+        let dest = layout.books_dir.join("b1.epub");
+        assert!(dest.is_file(), "副本应落在书库目录");
+        assert!(source.is_file(), "原文件必须保留");
+        assert_eq!(std::fs::read(&dest).expect("dest bytes"), b"the same book");
+        let (stored, _) = library.with(|conn| repository::source(conn, "b1")).expect("source");
+        assert_eq!(stored, dest.to_string_lossy());
+        assert!(
+            !library
+                .with(|conn| repository::source_identity(conn, "b1"))
+                .expect("identity")
+                .external,
+            "迁移后应去掉原地读标记"
+        );
+        assert!(
+            !copy_into_library_one(&library, &layout.books_dir, "b1").expect("skip"),
+            "已入库的书应被跳过而不是报错"
+        );
+        let mut outcome = CopyIntoLibraryOutcome {
+            copied: 0,
+            skipped: 0,
+            missing: Vec::new(),
+            failed: Vec::new(),
+        };
+        record_migration_failure(
+            &library,
+            "b1",
+            AppError::SourceMissing("gone.epub".into()),
+            &mut outcome.missing,
+            &mut outcome.failed,
+        );
+        record_migration_failure(
+            &library,
+            "b1",
+            AppError::InvalidArgument("内容已变化".into()),
+            &mut outcome.missing,
+            &mut outcome.failed,
+        );
+        assert_eq!(outcome.missing, vec!["反抗者"]);
+        assert_eq!(outcome.failed.len(), 1);
+        assert!(outcome.failed[0].starts_with("反抗者："));
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn copy_out_of_library_marks_external_keeps_copy_and_is_idempotent() {
+        let dir = crate::document::fixture::temp_dir("copy-out-of-library");
+        let layout = crate::db::Layout::create(dir.clone()).expect("layout");
+        let target = dir.join("outside");
+        std::fs::create_dir_all(&target).expect("target");
+        let library = Library::open(&dir).expect("library");
+        let source = layout.books_dir.join("b1.epub");
+        std::fs::write(&source, b"the same book").expect("source");
+        let hash = import::sha256_file(&source).expect("hash");
+        let source_text = source.to_string_lossy().into_owned();
+
+        library
+            .with_tx(|tx| {
+                repository::insert(
+                    tx,
+                    &repository::NewBook {
+                        id: "b1",
+                        title: "反抗者/上",
+                        subtitle: None,
+                        description: None,
+                        language: None,
+                        publisher: None,
+                        identifier: None,
+                        format: document::BookFormat::Epub,
+                        content_hash: &hash,
+                        file_path: &source_text,
+                        file_size: 13,
+                        cover_path: None,
+                        authors: &[],
+                    },
+                )?;
+                Ok(())
+            })
+            .expect("seed");
+
+        assert!(
+            copy_out_of_library_one(&library, &layout.books_dir, &target, "b1").expect("migrate")
+        );
+        let dest = target.join("反抗者_上.epub");
+        assert!(dest.is_file(), "副本应落在用户选的目录");
+        assert!(source.is_file(), "书库副本必须保留");
+        assert_eq!(std::fs::read(&dest).expect("dest bytes"), b"the same book");
+        let (stored, _) = library.with(|conn| repository::source(conn, "b1")).expect("source");
+        assert_eq!(stored, dest.to_string_lossy());
+        assert!(
+            library
+                .with(|conn| repository::source_identity(conn, "b1"))
+                .expect("identity")
+                .external,
+            "迁移后应写入原地读标记"
+        );
+        assert!(
+            !copy_out_of_library_one(&library, &layout.books_dir, &target, "b1").expect("skip"),
+            "已原地读的书应跳过"
+        );
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn safe_filename_keeps_a_readable_stem_without_path_characters() {
+        assert_eq!(safe_filename("反抗者/上: 修订版", "epub"), "反抗者_上_ 修订版.epub");
+        assert_eq!(safe_filename("...", "pdf"), "book.pdf");
+        assert!(safe_filename(&"书".repeat(100), "epub").len() <= 185);
     }
 
     /// The footprint card's 补充封面 must count only catalogue downloads

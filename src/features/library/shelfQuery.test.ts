@@ -84,6 +84,7 @@ describe("shelf filters", () => {
     expect(query.publishers).toBeUndefined();
     expect(query.status).toBeUndefined();
     expect(query.hasCover).toBeUndefined();
+    expect(query.external).toBeUndefined();
     expect(query.untagged).toBeUndefined();
   });
 
@@ -94,6 +95,7 @@ describe("shelf filters", () => {
       publishers: [],
       status: "reading",
       hasCover: false,
+      external: true,
       untagged: true,
     };
     expect(buildBookQuery("all", "recentlyAdded", "", null, filters)).toMatchObject({
@@ -102,6 +104,7 @@ describe("shelf filters", () => {
       publishers: undefined,
       status: "reading",
       hasCover: false,
+      external: true,
       untagged: true,
     });
   });
@@ -114,6 +117,7 @@ describe("shelf filters", () => {
       2,
     );
     expect(activeFilterCount({ ...NO_FILTERS, hasCover: false })).toBe(1);
+    expect(activeFilterCount({ ...NO_FILTERS, external: false })).toBe(1);
     expect(activeFilterCount({ ...NO_FILTERS, untagged: true })).toBe(1);
   });
 
@@ -131,8 +135,9 @@ describe("shelf filters", () => {
         formats: ["epub", "pdf"],
         status: "reading",
         hasCover: false,
+        external: true,
       }),
-    ).toBe("当前范围：格式 epub / pdf · 在读 · 无封面");
+    ).toBe("当前范围：格式 epub / pdf · 在读 · 无封面 · 原地读");
   });
 
   it("toggles a value without mutating the list it was given", () => {

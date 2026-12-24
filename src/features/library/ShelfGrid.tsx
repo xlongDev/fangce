@@ -51,6 +51,7 @@ export function ShelfGrid({
   onExportFile,
   onEditTags,
   onEditMeta,
+  onRelink,
   onSearchAuthor,
   onSearchTag,
   onImport,
@@ -83,6 +84,7 @@ export function ShelfGrid({
   onExportFile: (book: BookSummary) => void;
   onEditTags: (book: BookSummary) => void;
   onEditMeta: (book: BookSummary) => void;
+  onRelink?: (book: BookSummary) => void;
   onSearchAuthor?: (name: string) => void;
   onSearchTag?: (name: string) => void;
   onImport: () => void;
@@ -258,6 +260,7 @@ export function ShelfGrid({
                 onExportFile={onExportFile}
                 onEditTags={onEditTags}
                 onEditMeta={onEditMeta}
+                onRelink={onRelink}
                 onSearchAuthor={onSearchAuthor}
                 onSearchTag={onSearchTag}
               />

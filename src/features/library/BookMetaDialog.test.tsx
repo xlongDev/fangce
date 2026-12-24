@@ -28,6 +28,9 @@ const book: BookSummary = {
   ratingCount: null,
   ratingSource: null,
   doubanUrl: null,
+  favoriteAt: null,
+  external: false,
+  sourceExists: true,
   authors: ["刘慈欣"],
   tags: [],
 };

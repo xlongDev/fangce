@@ -47,6 +47,9 @@ const baseBook: BookSummary = {
   ratingCount: null,
   ratingSource: null,
   doubanUrl: null,
+  favoriteAt: null,
+  external: false,
+  sourceExists: true,
   authors: ["张三"],
   tags: [],
 };
@@ -60,6 +63,7 @@ function renderCard(
   onSearchAuthor?: (name: string) => void,
   onOpen: (book: BookSummary) => void = () => {},
   onSearchTag?: (name: string) => void,
+  onRelink?: (book: BookSummary) => void,
 ) {
   return render(
     <BookCard
@@ -76,6 +80,7 @@ function renderCard(
       onEditMeta={() => {}}
       onSearchAuthor={onSearchAuthor}
       onSearchTag={onSearchTag}
+      onRelink={onRelink}
     />,
   );
 }
@@ -389,5 +394,38 @@ describe("BookCard — format / file size row (T2/T3)", () => {
     expect(screen.getByRole("button", { name: "发送到 Kindle" }).className).toContain(
       "text-danger",
     );
+  });
+});
+
+describe("BookCard — broken in-place link", () => {
+  it("flags a missing original file and offers relink", async () => {
+    const user = userEvent.setup();
+    const onRelink = vi.fn();
+    const { container } = renderCard(
+      { external: true, sourceExists: false },
+      () => {},
+      undefined,
+      undefined,
+      "grid",
+      undefined,
+      () => {},
+      undefined,
+      onRelink,
+    );
+    expect(container.querySelector("[data-missing-source]")).toBeTruthy();
+    await user.click(screen.getByRole("button", { name: "重新定位原文件" }));
+    expect(onRelink).toHaveBeenCalledOnce();
+  });
+
+  it("stays quiet for an intact in-place book without offering relink", () => {
+    const { container } = renderCard({ external: true, sourceExists: true });
+    expect(container.querySelector("[data-missing-source]")).toBeNull();
+    expect(screen.queryByRole("button", { name: "重新定位原文件" })).toBeNull();
+  });
+
+  it("stays quiet for a copied book", () => {
+    const { container } = renderCard({ external: false, sourceExists: false });
+    expect(container.querySelector("[data-missing-source]")).toBeNull();
+    expect(screen.queryByRole("button", { name: "重新定位原文件" })).toBeNull();
   });
 });

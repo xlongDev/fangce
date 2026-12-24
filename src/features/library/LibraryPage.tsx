@@ -10,6 +10,7 @@ import {
   useState,
 } from "react";
 import { useLocation, useNavigate } from "react-router-dom";
+import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { AnimatePresence, motion } from "motion/react";
 import { Trash, Upload } from "@phosphor-icons/react";
 
@@ -34,6 +35,7 @@ import { DeleteBookDialog } from "@/features/library/BookCard";
 import { pickContinueReading, sortOptions, titleForFilter } from "@/features/library/format";
 import { shelfSections } from "@/features/library/group";
 import { batchNeedsPassword } from "@/features/library/pack";
+import { pickRelinkPath } from "@/features/library/relink";
 import { editionTwins, type Edition } from "@/features/library/migrate";
 import {
   NO_FILTERS,
@@ -75,7 +77,7 @@ import { useMigrateEdition } from "@/hooks/useMigrateEdition";
 import { showToast } from "@/stores/toasts";
 import { useImportRequest } from "@/stores/import-request";
 import { useMotion } from "@/lib/motion";
-import { isDesktopRuntime } from "@/lib/ipc";
+import { ipc, isDesktopRuntime } from "@/lib/ipc";
 import { useBookHandoff } from "@/stores/book-handoff";
 import { useSettings, type ShelfView } from "@/stores/settings";
 import type { BookFormat, BookQuery, BookSummary, ImportOutcome } from "@/types/ipc";
@@ -367,6 +369,18 @@ export function LibraryPage({
   const updateBook = useUpdateBook();
   const progress = useImportProgress();
   const deleteProgress = useDeleteProgress();
+  const queryClient = useQueryClient();
+  const relinkBook = useMutation({
+    mutationFn: ({ id, path }: { id: string; path: string }) => ipc.bookRelink(id, path),
+    onSuccess: async () => {
+      await queryClient.invalidateQueries({ queryKey: ["books"] });
+      showToast("success", "已重新绑定原文件");
+    },
+  });
+  const onRelink = async (book: BookSummary) => {
+    const path = await pickRelinkPath();
+    if (path !== null) relinkBook.mutate({ id: book.id, path });
+  };
   // Each book shows up as it lands; without this the shelf waits for the
   // whole batch, which on 75 books is most of a minute of a shelf that has
   // not changed.
@@ -735,6 +749,7 @@ export function LibraryPage({
         onExportFile={(target) => exportFile.mutate({ id: target.id })}
         onEditTags={(target) => setTagTarget([target])}
         onEditMeta={setMetaTarget}
+        onRelink={isDesktopRuntime ? onRelink : undefined}
         // A single-author line is a shortcut into the shelf's own search. Go
         // back to the whole shelf first: narrowing to an author from inside a
         // tag or recent shelf would otherwise hide that author's other books.

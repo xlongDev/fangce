@@ -424,6 +424,21 @@ export const commands = {
   bookRelink: (id: string, path: string, options?: InvokeOptions) =>
     __TAURI_INVOKE<null>("book_relink", { id, path }, options),
   /**
+   *  `book.copyIntoLibrary` — copies in-place books into the library directory
+   *  and drops their external marker. The original file is never moved or
+   *  deleted: the reader verifies and cleans it up themselves.
+   */
+  bookCopyIntoLibrary: (ids: string[], options?: InvokeOptions) =>
+    __TAURI_INVOKE<CopyIntoLibraryOutcome>("book_copy_into_library", { ids }, options),
+  /**
+   *  `book.copyOutOfLibrary` — copies library-owned books into a reader-chosen
+   *  directory outside the library and marks them as in place. The library's own
+   *  copy is kept: the reader verifies the new files and removes the duplicates
+   *  themselves. Never moves or overwrites.
+   */
+  bookCopyOutOfLibrary: (ids: string[], dir: string, options?: InvokeOptions) =>
+    __TAURI_INVOKE<CopyOutOfLibraryOutcome>("book_copy_out_of_library", { ids, dir }, options),
+  /**
    *  `book.cover_save` — stores a PNG the frontend rendered for a book whose
    *  cover cannot be extracted on the Rust side (PDF first pages, drawn by
    *  pdf.js). The bytes must start with the PNG magic; anything else is a bug
@@ -2178,6 +2193,12 @@ export type BookQuery_Deserialize = {
   /**  `Some(true)` = only books with a cover, `Some(false)` = only without. */
   hasCover?: boolean | null;
   /**
+   *  `Some(true)` = only in-place books, `Some(false)` = only copies inside
+   *  the library directory. The external marker is authoritative: a path
+   *  prefix cannot survive a relink or a moved library directory.
+   */
+  external?: boolean | null;
+  /**
    *  Only books that carry no label. A narrowing like `search`, not a facet
    *  dimension: it rides along with every count the panel prints, so picking
    *  无标签 leaves each chip showing what is actually left under it.
@@ -2238,6 +2259,12 @@ export type BookQuery_Serialize = {
   status: ReadingStatus;
   /**  `Some(true)` = only books with a cover, `Some(false)` = only without. */
   hasCover: boolean | null;
+  /**
+   *  `Some(true)` = only in-place books, `Some(false)` = only copies inside
+   *  the library directory. The external marker is authoritative: a path
+   *  prefix cannot survive a relink or a moved library directory.
+   */
+  external: boolean | null;
   /**
    *  Only books that carry no label. A narrowing like `search`, not a facet
    *  dimension: it rides along with every count the panel prints, so picking
@@ -2361,6 +2388,13 @@ export type BookSummary_Deserialize = {
   ratingSource?: string | null;
   /**  The Douban page this record was linked from, when there is one. */
   doubanUrl?: string | null;
+  /**  Read from the user's own file rather than a copy inside the library. */
+  external: boolean;
+  /**
+   *  Whether the recorded file still exists. Only meaningful when `external`:
+   *  the shelf flags `external && !source_exists` as a broken link.
+   */
+  sourceExists: boolean;
   authors: string[];
   tags: string[];
 };
@@ -2424,6 +2458,13 @@ export type BookSummary_Serialize = {
   ratingSource: string | null;
   /**  The Douban page this record was linked from, when there is one. */
   doubanUrl: string | null;
+  /**  Read from the user's own file rather than a copy inside the library. */
+  external: boolean;
+  /**
+   *  Whether the recorded file still exists. Only meaningful when `external`:
+   *  the shelf flags `external && !source_exists` as a broken link.
+   */
+  sourceExists: boolean;
   authors: string[];
   tags: string[];
 };
@@ -2911,6 +2952,26 @@ export type Conversation_Deserialize = {
 export type Conversation_Serialize = {
   summary: ConversationSummary_Serialize;
   messages: StoredMessage_Serialize[];
+};
+
+export type CopyIntoLibraryOutcome = {
+  copied: number;
+  /**  Books that were already inside the library — skipped, not an error. */
+  skipped: number;
+  /**
+   *  In-place books whose original file is gone: the reader has to relink or
+   *  re-import them, which is different from a copy failure.
+   */
+  missing: string[];
+  failed: string[];
+};
+
+export type CopyOutOfLibraryOutcome = {
+  copied: number;
+  /**  Books that were already in place — skipped, not an error. */
+  skipped: number;
+  missing: string[];
+  failed: string[];
 };
 
 /**
@@ -3680,6 +3741,8 @@ export type LibraryFacets = {
   status: Facet[];
   /**  `has` / `none`. */
   covers: Facet[];
+  /**  `external` / `copied`. */
+  sources: Facet[];
   /**
    *  How many books the panel would leave if 无标签 were picked. Counted with
    *  that one narrowing cleared, like every other chip in the panel.
