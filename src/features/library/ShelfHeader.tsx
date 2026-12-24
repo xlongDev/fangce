@@ -1,4 +1,4 @@
-import { useEffect, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { AnimatePresence, motion, type HTMLMotionProps } from "motion/react";
 import {
   FilePlus,
@@ -17,10 +17,12 @@ import { GlassMenu, GlassMenuItem } from "@/components/glass/menu";
 import { IconSwap } from "@/components/motion/IconSwap";
 import { IMPORT_BOOKS_SHORTCUT } from "@/features/command/registerCoreCommands";
 import { effectiveKeys, formatShortcut } from "@/lib/commands";
+import { cn } from "@/lib/cn";
 import { isDesktopRuntime } from "@/lib/ipc";
 import { useSettings } from "@/stores/settings";
-import { DURATION, EASE_LAND, EASE_OUT, useMotion } from "@/lib/motion";
+import { DURATION, EASE_LAND, EASE_OUT, SPRING, useMotion } from "@/lib/motion";
 import { greeting, type LibraryFilter } from "@/features/library/shelfQuery";
+import { useElementHeight } from "@/hooks/useElementHeight";
 
 // Hover feedback for the shelf toolbar icons. Each nudge follows what its
 // action reads as — the marker tips to write, the globe turns, the file lifts
@@ -37,6 +39,29 @@ const TOOLBAR_ICON =
 const MODE_FOLD = `grid-template-columns ${DURATION.base * 1000}ms var(--ease-land), margin-left ${
   DURATION.base * 1000
 }ms var(--ease-land), opacity ${DURATION.fast * 1000}ms var(--ease-out)`;
+
+/**
+ * Smooths a panel whose copy changes length (the import mode hint goes from two
+ * lines to three). `layout` is deliberately avoided: it scales the box with a
+ * transform and stretches the text during the transition. Measuring the inner
+ * node keeps its own height intact, so only the clip height is interpolated and
+ * the surrounding glass menu follows it frame by frame.
+ */
+function MeasuredHeight({ children, reduce }: { children: ReactNode; reduce: boolean }) {
+  const innerRef = useRef<HTMLDivElement>(null);
+  const [height, setHeight] = useState<number | "auto">("auto");
+  useElementHeight(innerRef, setHeight, true);
+  return (
+    <motion.div
+      initial={false}
+      animate={{ height }}
+      transition={reduce ? { duration: 0 } : { duration: DURATION.base, ease: EASE_LAND }}
+      className="mt-2 overflow-hidden"
+    >
+      <div ref={innerRef}>{children}</div>
+    </motion.div>
+  );
+}
 
 type FoldLabelButtonProps = Omit<HTMLMotionProps<"button">, "children"> & {
   label: string;
@@ -368,39 +393,74 @@ export function ShelfHeader({
                 >
                   <GlassMenuItem
                     icon={<FilePlus size={15} />}
-                    label="选择书籍文件"
+                    label="选择书籍文件（可多选）"
                     onClick={onImport}
                   />
                   <GlassMenuItem
                     icon={<FolderSimple size={15} />}
-                    label="选择文件夹（批量）"
+                    label="选择整个文件夹"
                     onClick={onImportFolder}
                   />
-                  {/* A mode, not a third action: one hairline separates it
-                      from the two imports, then the copy states both edges. */}
+                  {/* A mode for both imports above, not a third action. The two
+                      strategies are peers now that books can migrate either
+                      way, so they read as a two-way choice rather than a
+                      default with an opt-in checkbox. */}
                   <div aria-hidden="true" className="bg-hairline mx-2.5 my-1 h-px" />
-                  <label
-                    aria-label="原地读（不复制进书库）"
-                    className="hover:bg-surface-2 flex cursor-pointer items-start gap-2 rounded-lg px-2.5 py-1.5 text-[13px]"
-                  >
-                    <input
-                      type="checkbox"
-                      role="menuitemcheckbox"
-                      aria-checked={inPlace}
-                      checked={inPlace}
-                      onChange={(event) => onInPlaceChange(event.target.checked)}
-                      className="glass-checkbox mt-0.5 h-4 w-4 rounded"
-                    />
-                    <span className="min-w-0">
-                      <span className="text-text-2 block">原地读（不复制进书库）</span>
-                      <span className="text-text-3 block text-[11px] leading-relaxed">
-                        删除书架记录不会动原文件；原文件移走或删除后打不开。
+                  <div className="px-2.5 pt-0.5 pb-1">
+                    {/* The label shares the row with a content-sized stadium —
+                        a full-width track turns two short choices into a long
+                        bar, while the shelf's grid/list picker stays compact. */}
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-text-3 shrink-0 text-[11px] whitespace-nowrap">
+                        导入方式
                       </span>
-                    </span>
-                  </label>
-                  <p className="text-text-3 px-2.5 pt-1.5 pb-0.5 text-[11px]">
-                    也可以直接拖入文件或文件夹
-                  </p>
+                      <div className="glass import-mode-track inline-flex h-9 items-stretch rounded-md p-1">
+                        {(
+                          [
+                            { value: false, label: "复制进书库" },
+                            { value: true, label: "原地读" },
+                          ] as const
+                        ).map((option) => {
+                          const active = inPlace === option.value;
+                          return (
+                            <label
+                              key={option.label}
+                              className={cn(
+                                "focus-within:focus-ring relative flex cursor-pointer items-center justify-center rounded-[calc(var(--radius-md)-5px)] px-2.5 text-[12px] whitespace-nowrap transition-colors",
+                                active ? "text-text-1" : "text-text-3 hover:text-text-2",
+                              )}
+                            >
+                              <input
+                                type="radio"
+                                role="menuitemradio"
+                                name="importMode"
+                                aria-checked={active}
+                                checked={active}
+                                onChange={() => onInPlaceChange(option.value)}
+                                className="sr-only"
+                              />
+                              {active && (
+                                <motion.span
+                                  layoutId="import-mode-thumb"
+                                  className="glass-thumb absolute inset-0 rounded-[calc(var(--radius-md)-5px)]"
+                                  transition={m.reduce ? { duration: 0 } : SPRING.layout}
+                                />
+                              )}
+                              <span className="relative">{option.label}</span>
+                            </label>
+                          );
+                        })}
+                      </div>
+                    </div>
+                    <MeasuredHeight reduce={m.reduce}>
+                      <p className="text-text-3 text-[11px] leading-relaxed">
+                        {inPlace
+                          ? "原地读：直接读原位置，不占书库空间；原文件移走或删除后会断链，可重新定位或一键复制进书库。"
+                          : "复制进书库：书库持有独立副本，随书库备份；以后也可转为原地读。"}
+                      </p>
+                    </MeasuredHeight>
+                    <p className="text-text-3 mt-1.5 text-[11px]">也可以直接拖入文件或文件夹</p>
+                  </div>
                 </GlassMenu>
               ) : (
                 importButton

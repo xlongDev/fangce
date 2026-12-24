@@ -962,6 +962,21 @@ button {
    it borrows the same 92% liquid pane and lifted secondary ink as the other
    dark-legible surfaces so the 11px hint survives the artwork behind it. */
 [data-theme="dark"] .glass-legible,
+/* Light needs a scrim of its own: `--surface-1` is 58% white, and a white
+   sweep plus white inset highlight over a pale shelf washes out to paper.
+   A touch of the app's cool backdrop gives the pane something to refract
+   while keeping the 11px hint legible; the travelling thumb stays 90% white
+   so the two rims separate. Local to the import menu, not a global token. */
+[data-theme="light"] .import-menu-legible {
+  background-color: color-mix(in srgb, var(--surface-1) 86%, var(--app-bg));
+}
+
+[data-theme="light"] .import-mode-track {
+  /* A touch deeper than the panel so the track reads as a recessed groove
+     under the 90%-white thumb, not as the same surface cut out twice. */
+  background-color: color-mix(in srgb, var(--surface-1) 78%, var(--app-bg));
+}
+
 [data-theme="dark"] .import-menu-legible {
   background-color: color-mix(in srgb, var(--surface-3) 92%, transparent);
   background-image:

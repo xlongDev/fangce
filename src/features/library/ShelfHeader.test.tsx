@@ -1,4 +1,4 @@
-import { fireEvent, render, screen } from "@testing-library/react";
+import { fireEvent, render, screen, within } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 
 vi.mock("@/lib/ipc", () => ({
@@ -59,13 +59,33 @@ describe("导入按钮的原地读状态", () => {
     expect(icon?.closest("button")).toBe(screen.getByRole("button", { name: /导入书籍/ }));
   });
 
-  it("导入菜单保留浅色的玻璃材质，只在夜间由 import-menu-legible 提密度", () => {
+  it("导入菜单与分段轨道用局部类提密度，不改全局玻璃 token", () => {
     render(header(false));
 
     fireEvent.click(screen.getByRole("button", { name: /导入书籍/ }));
     const menu = screen.getByRole("menu", { name: "导入书籍" });
     expect(menu.className).toContain("glass backdrop-blur-xl");
     expect(menu.className).toContain("import-menu-legible");
+    expect(menu.querySelector(".import-mode-track")).toBeTruthy();
+  });
+
+  it("导入方式是对等的二选一，说明随模式切换", () => {
+    const onInPlaceChange = vi.fn();
+    render(<ShelfHeader {...baseProps} inPlace={false} onInPlaceChange={onInPlaceChange} />);
+
+    fireEvent.click(screen.getByRole("button", { name: /导入书籍/ }));
+    const menu = within(screen.getByRole("menu", { name: "导入书籍" }));
+    expect(menu.getByRole("menuitem", { name: "选择书籍文件（可多选）" })).toBeTruthy();
+    expect(menu.getByRole("menuitem", { name: "选择整个文件夹" })).toBeTruthy();
+
+    const copy = menu.getByRole("menuitemradio", { name: "复制进书库" });
+    const inPlace = menu.getByRole("menuitemradio", { name: "原地读" });
+    expect(copy.getAttribute("aria-checked")).toBe("true");
+    expect(inPlace.getAttribute("aria-checked")).toBe("false");
+    expect(screen.getByRole("menu", { name: "导入书籍" }).textContent).toContain("独立副本");
+
+    fireEvent.click(inPlace);
+    expect(onInPlaceChange).toHaveBeenCalledWith(true);
   });
 });
 
