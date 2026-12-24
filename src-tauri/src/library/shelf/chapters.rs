@@ -58,6 +58,10 @@ pub fn insert(tx: &Transaction<'_>, book_id: &str, chapters: &[RawChapter]) -> A
             params![book_id, index as i64, title, content, chars as i64],
         )?;
     }
+    // What `insert` writes is the current extraction: PDF paragraphs are
+    // already reflowed (see `document::pdf::reflow`), so `content` has nothing
+    // left to clean up for this book.
+    tx.execute("UPDATE books SET chapters_reflowed = 1 WHERE id = ?1", params![book_id])?;
     Ok(())
 }
 
@@ -112,15 +116,25 @@ pub fn assets(conn: &Connection, book_id: &str) -> AppResult<Vec<String>> {
 /// The body of one chapter, split back into paragraphs, or `None` when the
 /// book or chapter does not exist.
 pub fn content(conn: &Connection, book_id: &str, idx: usize) -> AppResult<Option<ChapterContent>> {
-    let found: Option<(String, String)> = conn
+    let found: Option<(String, String, String, bool)> = conn
         .query_row(
-            "SELECT title, content FROM chapters WHERE book_id = ?1 AND idx = ?2",
+            "SELECT c.title, c.content, b.format, b.chapters_reflowed FROM chapters c \
+             JOIN books b ON b.id = c.book_id WHERE c.book_id = ?1 AND c.idx = ?2",
             params![book_id, idx as i64],
-            |row| Ok((row.get(0)?, row.get(1)?)),
+            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get::<_, i64>(3)? != 0)),
         )
         .ok();
-    let Some((title, content)) = found else { return Ok(None) };
-    let paragraphs = content.split('\n').map(str::to_string).collect();
+    let Some((title, content, format, reflowed)) = found else { return Ok(None) };
+    let mut paragraphs: Vec<String> = content.split('\n').map(str::to_string).collect();
+    // PDF rows written before extraction reflowed wrapped lines (migration 42)
+    // still hold one visual line per paragraph with glyph spacing. Clean them
+    // on the way out; the stored rows stay as they were until a re-extraction.
+    if !reflowed && format == BookFormat::Pdf.as_str() {
+        let tidy = document::pdf::reflow(&paragraphs);
+        if !tidy.is_empty() {
+            paragraphs = tidy;
+        }
+    }
     Ok(Some(ChapterContent { idx, title, paragraphs }))
 }
 
@@ -357,6 +371,36 @@ mod tests {
         let body = content(&conn, "b", 0).expect("content").expect("some");
         assert_eq!(body.paragraphs, ["一", "二"]);
         assert_eq!(body.idx, 0);
+    }
+
+    #[test]
+    fn an_old_pdf_row_is_reflowed_on_read() {
+        // Rows written before migration 42 hold one visual line per paragraph
+        // with pdf-extract's glyph spacing. They are cleaned on the way out;
+        // the stored row stays as it was until a re-extraction.
+        let conn = seed();
+        conn.execute(
+            "INSERT INTO books (id, title, sort_title, format, content_hash, file_path, file_size, \
+             added_at, updated_at) VALUES ('p', 'P', 'p', 'pdf', 'hp', 'p.pdf', 1, 1, 1)",
+            [],
+        )
+        .expect("insert pdf");
+        conn.execute(
+            "INSERT INTO chapters (book_id, idx, title, content, chars) \
+             VALUES ('p', 0, '第 1 页', ?1, 1)",
+            params!["最 恐 怖 的 事\n我不假思索地回答：“一 觉 醒 来 ， 发 现 现 在 的 A I 只 是 一 场 梦 ， 作 方 式 一 下\n回 到 了 1 0 前 。 ”\n对！没有AI可用。"],
+        )
+        .expect("insert old row");
+
+        let body = content(&conn, "p", 0).expect("content").expect("some");
+        assert_eq!(
+            body.paragraphs,
+            [
+                "最恐怖的事",
+                "我不假思索地回答：“一觉醒来，发现现在的AI只是一场梦，作方式一下回到了10前。”",
+                "对！没有AI可用。",
+            ]
+        );
     }
 
     #[test]

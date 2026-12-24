@@ -127,14 +127,148 @@ fn catch<T>(f: impl FnOnce() -> T) -> Option<T> {
     std::panic::catch_unwind(std::panic::AssertUnwindSafe(f)).ok()
 }
 
-/// Splits a page's text into paragraphs: pdf-extract emits one line per text
-/// run, and blank lines separate them.
+/// Splits a page's text into paragraphs.
+///
+/// pdf-extract emits one line per positioned text run, not one per paragraph:
+/// a sentence that wraps across two visual lines arrives as two lines, and a
+/// CJK line set with extra tracking arrives with a space between every glyph
+/// ("一 觉 醒 来"). Kept as-is, the first splits a sentence at every line end
+/// and the second makes the voice read one character at a time. [`reflow`]
+/// joins wrapped lines and removes the glyph spacing; this is where a page
+/// becomes readable paragraphs.
 fn paragraphs_of(page: &str) -> Vec<String> {
-    page.lines()
-        .map(|line| line.trim())
+    let lines: Vec<String> = page.lines().map(str::to_string).collect();
+    reflow(&lines)
+}
+
+/// Turns a page's extracted lines into paragraphs.
+///
+/// Two cleanups, both lossless for reading order:
+///
+/// * **Glyph spacing** — a space between single-character tokens ("最 恐 怖 的
+///   事", "A I", "1 0") or beside a CJK character is layout, not a word break,
+///   and is dropped. Word spaces between Latin words survive.
+/// * **Wrapped lines** — a line that is not short (compared with the page's
+///   median line) and does not end a sentence continues into the next line.
+///   Short lines are headings or the last line of a paragraph and start their
+///   own; a line ending in 。！？!?… closes its paragraph.
+/// * **Folios** — a bare page number at either end of the page is dropped so
+///   the voice does not read "3" before the title.
+///
+/// `ponytail:` layout is gone by the time this runs, so the short-line test is
+/// a heuristic (median, not a measured column width). A running header or a
+/// long heading can still join the paragraph under it; that only affects the
+/// spoken text, never the rendered page.
+pub fn reflow(lines: &[String]) -> Vec<String> {
+    let clean: Vec<String> = lines
+        .iter()
+        .map(|line| collapse_glyph_spacing(line))
         .filter(|line| !line.is_empty())
-        .map(|line| line.to_string())
-        .collect()
+        .collect();
+    if clean.is_empty() {
+        return Vec::new();
+    }
+    let mut lengths: Vec<usize> = clean.iter().map(|line| line.chars().count()).collect();
+    lengths.sort_unstable();
+    let median = lengths[lengths.len() / 2];
+    // `max(…, 16)` keeps a title or a name ("最恐怖的事", "伍水良") its own
+    // paragraph even on a page of long paragraphs.
+    let floor = (median * 6 / 10).max(16);
+    let mut out: Vec<String> = Vec::new();
+    let mut current: Option<String> = None;
+    let mut last_len = 0usize;
+    for line in clean {
+        let len = line.chars().count();
+        match current.as_mut() {
+            None => current = Some(line),
+            Some(acc) => {
+                if !ends_sentence(acc) && last_len >= floor {
+                    let a = acc.chars().next_back().unwrap_or(' ');
+                    let b = line.chars().next().unwrap_or(' ');
+                    if !is_cjk(a) && !is_cjk(b) {
+                        acc.push(' ');
+                    }
+                    acc.push_str(&line);
+                } else {
+                    out.push(std::mem::replace(acc, line));
+                }
+            }
+        }
+        last_len = len;
+    }
+    if let Some(acc) = current {
+        out.push(acc);
+    }
+    // A page number is drawn as its own text run, often before the title in
+    // content-stream order. Left in, the voice opens every page with "3". A
+    // lone number at either end of a page is a folio, not prose.
+    if out.len() > 1 && out.first().is_some_and(|p| is_page_number(p)) {
+        out.remove(0);
+    }
+    while out.len() > 1 && out.last().is_some_and(|p| is_page_number(p)) {
+        out.pop();
+    }
+    out
+}
+
+/// A bare folio: digits only, at most four of them. Roman numerals are left
+/// alone — "iv" can be a word, and front matter is rare in the read-aloud path.
+fn is_page_number(paragraph: &str) -> bool {
+    let text = paragraph.trim();
+    !text.is_empty() && text.len() <= 4 && text.chars().all(|c| c.is_ascii_digit())
+}
+
+/// Drops the spaces pdf-extract puts between glyphs while keeping real word
+/// spaces. A space goes when both neighbours are single-character tokens, or
+/// either side is CJK, or the neighbours are Latin letters/digits flanked by
+/// CJK ("是：A I越" → "是：AI越") — each is a letter-spaced run, not phrasing.
+fn collapse_glyph_spacing(line: &str) -> String {
+    let tokens: Vec<&str> = line.split_whitespace().collect();
+    let Some(first) = tokens.first() else { return String::new() };
+    let mut out = String::from(*first);
+    for pair in tokens.windows(2) {
+        let (prev, cur) = (pair[0], pair[1]);
+        let (Some(a), Some(b)) = (prev.chars().next_back(), cur.chars().next()) else {
+            continue;
+        };
+        let both_single = prev.chars().count() == 1 && cur.chars().count() == 1;
+        let mut drop = both_single || is_cjk(a) || is_cjk(b);
+        if !drop && a.is_ascii_alphanumeric() && b.is_ascii_alphanumeric() {
+            let before = prev.chars().rev().nth(1);
+            let after = cur.chars().nth(1);
+            drop = before.is_some_and(is_cjk) || after.is_some_and(is_cjk);
+        }
+        if !drop {
+            out.push(' ');
+        }
+        out.push_str(cur);
+    }
+    out
+}
+
+/// CJK scripts and their punctuation: the characters whose spacing is layout.
+fn is_cjk(c: char) -> bool {
+    matches!(
+        c as u32,
+        0x2010..=0x2027 | 0x3000..=0x303F | 0x3040..=0x30FF | 0x3400..=0x9FFF
+            | 0xF900..=0xFAFF | 0xFF00..=0xFFEF
+    )
+}
+
+fn is_terminal(c: char) -> bool {
+    matches!(c, '。' | '！' | '？' | '!' | '?' | '…')
+}
+
+/// Whether a line closes its sentence — a terminal mark, optionally followed
+/// by a closing quote or bracket (so a quote ending on its own line stays with
+/// the sentence it belongs to).
+fn ends_sentence(line: &str) -> bool {
+    let mut chars = line.chars().rev();
+    let Some(last) = chars.next() else { return true };
+    if matches!(last, '”' | '’' | '」' | '』' | '）' | ')' | '》' | '】' | '"') {
+        return chars.next().is_some_and(is_terminal);
+    }
+    is_terminal(last)
 }
 
 /// Reads a field out of the PDF Info dictionary, when there is one.
@@ -170,6 +304,72 @@ mod tests {
     #[test]
     fn a_page_of_only_whitespace_has_no_paragraphs() {
         assert!(paragraphs_of("\n\n   \n").is_empty());
+    }
+
+    #[test]
+    fn glyph_spacing_is_dropped_but_word_spaces_survive() {
+        assert_eq!(collapse_glyph_spacing("最 恐 怖 的 事"), "最恐怖的事");
+        assert_eq!(
+            collapse_glyph_spacing("一 觉 醒 来 ， 发 现 现 在 的 A I 只 是 一 场 梦"),
+            "一觉醒来，发现现在的AI只是一场梦"
+        );
+        assert_eq!(
+            collapse_glyph_spacing("回到咱们的工作里，值得追问的是：A I越来越能"),
+            "回到咱们的工作里，值得追问的是：AI越来越能"
+        );
+        assert_eq!(
+            collapse_glyph_spacing("2026年4月底的一个周末，我把3台Mac mini带回了家"),
+            "2026年4月底的一个周末，我把3台Mac mini带回了家"
+        );
+        assert_eq!(
+            collapse_glyph_spacing("甘犁（Li Gan）在一篇论文中"),
+            "甘犁（Li Gan）在一篇论文中"
+        );
+    }
+
+    #[test]
+    fn wrapped_lines_join_into_one_paragraph_and_quotes_stay_with_their_sentence() {
+        // A real page from a CJK PDF: the quote ends on a line of its own, and
+        // the old one-line-per-paragraph split left the closing "”" as a
+        // separate utterance — Edge returns no audio for punctuation alone.
+        let page = "3\n言\n最 恐 怖 的 事\n\
+            不久前，有朋友问我：“你现在能想到的最恐怖的事情是什么？”\n\
+            我不假思索地回答：“一 觉 醒 来 ， 发 现 现 在 的 A I 只 是 一 场 梦 ， 作 方 式 一 下\n\
+            回 到 了 1 0 前 。 ”\n\
+            对！没有AI可用，是现在的我能想到的世界上最恐怖的事情。";
+        assert_eq!(
+            paragraphs_of(page),
+            [
+                "言",
+                "最恐怖的事",
+                "不久前，有朋友问我：“你现在能想到的最恐怖的事情是什么？”",
+                "我不假思索地回答：“一觉醒来，发现现在的AI只是一场梦，作方式一下回到了10前。”",
+                "对！没有AI可用，是现在的我能想到的世界上最恐怖的事情。",
+            ]
+        );
+    }
+
+    #[test]
+    fn a_page_number_at_either_end_is_dropped_but_body_numbers_stay() {
+        assert_eq!(
+            paragraphs_of("12\n标题\n\n正文第一段。\n\n结尾一段。\n\n13"),
+            ["标题", "正文第一段。", "结尾一段。"]
+        );
+        // A number that is part of the prose is untouched.
+        assert_eq!(paragraphs_of("正文第一段。\n\n3年前的我。"), ["正文第一段。", "3年前的我。"]);
+    }
+
+    #[test]
+    fn latin_lines_joined_across_a_wrap_keep_their_word_space() {
+        let lines: Vec<String> =
+            ["the quick brown fox jumps over", "the lazy dog in the yard today"]
+                .iter()
+                .map(|line| line.to_string())
+                .collect();
+        assert_eq!(
+            reflow(&lines),
+            ["the quick brown fox jumps over the lazy dog in the yard today"]
+        );
     }
 
     #[test]

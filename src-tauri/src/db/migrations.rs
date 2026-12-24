@@ -972,6 +972,20 @@ DELETE FROM bookmarks WHERE book_id IN (SELECT id FROM books WHERE format = 'mar
 ALTER TABLE books ADD COLUMN chapters_index_failed TEXT;
 "#,
     },
+    Migration {
+        version: 42,
+        name: "pdf_chapters_reflow",
+        // PDF text used to be stored one visual line per paragraph, with
+        // pdf-extract's glyph spacing kept ("一 觉 醒 来"): the voice read one
+        // character at a time and a closing quote on its own line became a
+        // punctuation-only utterance Edge answers with no audio. Extraction now
+        // reflows the lines (see `document::pdf::reflow`). Old PDF rows keep
+        // their stored lines and are reflowed on read until the book is
+        // re-extracted — no eager re-extraction of the whole shelf.
+        sql: r#"
+ALTER TABLE books ADD COLUMN chapters_reflowed INTEGER NOT NULL DEFAULT 0;
+"#,
+    },
 ];
 
 /// Applies every pending migration and returns the resulting schema version.
