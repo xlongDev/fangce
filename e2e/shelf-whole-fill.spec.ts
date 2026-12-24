@@ -1,4 +1,16 @@
-import { expect, test } from "@playwright/test";
+import { expect, test, type Page } from "@playwright/test";
+
+/** The batch bar folds into 「更多」 below ~950px of pane width. These specs
+ *  are about the fill run, not the bar's density, so take either route. */
+async function openBatchFill(page: Page): Promise<void> {
+  const direct = page.getByRole("button", { name: "补全信息" });
+  if (await direct.count()) {
+    await direct.click();
+  } else {
+    await page.getByRole("button", { name: "更多", exact: true }).click();
+    await page.getByRole("menuitem", { name: "补全信息" }).click();
+  }
+}
 
 /**
  * 整架补全 — the run over more books than a preview can hold.
@@ -15,7 +27,7 @@ test("a whole-shelf run reports progress and finishes", async ({ page }) => {
   await page.goto("/?demo=1&books=60");
   await page.getByRole("button", { name: "选择", exact: true }).click();
   await page.getByRole("button", { name: "全选" }).click();
-  await page.getByRole("button", { name: "补全信息" }).click();
+  await openBatchFill(page);
 
   const sheet = page.getByRole("dialog");
   await expect(sheet).toContainText("整架补全 60 本");
@@ -43,7 +55,7 @@ test("后台运行关掉弹窗后进度仍在", async ({ page }) => {
   await page.goto("/?demo=1&books=120");
   await page.getByRole("button", { name: "选择", exact: true }).click();
   await page.getByRole("button", { name: "全选" }).click();
-  await page.getByRole("button", { name: "补全信息" }).click();
+  await openBatchFill(page);
 
   const sheet = page.getByRole("dialog");
   await sheet.getByRole("button", { name: /开始补全 120 本/ }).click();
@@ -70,7 +82,7 @@ test("折叠徽章默认只有图标，hover 才弹出计数", async ({ page }) 
   await page.goto("/?demo=1&books=120");
   await page.getByRole("button", { name: "选择", exact: true }).click();
   await page.getByRole("button", { name: "全选" }).click();
-  await page.getByRole("button", { name: "补全信息" }).click();
+  await openBatchFill(page);
 
   const sheet = page.getByRole("dialog");
   await sheet.getByRole("button", { name: /开始补全 120 本/ }).click();

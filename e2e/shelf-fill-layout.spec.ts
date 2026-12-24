@@ -1,4 +1,16 @@
-import { expect, test } from "@playwright/test";
+import { expect, test, type Page } from "@playwright/test";
+
+/** The batch bar folds into 「更多」 below ~950px of pane width. These specs
+ *  are about the fill sheet, not the bar's density, so take either route. */
+async function openBatchFill(page: Page): Promise<void> {
+  const direct = page.getByRole("button", { name: "补全信息" });
+  if (await direct.count()) {
+    await direct.click();
+  } else {
+    await page.getByRole("button", { name: "更多", exact: true }).click();
+    await page.getByRole("menuitem", { name: "补全信息" }).click();
+  }
+}
 
 /**
  * The batch-fill sheet has to fit the window it is drawn in.
@@ -21,7 +33,7 @@ test("the fill sheet fits the window and its list scrolls", async ({ page }) => 
 
   await page.getByRole("button", { name: "选择", exact: true }).click();
   await page.getByRole("button", { name: "全选" }).click();
-  await page.getByRole("button", { name: "补全信息" }).click();
+  await openBatchFill(page);
 
   const sheet = page.getByRole("dialog");
   await expect(sheet).toBeVisible();
