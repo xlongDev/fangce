@@ -931,6 +931,20 @@ pub fn chapters_pending(conn: &Connection, id: &str) -> AppResult<bool> {
     Ok(pending.unwrap_or(0) != 0)
 }
 
+/// Whether this book's chapter rows were written by the current extractor.
+///
+/// Migration 42 added the column with default 0; `chapters::insert` sets it to
+/// 1 on every write. A PDF still at 0 was extracted by the old pdf-extract
+/// pipeline, which dropped glyphs — it is re-extracted on first touch.
+pub fn chapters_reflowed(conn: &Connection, id: &str) -> AppResult<bool> {
+    let reflowed: Option<i64> = conn
+        .query_row("SELECT chapters_reflowed FROM books WHERE id = ?1", params![id], |row| {
+            row.get(0)
+        })
+        .optional()?;
+    Ok(reflowed.unwrap_or(0) != 0)
+}
+
 /// Sets or clears the deferred-extraction flag. `false` is what `backfill`
 /// writes once the text is in; `true` is what the importer writes.
 pub fn set_chapters_pending(conn: &Connection, id: &str, pending: bool) -> AppResult<()> {

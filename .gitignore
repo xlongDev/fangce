@@ -10,6 +10,9 @@ src-tauri/target
 # Tauri generated schemas
 src-tauri/gen/schemas
 
+# PDFium shared libraries fetched by scripts/fetch-pdfium.mjs
+src-tauri/vendor/pdfium
+
 # Test & coverage
 coverage
 

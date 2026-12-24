@@ -222,8 +222,8 @@ fn batch_pack_members(layout: &Layout, path: &Path) -> AppResult<Vec<PathBuf>> {
 /// a release build — where `panic = "unwind"` is what makes this answer
 /// possible at all (see the `compile_error!` in `document/pdf.rs`) — a panic
 /// that reaches the runtime takes the whole application with it. That is not
-/// hypothetical: a Chinese PDF whose Type0 font declares an encoding
-/// pdf-extract does not know took the app down on 2026-10-11.
+/// hypothetical: a Chinese PDF whose Type0 font declared an encoding the old
+/// pdf-extract did not know took the app down on 2026-10-11.
 ///
 /// The guard sits here, at the boundary, rather than in each parser: one
 /// wrapper covers all seven formats and anything added later, where seven

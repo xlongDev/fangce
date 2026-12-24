@@ -73,7 +73,12 @@ reqwest = { version = "0.13.5", default-features = false, features = [
   "system-proxy",
 ] }
 futures-util = "0.3.34"
-pdf-extract = "0.12.1"
+# PDF text and metadata. Chromium's PDFium, loaded at runtime from the
+# prebuilt shared library `scripts/fetch-pdfium.mjs` fetches — pdf-extract
+# (pure Rust, latest 0.12.1) dropped CJK glyphs and inserted glyph spacing,
+# which broke search, summaries and read-aloud. `image` is only for page
+# rendering, which the frontend's pdf.js already owns, so it is off.
+pdfium-render = { version = "0.9.8", default-features = false, features = ["pdfium_latest", "thread_safe"] }
 base64 = "0.23.1"
 tokio-tungstenite = { version = "0.30.0", features = ["rustls-tls-native-roots"] }
 # Only here to pin the process-level CryptoProvider (see `tts.rs::connect`):
@@ -171,18 +176,10 @@ block2 = "0.6.2"
 codegen-units = 1
 lto = true
 opt-level = "s"
-# Not `abort`: the reader contains a panic from a third party rather than
-# letting it take the app down. pdf-extract panics on PDFs it cannot map
-# (`panic!("unsupported encoding …")`, a Type0 font with anything but
-# Identity-H/V), and `document/pdf.rs` catches it with `catch_unwind` — which
-# under `abort` never runs, so one such book aborted the whole process
-# (SIGABRT) instead of importing with a page index and no text. Unwinding is
-# the price of that containment; it is paid once, in binary size.
+# Not `abort`: `document/pdf.rs` keeps its parse inside `catch_unwind`, so a
+# panic in the extraction path is contained to that book instead of aborting
+# the process. Unwinding is the price of that containment; it is paid once, in
+# binary size.
 panic = "unwind"
 strip = true
 
-[profile.release.package.pdf-extract]
-opt-level = 3
-
-[profile.release.package.lopdf]
-opt-level = 3

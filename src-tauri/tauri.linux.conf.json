@@ -1,0 +1,9 @@
+{
+  "bundle": {
+    "resources": {
+      "Credits.rtfd": "Credits.rtfd",
+      "vendor/pdfium/linux-x64/libpdfium.so": "pdfium/libpdfium.so",
+      "vendor/pdfium/linux-x64/LICENSE": "pdfium/LICENSE"
+    }
+  }
+}

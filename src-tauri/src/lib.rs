@@ -330,6 +330,11 @@ pub fn run() -> tauri::Result<()> {
         .setup({
             let registry = registry.clone();
             move |app| {
+                // Where the bundled PDFium library lives once packaged. The
+                // extractor falls back to the vendored copy during dev/tests.
+                if let Ok(dir) = app.path().resource_dir() {
+                    document::pdf::set_resource_dir(dir);
+                }
                 let data_dir = app
                     .path()
                     .app_data_dir()

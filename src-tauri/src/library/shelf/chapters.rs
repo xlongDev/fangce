@@ -235,6 +235,27 @@ pub fn backfill(library: &Library, book_id: &str) -> AppResult<()> {
     })
 }
 
+/// Re-extracts a PDF whose rows still come from the old pdf-extract pipeline.
+///
+/// Migration 42 marked the column 0 for every book that existed when it ran;
+/// `insert` marks 1 on every fresh write. A PDF left at 0 holds the old
+/// extractor's lossy text (dropped glyphs, glyph spacing), so the first
+/// reader / export / assistant touch pays one decode of its own source and
+/// replaces the rows — no shelf-wide re-extraction on upgrade, and search
+/// stays responsive for books nobody has opened.
+pub fn refresh_pdf_text(library: &Library, book_id: &str) -> AppResult<()> {
+    if library.with(|conn| repository::chapters_reflowed(conn, book_id))? {
+        return Ok(());
+    }
+    let (path, format) = library.with(|conn| repository::source(conn, book_id))?;
+    if format != BookFormat::Pdf {
+        return Ok(());
+    }
+    let raw = document::read_chapters(Path::new(&path), format)?;
+    library.with_tx(|tx| replace(tx, book_id, &raw))?;
+    Ok(())
+}
+
 /// The body of one chapter, with the text guaranteed to be there first.
 ///
 /// `reader.chapter` goes through here rather than straight to [`content`],
@@ -251,6 +272,7 @@ pub fn content_ready(
     idx: usize,
 ) -> AppResult<Option<ChapterContent>> {
     backfill(library, book_id)?;
+    refresh_pdf_text(library, book_id)?;
     library.with(|conn| content(conn, book_id, idx))
 }
 
@@ -324,6 +346,7 @@ pub fn reindex(library: &Library, book_id: &str) -> AppResult<Vec<ChapterMeta>> 
 /// and whichever call loses the flag simply finds nothing to do.
 pub fn ensure_text(library: &Library, book_id: &str) -> AppResult<Vec<ChapterMeta>> {
     backfill(library, book_id)?;
+    refresh_pdf_text(library, book_id)?;
     ensure(library, book_id)
 }
 
@@ -374,10 +397,54 @@ mod tests {
     }
 
     #[test]
+    fn an_old_pdf_is_re_extracted_on_first_touch() {
+        // Rows written by the old pdf-extract pipeline are marked 0 by
+        // migration 42. The first read/export touch re-decodes the source with
+        // PDFium and replaces them; a second touch is a no-op.
+        let dir = fixture::temp_dir("refresh-old-pdf");
+        let source = fixture::write_pdf(&dir, "old.pdf", &["Text of page one"], None);
+        let layout = crate::db::Layout::create(dir.join("data")).expect("layout");
+        let library = Library::open(&layout.data_dir).expect("open");
+        library
+            .with_tx(|tx| {
+                tx.execute(
+                    "INSERT INTO books (id, title, sort_title, format, content_hash, file_path, \
+                     file_size, added_at, updated_at) VALUES ('p', 'P', 'p', 'pdf', 'h', ?1, 1, 1, 1)",
+                    params![source.to_string_lossy().to_string()],
+                )?;
+                tx.execute(
+                    "INSERT INTO chapters (book_id, idx, title, content, chars) \
+                     VALUES ('p', 0, '第 1 页', '旧 文 字', 5)",
+                    [],
+                )?;
+                Ok(())
+            })
+            .expect("seed");
+
+        refresh_pdf_text(&library, "p").expect("refresh");
+        let body = library.with(|conn| content(conn, "p", 0)).expect("content").expect("some");
+        assert!(body.paragraphs.iter().any(|p| p.contains("page one")), "{:?}", body.paragraphs);
+        let reflowed: bool = library
+            .with(|conn| {
+                conn.query_row("SELECT chapters_reflowed FROM books WHERE id = 'p'", [], |row| {
+                    row.get::<_, i64>(0)
+                })
+                .map(|flag| flag != 0)
+                .map_err(Into::into)
+            })
+            .expect("flag");
+        assert!(reflowed);
+        // Idempotent: the flag is set, so the second call does not re-extract.
+        refresh_pdf_text(&library, "p").expect("second refresh");
+
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
     fn an_old_pdf_row_is_reflowed_on_read() {
         // Rows written before migration 42 hold one visual line per paragraph
-        // with pdf-extract's glyph spacing. They are cleaned on the way out;
-        // the stored row stays as it was until a re-extraction.
+        // with the old extractor's glyph spacing. They are cleaned on the way
+        // out; the stored row stays as it was until a re-extraction.
         let conn = seed();
         conn.execute(
             "INSERT INTO books (id, title, sort_title, format, content_hash, file_path, file_size, \

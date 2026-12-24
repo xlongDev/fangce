@@ -42,6 +42,10 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev patchelf
+      # PDFium is loaded at runtime from a bundled shared library; fetch it
+      # before the Rust gates (which test the extractor) and the bundler
+      # (which copies it from vendor/pdfium into the app's resources).
+      - run: node scripts/fetch-pdfium.mjs
       - name: Run Rust gates before bundling
         run: |
           cargo fmt --manifest-path src-tauri/Cargo.toml --all -- --check

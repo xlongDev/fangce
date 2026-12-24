@@ -1,0 +1,10 @@
+{
+  "bundle": {
+    "resources": {
+      "Credits.rtfd": "Credits.rtfd",
+      "vendor/pdfium/mac-arm64/libpdfium.dylib": "pdfium/libpdfium-arm64.dylib",
+      "vendor/pdfium/mac-x64/libpdfium.dylib": "pdfium/libpdfium-x64.dylib",
+      "vendor/pdfium/mac-arm64/LICENSE": "pdfium/LICENSE"
+    }
+  }
+}

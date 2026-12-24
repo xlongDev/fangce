@@ -4,41 +4,174 @@
 //! is the text of each page, which is what full-text search, the reader, the
 //! voice and the assistant all consume. Layout, fonts and illustrations are
 //! lost — say so rather than pretending otherwise.
+//!
+//! The parser is Chromium's PDFium, loaded at runtime from the shared library
+//! `scripts/fetch-pdfium.mjs` fetches. The pure-Rust `pdf-extract` it replaced
+//! (0.12.1, the latest) dropped CJK glyphs — 「序」「工」「年」 in a real book —
+//! and left glyph spacing between characters, which broke search, summaries and
+//! read-aloud.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
+use std::sync::OnceLock;
+
+use pdfium_render::prelude::{
+    PdfDocument, PdfDocumentMetadataTagType, PdfPage, PdfPageTextChar, Pdfium, PdfiumError,
+};
 
 use super::{BookMetadata, RawChapter};
 
 use crate::document::plain;
 use crate::error::{AppError, AppResult};
 
+/// `Pdfium` owns raw pointers (the platform font provider), so it is neither
+/// `Send` nor `Sync`. The `thread_safe` crate feature wraps every FFI call in
+/// one process-wide mutex, which is what makes a single shared instance sound
+/// across the blocking worker threads that extract books.
+struct SharedPdfium(Pdfium);
+unsafe impl Send for SharedPdfium {}
+unsafe impl Sync for SharedPdfium {}
+
+/// Bound once: `pdfium-render` keeps its loaded library in a process-wide
+/// cell, so `bind_to_library` succeeds exactly once per process.
+static PDFIUM: OnceLock<Result<SharedPdfium, String>> = OnceLock::new();
+/// The Tauri resource directory, registered from `lib.rs`'s setup hook so the
+/// bundled library is found once the app is packaged.
+static RESOURCE_DIR: OnceLock<PathBuf> = OnceLock::new();
+
+/// Records where the bundled PDFium library lives. Called once from Tauri
+/// setup; tests and dev runs fall back to the vendored copy.
+pub fn set_resource_dir(dir: PathBuf) {
+    let _ = RESOURCE_DIR.set(dir);
+}
+
+/// The library file name inside the resource directory / vendor directory.
+///
+/// macOS ships one dylib per architecture under an arch-suffixed name because
+/// the two release targets are both built on the same arm64 runner and both
+/// land in the same resources map.
+fn bundled_library_name() -> String {
+    #[cfg(target_os = "macos")]
+    {
+        if cfg!(target_arch = "aarch64") {
+            "libpdfium-arm64.dylib".into()
+        } else {
+            "libpdfium-x64.dylib".into()
+        }
+    }
+    #[cfg(target_os = "windows")]
+    {
+        "pdfium.dll".into()
+    }
+    #[cfg(all(unix, not(target_os = "macos")))]
+    {
+        "libpdfium.so".into()
+    }
+}
+
+/// The name the downloaded vendor copy and non-macOS bundles use.
+fn platform_library_name() -> String {
+    #[cfg(target_os = "macos")]
+    {
+        "libpdfium.dylib".into()
+    }
+    #[cfg(target_os = "windows")]
+    {
+        "pdfium.dll".into()
+    }
+    #[cfg(all(unix, not(target_os = "macos")))]
+    {
+        "libpdfium.so".into()
+    }
+}
+
+fn dev_library_path() -> PathBuf {
+    let key = match (std::env::consts::OS, std::env::consts::ARCH) {
+        ("macos", "aarch64") => "mac-arm64",
+        ("macos", _) => "mac-x64",
+        ("windows", _) => "win-x64",
+        _ => "linux-x64",
+    };
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("vendor").join("pdfium").join(key)
+}
+
+fn library_path() -> Option<PathBuf> {
+    if let Ok(path) = std::env::var("FANGCE_PDFIUM_LIB") {
+        let path = PathBuf::from(path);
+        if path.is_file() {
+            return Some(path);
+        }
+    }
+    let bundled = bundled_library_name();
+    let plain = platform_library_name();
+    let mut candidates: Vec<PathBuf> = Vec::new();
+    if let Some(dir) = RESOURCE_DIR.get() {
+        candidates.push(dir.join("pdfium").join(&bundled));
+        candidates.push(dir.join(&bundled));
+        candidates.push(dir.join("pdfium").join(&plain));
+    }
+    if let Ok(exe) = std::env::current_exe()
+        && let Some(dir) = exe.parent()
+    {
+        candidates.push(dir.join("pdfium").join(&bundled));
+        candidates.push(dir.join(&bundled));
+        candidates.push(dir.join(&plain));
+        // The `--mcp` CLI runs without Tauri setup, so on macOS it has to find
+        // the resource bundle the way the app layout puts it next to the exe.
+        candidates.push(dir.join("..").join("Resources").join("pdfium").join(&bundled));
+    }
+    candidates.push(dev_library_path().join(&plain));
+    candidates.into_iter().find(|path| path.is_file())
+}
+
+fn pdfium() -> AppResult<&'static Pdfium> {
+    let cell = PDFIUM.get_or_init(|| {
+        let Some(path) = library_path() else {
+            return Err(
+                "找不到 PDF 引擎（libpdfium），请先运行 node scripts/fetch-pdfium.mjs".into()
+            );
+        };
+        let bindings = Pdfium::bind_to_library(&path)
+            .map_err(|err| format!("无法加载 PDF 引擎 {}：{err}", path.display()))?;
+        Ok(SharedPdfium(Pdfium::new(bindings)))
+    });
+    match cell {
+        Ok(shared) => Ok(&shared.0),
+        Err(message) => Err(AppError::Message(message.clone())),
+    }
+}
+
+const UNREADABLE: &str = "这份 PDF 无法解析，可能已损坏或被加密";
+
+fn load(bytes: &[u8]) -> AppResult<PdfDocument<'_>> {
+    let pdfium = pdfium()?;
+    let opened = catch(|| pdfium.load_pdf_from_byte_slice(bytes, None))
+        .ok_or_else(|| AppError::Parse(UNREADABLE.into()))?;
+    opened.map_err(|err| {
+        tracing::warn!(error = %err, "PDF 加载失败");
+        AppError::Parse(UNREADABLE.into())
+    })
+}
+
 pub fn read_metadata(path: &Path) -> AppResult<BookMetadata> {
     let bytes = std::fs::read(path)?;
-    // One parse answers all three questions. `load_mem` is the expensive half
-    // of this module on a large file (327 ms for 21 MB) and it used to run once
-    // per field, so reading a title and an author cost 645 ms.
-    //
-    // Through `catch`, like every other call into pdf-extract: the parse walks
-    // the same font tables the extraction does, so a file that panics one
-    // panics the other. Unlike the text pass, though, this parse also supplies
-    // the page count that becomes the chapter index. Silently degrading to a
-    // file-name title would shelve a book with zero pages — the reader cannot
-    // draw those — so a failed parse is an error here, not a fallback.
-    let document = catch(|| pdf_extract::Document::load_mem(&bytes))
-        .and_then(Result::ok)
-        .ok_or_else(|| AppError::Parse("这份 PDF 无法解析，可能已损坏或被加密".into()))?;
-
-    let title = info_field(&document, b"Title").unwrap_or_default();
-    // Most PDFs carry no usable Info dictionary; the file name is the honest
-    // fallback for this module's own contract (the shelf repeats the guard, but
-    // `pdf::read_metadata` is also tested on its own).
-    let title = if title.trim().is_empty() { plain::title_from_stem(path) } else { title };
+    // One parse answers title, author and page count. Unlike the text pass,
+    // this one supplies the page count that becomes the chapter index, so a
+    // failed parse is an error here, not a fallback: degrading to a file-name
+    // title would shelve a book with zero pages, which the reader cannot draw.
+    let document = load(&bytes)?;
+    let metadata = document.metadata();
+    let field = |tag| {
+        metadata
+            .get(tag)
+            .map(|value| value.value().trim().to_string())
+            .filter(|value| !value.is_empty())
+    };
+    let title =
+        field(PdfDocumentMetadataTagType::Title).unwrap_or_else(|| plain::title_from_stem(path));
     Ok(BookMetadata {
         title,
-        authors: info_field(&document, b"Author").into_iter().collect(),
-        // Free from the same parse, and the importer needs it: for a PDF the
-        // page count *is* the chapter index.
-        page_count: Some(document.get_pages().len()),
+        authors: field(PdfDocumentMetadataTagType::Author).into_iter().collect(),
+        page_count: Some(document.pages().len() as usize),
         ..Default::default()
     })
 }
@@ -64,22 +197,21 @@ fn page_title(index: usize) -> String {
 /// Blank pages are kept: dropping them would make the reader's page N differ
 /// from the document's page N, which is the one thing a PDF reader must not do.
 ///
-/// Text is optional. pdf-extract matches each font to Unicode and returns an
-/// empty string for fonts it cannot map — measured on a real 413-page book
-/// whose every page came back blank while its structure parsed fine — and a
-/// malformed file can make it panic outright. Neither may cost the reader its
-/// page index: a PDF is fixed layout, so the reader draws the pages with
-/// pdf.js and only needs the count. The text, when there is any, feeds search
-/// and the assistant; when there is none the book still opens and reads.
+/// Text is optional. A page whose text cannot be read (an image-only page, a
+/// font PDFium cannot map) becomes an empty paragraph list, not an error: a
+/// PDF is fixed layout, so the reader draws the pages with pdf.js and only
+/// needs the count. The text, when there is any, feeds search and the
+/// assistant; when there is none the book still opens and reads.
 ///
-/// This is the expensive half — a full decode of every content stream, 974 ms
-/// on a 756-page file — so the importer does not call it. It writes
-/// [`page_index`] instead and `chapters::backfill` comes back for the text.
+/// This is the expensive half — a full decode of every content stream — so the
+/// importer does not call it. It writes [`page_index`] instead and
+/// `chapters::backfill` comes back for the text.
 pub fn read_chapters(path: &Path) -> AppResult<Vec<RawChapter>> {
     let bytes = std::fs::read(path)?;
-    let pages = page_texts(&bytes);
+    let document = load(&bytes)?;
+    let pages: Vec<String> = document.pages().iter().map(|page| page_text(&page)).collect();
     if pages.is_empty() {
-        return Err(AppError::Parse("这份 PDF 无法解析，可能已损坏或被加密".into()));
+        return Err(AppError::Parse(UNREADABLE.into()));
     }
 
     Ok(pages
@@ -92,36 +224,119 @@ pub fn read_chapters(path: &Path) -> AppResult<Vec<RawChapter>> {
         .collect())
 }
 
-/// Per-page text, or one blank entry per page when the text cannot be read.
-///
-/// Falls back to the structural page count (`Document::get_pages`) so a PDF
-/// whose text is unmappable — or whose extraction errored or panicked — still
-/// yields the right number of pages and therefore still opens.
-fn page_texts(bytes: &[u8]) -> Vec<String> {
-    if let Some(Ok(pages)) = catch(|| pdf_extract::extract_text_from_mem_by_pages(bytes))
-        && !pages.is_empty()
-    {
-        return pages;
-    }
-    tracing::warn!("PDF 文本提取失败，仅按页建立索引");
-    let count = catch(|| pdf_extract::Document::load_mem(bytes))
-        .and_then(Result::ok)
-        .map(|document| document.get_pages().len())
-        .unwrap_or(0);
-    vec![String::new(); count]
+/// One positioned glyph on a page, in PDF points (origin bottom-left).
+struct Glyph {
+    ch: char,
+    x: f32,
+    y: f32,
+    left: f32,
+    right: f32,
+    size: f32,
 }
 
-/// `catch_unwind` in one line: `None` when the closure panicked. A malformed
-/// PDF can make pdf-extract panic, and one bad file must not abort a whole
-/// import batch, so every call into it goes through here.
+/// One page's text as visual lines, top to bottom.
+///
+/// `PdfPageText::all()` returns characters in content-stream order and without
+/// line structure: a footer drawn first lands before the title, and every line
+/// runs into the next. Walking the characters instead gives each glyph's
+/// origin and size, so [`lines_from_glyphs`] can rebuild lines in reading
+/// order; [`reflow`] then turns those lines into paragraphs.
+fn page_text(page: &PdfPage<'_>) -> String {
+    let glyphs = match catch(|| collect_glyphs(page)) {
+        Some(Ok(glyphs)) => glyphs,
+        Some(Err(err)) => {
+            tracing::warn!(error = %err, "PDF 页面文本读取失败，按空白页处理");
+            return String::new();
+        }
+        None => {
+            tracing::warn!("PDF 页面文本读取 panic，按空白页处理");
+            return String::new();
+        }
+    };
+    lines_from_glyphs(glyphs).join("\n")
+}
+
+fn collect_glyphs(page: &PdfPage<'_>) -> Result<Vec<Glyph>, PdfiumError> {
+    let text = page.text()?;
+    let mut glyphs = Vec::new();
+    for item in text.chars().iter() {
+        collect_glyph(&item, &mut glyphs);
+    }
+    Ok(glyphs)
+}
+
+fn collect_glyph(item: &PdfPageTextChar<'_>, out: &mut Vec<Glyph>) {
+    let Some(ch) = item.unicode_char() else { return };
+    if ch == '\r' || ch == '\n' || ch == '\t' {
+        return;
+    }
+    let Ok((x, y)) = item.origin() else { return };
+    let size = item.scaled_font_size().value.max(1.0);
+    let (left, right) = match item.loose_bounds() {
+        Ok(bounds) => (bounds.left().value, bounds.right().value),
+        Err(_) => (x.value, x.value + size),
+    };
+    out.push(Glyph { ch, x: x.value, y: y.value, left, right, size });
+}
+
+/// Rebuilds printed lines from positioned glyphs.
+///
+/// Lines run top to bottom (PDF y grows upward), glyphs within a line left to
+/// right. A glyph joins the current line while its baseline is within half an
+/// em of the line's; a horizontal gap wider than a quarter em between glyph
+/// bounds is restored as a space (some PDFs position words with `TJ` offsets
+/// and never draw a space glyph). CJK tracking spaces this introduces are
+/// removed later by [`collapse_glyph_spacing`].
+fn lines_from_glyphs(mut glyphs: Vec<Glyph>) -> Vec<String> {
+    glyphs.sort_by(|a, b| b.y.total_cmp(&a.y).then_with(|| a.x.total_cmp(&b.x)));
+    let mut groups: Vec<Vec<Glyph>> = Vec::new();
+    for glyph in glyphs {
+        let joins = groups.last().is_some_and(|line| {
+            let baseline = line[0].y;
+            let size = line.iter().map(|g| g.size).fold(glyph.size, f32::max);
+            (glyph.y - baseline).abs() <= 0.5 * size
+        });
+        if joins {
+            groups.last_mut().expect("checked above").push(glyph);
+        } else {
+            groups.push(vec![glyph]);
+        }
+    }
+    groups
+        .into_iter()
+        .map(|mut line| {
+            line.sort_by(|a, b| a.x.total_cmp(&b.x));
+            let mut text = String::new();
+            let mut last_right = f32::NAN;
+            let mut last_size = 0f32;
+            for glyph in line {
+                if last_right.is_finite()
+                    && glyph.left - last_right > 0.25 * glyph.size.min(last_size)
+                    && !text.ends_with(' ')
+                    && glyph.ch != ' '
+                {
+                    text.push(' ');
+                }
+                text.push(glyph.ch);
+                last_right = glyph.right.max(glyph.x);
+                last_size = glyph.size;
+            }
+            text
+        })
+        .filter(|line| !line.trim().is_empty())
+        .collect()
+}
+
+/// `catch_unwind` in one line: `None` when the closure panicked. PDFium is C++
+/// and should not panic, but a bug in the wrapper or an unexpected parser state
+/// must not take a whole import batch down with it.
 ///
 /// It only works while unwinding is on: under `panic = "abort"` there is
-/// nothing to catch and the process dies instead — which is exactly how one
-/// Type0 font with a non-Identity encoding took the app down (SIGABRT) on a
-/// release build. Pin the profile here, next to the thing that depends on it.
+/// nothing to catch and the process dies instead. Pin the profile here, next to
+/// the thing that depends on it.
 #[cfg(not(panic = "unwind"))]
 compile_error!(
-    "release 不能用 panic=\"abort\"：pdf.rs 靠 catch_unwind 兜住 pdf-extract 的 panic，abort 下它不生效"
+    "release 不能用 panic=\"abort\"：pdf.rs 靠 catch_unwind 兜住提取过程的 panic，abort 下它不生效"
 );
 fn catch<T>(f: impl FnOnce() -> T) -> Option<T> {
     std::panic::catch_unwind(std::panic::AssertUnwindSafe(f)).ok()
@@ -129,13 +344,13 @@ fn catch<T>(f: impl FnOnce() -> T) -> Option<T> {
 
 /// Splits a page's text into paragraphs.
 ///
-/// pdf-extract emits one line per positioned text run, not one per paragraph:
-/// a sentence that wraps across two visual lines arrives as two lines, and a
-/// CJK line set with extra tracking arrives with a space between every glyph
-/// ("一 觉 醒 来"). Kept as-is, the first splits a sentence at every line end
-/// and the second makes the voice read one character at a time. [`reflow`]
-/// joins wrapped lines and removes the glyph spacing; this is where a page
-/// becomes readable paragraphs.
+/// The extractor hands over printed lines, not paragraphs: a sentence that
+/// wraps across two visual lines arrives as two lines, and a CJK line set with
+/// extra tracking arrives with a space between every glyph ("一 觉 醒 来").
+/// Kept as-is, the first splits a sentence at every line end and the second
+/// makes the voice read one character at a time. [`reflow`] joins wrapped
+/// lines and removes the glyph spacing; this is where a page becomes readable
+/// paragraphs.
 fn paragraphs_of(page: &str) -> Vec<String> {
     let lines: Vec<String> = page.lines().map(str::to_string).collect();
     reflow(&lines)
@@ -152,21 +367,31 @@ fn paragraphs_of(page: &str) -> Vec<String> {
 ///   median line) and does not end a sentence continues into the next line.
 ///   Short lines are headings or the last line of a paragraph and start their
 ///   own; a line ending in 。！？!?… closes its paragraph.
-/// * **Folios** — a bare page number at either end of the page is dropped so
-///   the voice does not read "3" before the title.
+/// * **Folios** — a bare page number at either end of the page is dropped
+///   before lines are joined, so the voice neither opens the page with "3"
+///   nor has it swallowed by the wrapped last line.
 ///
 /// `ponytail:` layout is gone by the time this runs, so the short-line test is
 /// a heuristic (median, not a measured column width). A running header or a
 /// long heading can still join the paragraph under it; that only affects the
 /// spoken text, never the rendered page.
 pub fn reflow(lines: &[String]) -> Vec<String> {
-    let clean: Vec<String> = lines
+    let mut clean: Vec<String> = lines
         .iter()
         .map(|line| collapse_glyph_spacing(line))
         .filter(|line| !line.is_empty())
         .collect();
     if clean.is_empty() {
         return Vec::new();
+    }
+    // A page number is drawn as its own text run at the top or bottom of the
+    // page. Drop it before joining lines, or a wrapped last line swallows it
+    // ("…后台工作，3"). A lone number at either end is a folio, not prose.
+    if clean.len() > 1 && clean.first().is_some_and(|line| is_page_number(line)) {
+        clean.remove(0);
+    }
+    while clean.len() > 1 && clean.last().is_some_and(|line| is_page_number(line)) {
+        clean.pop();
     }
     let mut lengths: Vec<usize> = clean.iter().map(|line| line.chars().count()).collect();
     lengths.sort_unstable();
@@ -199,15 +424,6 @@ pub fn reflow(lines: &[String]) -> Vec<String> {
     if let Some(acc) = current {
         out.push(acc);
     }
-    // A page number is drawn as its own text run, often before the title in
-    // content-stream order. Left in, the voice opens every page with "3". A
-    // lone number at either end of a page is a folio, not prose.
-    if out.len() > 1 && out.first().is_some_and(|p| is_page_number(p)) {
-        out.remove(0);
-    }
-    while out.len() > 1 && out.last().is_some_and(|p| is_page_number(p)) {
-        out.pop();
-    }
     out
 }
 
@@ -218,10 +434,11 @@ fn is_page_number(paragraph: &str) -> bool {
     !text.is_empty() && text.len() <= 4 && text.chars().all(|c| c.is_ascii_digit())
 }
 
-/// Drops the spaces pdf-extract puts between glyphs while keeping real word
-/// spaces. A space goes when both neighbours are single-character tokens, or
-/// either side is CJK, or the neighbours are Latin letters/digits flanked by
-/// CJK ("是：A I越" → "是：AI越") — each is a letter-spaced run, not phrasing.
+/// Drops the spaces a letter-spaced PDF line arrives with while keeping real
+/// word spaces. A space goes when both neighbours are single-character tokens,
+/// or either side is CJK, or the neighbours are Latin letters/digits flanked
+/// by CJK ("是：A I越" → "是：AI越") — each is a letter-spaced run, not
+/// phrasing.
 fn collapse_glyph_spacing(line: &str) -> String {
     let tokens: Vec<&str> = line.split_whitespace().collect();
     let Some(first) = tokens.first() else { return String::new() };
@@ -271,27 +488,30 @@ fn ends_sentence(line: &str) -> bool {
     is_terminal(last)
 }
 
-/// Reads a field out of the PDF Info dictionary, when there is one.
-///
-/// Takes the parsed document rather than its bytes: parsing is the caller's,
-/// and one document answers every field.
-fn info_field(document: &pdf_extract::Document, key: &[u8]) -> Option<String> {
-    // `/Info` is almost always an indirect reference, which has to be followed
-    // to reach the dictionary itself.
-    let object = document.trailer.get(b"Info").ok()?;
-    let info = match object.as_dict() {
-        Ok(dictionary) => dictionary,
-        Err(_) => document.get_object(object.as_reference().ok()?).ok()?.as_dict().ok()?,
-    };
-    let value = info.get(key).ok()?;
-    let text = pdf_extract::decode_text_string(value).ok()?;
-    let trimmed = text.trim();
-    (!trimmed.is_empty()).then(|| trimmed.to_string())
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn lines_are_rebuilt_top_to_bottom_and_restore_word_gaps() {
+        // Two printed lines; the lower line (smaller PDF y) is read second
+        // even though it was painted first, and the gap between "Hello" and
+        // "world" is a TJ offset with no space glyph.
+        let glyph =
+            |ch: char, x: f32, y: f32| Glyph { ch, x, y, left: x, right: x + 8.0, size: 10.0 };
+        let mut glyphs: Vec<Glyph> = Vec::new();
+        // Painted out of order on purpose.
+        for (i, ch) in "world".chars().enumerate() {
+            glyphs.push(glyph(ch, 60.0 + i as f32 * 8.0, 100.0));
+        }
+        for (i, ch) in "Hello".chars().enumerate() {
+            glyphs.push(glyph(ch, 0.0 + i as f32 * 8.0, 100.0));
+        }
+        for (i, ch) in "second line".chars().enumerate() {
+            glyphs.push(glyph(ch, i as f32 * 8.0, 80.0));
+        }
+        assert_eq!(lines_from_glyphs(glyphs), ["Hello world", "second line"]);
+    }
 
     #[test]
     fn blank_lines_become_paragraph_breaks() {
