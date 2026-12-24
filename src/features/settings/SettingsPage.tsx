@@ -34,7 +34,7 @@ import { relaunch } from "@tauri-apps/plugin-process";
 import { GlassButton } from "@/components/glass/button";
 import { GlassDialog } from "@/components/glass/overlay";
 import { GlassInput, GlassSwitch } from "@/components/glass/input";
-import { BrandMark } from "@/components/brand/Mark";
+import appIcon from "../../../src-tauri/icons/128x128@2x.png";
 import {
   ACCENT_PRESETS,
   accentHex,
@@ -1701,13 +1701,11 @@ function AboutSection() {
 
   return (
     <SettingsGroup id="about" icon={Info} title="关于">
-      {/* The mark, then the person behind it, then the machine facts. The
-          brand's own spectrum — the rectangular SVG the sidebar carries —
-          rather than the Dock's squircle: a logo standing alone reads as the
-          app being introduced, an app icon next to an icon chip reads as
-          chrome. */}
+      {/* The app icon itself, then the person behind it, then the machine
+          facts. Reusing the bundle PNG keeps About identical to the Dock and
+          window icon rather than maintaining a second drawing of the mark. */}
       <div className="flex items-center gap-4 px-5 py-4">
-        <BrandMark height={56} label="方册品牌标" />
+        <img src={appIcon} alt="方册品牌标" width={56} height={56} className="h-14 w-14 shrink-0" />
         <div className="min-w-0">
           <p className="text-text-1 text-[15px] font-semibold">
             方册 <span className="text-text-3 ml-1 text-[12px] font-normal">Colophon</span>
