@@ -4,7 +4,7 @@ import {
   DEFAULT_READER_SETTINGS,
   foldScrollDelta,
   pageIsNight,
-  pdfDefaults,
+  formatDefaults,
   updateReadingSpeed,
   useReaderSettings,
 } from "@/stores/reader";
@@ -293,22 +293,28 @@ describe("v14 indent and wash-granularity migration", () => {
   });
 });
 
-describe("pdfDefaults", () => {
+describe("formatDefaults", () => {
   it("opens a PDF as a two-page spread with no page-turn animation", () => {
-    expect(pdfDefaults("pdf", undefined)).toEqual({
+    expect(formatDefaults("pdf", undefined)).toEqual({
       layoutMode: "double",
       pageTransition: "none",
     });
     // An empty own-slot is the same as a fresh book.
-    expect(pdfDefaults("pdf", {})).toEqual({
+    expect(formatDefaults("pdf", {})).toEqual({
       layoutMode: "double",
       pageTransition: "none",
     });
   });
 
+  it("opens Markdown as one continuous scroll", () => {
+    expect(formatDefaults("markdown", undefined)).toEqual({ layoutMode: "scroll" });
+    expect(formatDefaults("markdown", {})).toEqual({ layoutMode: "scroll" });
+    expect(formatDefaults("markdown", { layoutMode: "single" })).toBeNull();
+  });
+
   it("leaves every other format on the app-wide default", () => {
     for (const format of ["epub", "mobi", "azw3", "txt", "cbz", null, undefined]) {
-      expect(pdfDefaults(format, undefined)).toBeNull();
+      expect(formatDefaults(format, undefined)).toBeNull();
     }
   });
 
@@ -316,9 +322,9 @@ describe("pdfDefaults", () => {
     // A reader who set 单页 back, or picked an animation, keeps it on reopen.
     // Presence — not truthiness — is the guard: "none"/"single" are real
     // values, not "unset".
-    expect(pdfDefaults("pdf", { layoutMode: "single" })).toEqual({ pageTransition: "none" });
-    expect(pdfDefaults("pdf", { pageTransition: "pan" })).toEqual({ layoutMode: "double" });
-    expect(pdfDefaults("pdf", { layoutMode: "single", pageTransition: "flip" })).toBeNull();
+    expect(formatDefaults("pdf", { layoutMode: "single" })).toEqual({ pageTransition: "none" });
+    expect(formatDefaults("pdf", { pageTransition: "pan" })).toEqual({ layoutMode: "double" });
+    expect(formatDefaults("pdf", { layoutMode: "single", pageTransition: "flip" })).toBeNull();
   });
 });
 

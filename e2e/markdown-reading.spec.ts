@@ -97,6 +97,20 @@ test("Markdown article renders through foliate with real tables, code, emphasis 
     .poll(async () => (await snapshot(page)).text, { timeout: 15_000 })
     .toContain("走得稳，比走得快重要。");
 
+  // Markdown opens in the continuous-scroll layout by default, unlike EPUB's
+  // single-page default.
+  await expect
+    .poll(() =>
+      page.evaluate(
+        () =>
+          document
+            .querySelector("foliate-view")
+            ?.shadowRoot?.querySelector("foliate-paginator")
+            ?.getAttribute("flow") ?? null,
+      ),
+    )
+    .toBe("scrolled");
+
   const snap = await snapshot(page);
   expect(snap.text, "原始 Markdown 标记不能漏到正文").not.toContain("**");
   expect(snap.text).not.toContain("##");
@@ -185,11 +199,13 @@ test("Markdown H1 headings split the book into separate foliate sections", async
     .poll(async () => (await snapshot(page)).text, { timeout: 15_000 })
     .toContain("第一章");
 
+  await expect.poll(() => page.evaluate(headingVisible, "第二章")).toBe(false);
   await page.getByRole("button", { name: "下一章" }).click();
-  await expect(page.locator("[data-reader-chapter]")).toContainText("第 2 / 2 章", {
-    timeout: 10_000,
-  });
-  await expect(page.locator("[data-reader-chapter]")).toContainText("第二章");
+  // In the continuous-scroll default both sections stay mounted: stepping a
+  // chapter scrolls the next one into view instead of swapping pages. Its
+  // short tail cannot align to the top at the book's end, so assert what the
+  // reader sees rather than the paged chapter readout.
+  await expect.poll(() => page.evaluate(headingVisible, "第二章"), { timeout: 10_000 }).toBe(true);
   await expect
     .poll(async () => (await snapshot(page)).text, { timeout: 10_000 })
     .toContain("短章第一段。");

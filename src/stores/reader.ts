@@ -19,8 +19,9 @@ import type { AnnotationStyle, BookFormat } from "@/types/ipc";
 /**
  * The settings a book may keep for itself: its page's typography, paper and
  * page turn. `layoutMode` and `pageTransition` are both here so a PDF can open
- * as a two-page spread with no animation while an EPUB keeps the shipped
- * single-page + pan default (see `pdfDefaults`).
+ * as a two-page spread with no animation while a Markdown file opens as one
+ * continuous scroll; an EPUB keeps the shipped single-page + pan default
+ * (see `formatDefaults`).
  *
  * 对照阅读 puts two books side by side, and a reader who enlarges one of them
  * is talking about that book, not about the app. Everything *not* in this list
@@ -57,23 +58,30 @@ const BOOK_SET: ReadonlySet<string> = new Set(BOOK_SETTINGS);
  *
  * PDF ships as a two-page spread with no page-turn animation: a PDF is a fixed
  * document, and the reader's first look at one should be two facing pages that
- * do not fly across the screen. Every other format keeps the app-wide default
- * (`single` + `pan`) — the EPUB first-launch decision is untouched.
+ * do not fly across the screen. Markdown ships as one continuous scroll: it has
+ * no physical pages to turn, so a paged layout would invent breaks the source
+ * never had. Every other format keeps the app-wide default (`single` + `pan`) —
+ * the EPUB first-launch decision is untouched.
  *
  * A key that is *present* in the book's own settings wins: the reader changed
  * it (or an earlier seed already set it), so it is never overwritten. Checking
- * key presence rather than truthiness matters here — `"none"` and `"single"`
- * are legitimate values that must survive a re-open.
+ * key presence rather than truthiness matters here — `"none"`, `"single"` and
+ * `"scroll"` are legitimate values that must survive a re-open.
  */
-export function pdfDefaults(
+export function formatDefaults(
   format: BookFormat | string | null | undefined,
   own: BookSettings | undefined,
 ): BookSettings | null {
-  if (format !== "pdf") return null;
-  const patch: BookSettings = {};
-  if (!own || !("layoutMode" in own)) patch.layoutMode = "double";
-  if (!own || !("pageTransition" in own)) patch.pageTransition = "none";
-  return Object.keys(patch).length > 0 ? patch : null;
+  if (format === "pdf") {
+    const patch: BookSettings = {};
+    if (!own || !("layoutMode" in own)) patch.layoutMode = "double";
+    if (!own || !("pageTransition" in own)) patch.pageTransition = "none";
+    return Object.keys(patch).length > 0 ? patch : null;
+  }
+  if (format === "markdown" && (!own || !("layoutMode" in own))) {
+    return { layoutMode: "scroll" };
+  }
+  return null;
 }
 
 /** Reading typography and viewing preferences, persisted across sessions. */
