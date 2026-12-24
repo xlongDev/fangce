@@ -67,7 +67,7 @@ export function ReaderPanels({
   ai,
   verticalAvailable,
   zhAvailable,
-  boldAvailable,
+  typographyAvailable,
 }: {
   panel: Panel;
   bookId: string;
@@ -82,10 +82,10 @@ export function ReaderPanels({
   verticalAvailable: boolean;
   /** Whether the book has flowing text to convert — everything but PDF/CBZ. */
   zhAvailable: boolean;
-  /** Whether the app sets the body text itself and can therefore weight it —
+  /** Whether the app sets the body text itself (font, size, spacing, weight) —
       the same set of books as `zhAvailable`, but a separate question: a
       converter rewrites characters, this one changes a typeface. */
-  boldAvailable: boolean;
+  typographyAvailable: boolean;
   toc: {
     chapters: ChapterMeta[];
     outline: PdfOutlineItem[];
@@ -195,7 +195,7 @@ export function ReaderPanels({
                 bookId={bookId}
                 verticalAvailable={verticalAvailable}
                 zhAvailable={zhAvailable}
-                boldAvailable={boldAvailable}
+                typographyAvailable={typographyAvailable}
               />
             )}
             {panel === "annotations" && (

@@ -105,13 +105,14 @@ export function SettingsPanel({
   bookId = null,
   verticalAvailable = false,
   zhAvailable = false,
-  boldAvailable = false,
+  typographyAvailable = false,
 }: {
   /** The book this panel belongs to: its typography and paper are its own. */
   bookId?: string | null;
   verticalAvailable?: boolean;
   zhAvailable?: boolean;
-  boldAvailable?: boolean;
+  /** Whether the app sets the body text itself; false for PDF/CBZ pages. */
+  typographyAvailable?: boolean;
 }) {
   const settings = useBookSettings(bookId);
   const { update } = settings;
@@ -167,103 +168,107 @@ export function SettingsPanel({
           />
         </Group>
 
-        <Group label="字体">
-          <Chips
-            // The stacks every machine already has first, then the catalogue
-            // fonts the reader installed, then whatever they imported. A custom
-            // entry carries no `stack` of its own: `resolveFont` derives the
-            // family from the key, which is what keeps the picker a plain list
-            // of names.
-            options={[
-              ...panelOptions(FONT_STACKS, FONT_LABELS),
-              ...catalog,
-              ...fonts.map((font) => ({ key: customFontKey(font.id), label: font.name })),
-            ]}
-            value={settings.fontFamily}
-            onChange={(key) => update({ fontFamily: key })}
-          />
-        </Group>
-        <Group label="字号">
-          <div className="flex items-center gap-2">
-            <Stepper
-              label="缩小字号"
-              onClick={() => settings.setFontSize(settings.fontSize - 1)}
-              disabled={settings.fontSize <= MIN_FONT_SIZE}
-            >
-              A
-            </Stepper>
-            <span className="text-text-2 w-8 text-center text-xs tabular-nums">
-              {settings.fontSize}
-            </span>
-            <Stepper
-              label="放大字号"
-              onClick={() => settings.setFontSize(settings.fontSize + 1)}
-              disabled={settings.fontSize >= MAX_FONT_SIZE}
-            >
-              A+
-            </Stepper>
-          </div>
-        </Group>
-        {/* 正文加粗 sits above the 书籍排版 gate rather than inside it: it is
-            the one accessibility override in this panel — the reader who needs
-            it needs it in the book's own layout too — and 跟随书籍 is the
-            default, so a gate would leave it doing nothing out of the box.
-            Offered wherever the app sets the body text itself: a PDF page is a
-            canvas from pdf.js and a comic entry is a plate, and neither has a
-            weight to change. */}
-        {boldAvailable && (
-          <Group label="正文加粗">
-            <Chips
-              options={[
-                { key: false, label: "常规" },
-                { key: true, label: "加粗" },
-              ]}
-              value={settings.bodyBold}
-              onChange={(value) => update({ bodyBold: value })}
-            />
-            <p className="text-text-3 mt-2 w-full text-[11px] leading-relaxed">
-              正文统一应用加粗字重。字体提供粗体字面时调用原生粗体；仅含单一字面时由渲染引擎合成。
-            </p>
-          </Group>
-        )}
-        {/* 使用书籍排版: the book's own paragraph styles stand, so the three
-            settings below it have nothing to win — they only appear when the
-            reader takes the layout back, the way readest hides them. */}
-        <Group label="书籍排版">
-          <Chips
-            options={[
-              { key: true, label: "跟随原书" },
-              { key: false, label: "自定义" },
-            ]}
-            value={settings.bookTypography}
-            onChange={(value) => update({ bookTypography: value })}
-          />
-          <p className="text-text-3 mt-2 w-full text-[11px] leading-relaxed">
-            跟随原书：沿用原书设定的行距、段距与缩进，并使用原书字体。
-          </p>
-        </Group>
-        {!settings.bookTypography && (
+        {/* Everything in this gate changes the body text the app lays out
+            itself. A PDF page is a pdf.js canvas and a comic entry is a plate:
+            neither has a font, size, spacing, indent or weight to change, so
+            the whole typography group is hidden there rather than offering
+            controls that do nothing. */}
+        {typographyAvailable && (
           <>
-            <Group label="行间距">
+            <Group label="字体">
               <Chips
-                options={LINE_HEIGHTS.map((_, index) => ({
-                  key: index,
-                  label: LINE_HEIGHT_LABELS[index]!,
-                }))}
-                value={settings.lineHeightIdx}
-                onChange={(index) => update({ lineHeightIdx: index })}
+                // The stacks every machine already has first, then the catalogue
+                // fonts the reader installed, then whatever they imported. A custom
+                // entry carries no `stack` of its own: `resolveFont` derives the
+                // family from the key, which is what keeps the picker a plain list
+                // of names.
+                options={[
+                  ...panelOptions(FONT_STACKS, FONT_LABELS),
+                  ...catalog,
+                  ...fonts.map((font) => ({ key: customFontKey(font.id), label: font.name })),
+                ]}
+                value={settings.fontFamily}
+                onChange={(key) => update({ fontFamily: key })}
               />
             </Group>
-            <Group label="段间距">
-              <Chips
-                options={PARA_GAPS.map((_, index) => ({
-                  key: index,
-                  label: PARA_GAP_LABELS[index]!,
-                }))}
-                value={settings.paraGapIdx}
-                onChange={(index) => update({ paraGapIdx: index })}
-              />
+            <Group label="字号">
+              <div className="flex items-center gap-2">
+                <Stepper
+                  label="缩小字号"
+                  onClick={() => settings.setFontSize(settings.fontSize - 1)}
+                  disabled={settings.fontSize <= MIN_FONT_SIZE}
+                >
+                  A
+                </Stepper>
+                <span className="text-text-2 w-8 text-center text-xs tabular-nums">
+                  {settings.fontSize}
+                </span>
+                <Stepper
+                  label="放大字号"
+                  onClick={() => settings.setFontSize(settings.fontSize + 1)}
+                  disabled={settings.fontSize >= MAX_FONT_SIZE}
+                >
+                  A+
+                </Stepper>
+              </div>
             </Group>
+            {/* 正文加粗 sits above the 书籍排版 gate rather than inside it: it is
+                the one accessibility override in this panel — the reader who needs
+                it needs it in the book's own layout too — and 跟随书籍 is the
+                default, so a gate would leave it doing nothing out of the box. */}
+            <Group label="正文加粗">
+              <Chips
+                options={[
+                  { key: false, label: "常规" },
+                  { key: true, label: "加粗" },
+                ]}
+                value={settings.bodyBold}
+                onChange={(value) => update({ bodyBold: value })}
+              />
+              <p className="text-text-3 mt-2 w-full text-[11px] leading-relaxed">
+                正文统一应用加粗字重。字体提供粗体字面时调用原生粗体；仅含单一字面时由渲染引擎合成。
+              </p>
+            </Group>
+            {/* 使用书籍排版: the book's own paragraph styles stand, so the three
+                settings below it have nothing to win — they only appear when the
+                reader takes the layout back, the way readest hides them. */}
+            <Group label="书籍排版">
+              <Chips
+                options={[
+                  { key: true, label: "跟随原书" },
+                  { key: false, label: "自定义" },
+                ]}
+                value={settings.bookTypography}
+                onChange={(value) => update({ bookTypography: value })}
+              />
+              <p className="text-text-3 mt-2 w-full text-[11px] leading-relaxed">
+                跟随原书：沿用原书设定的行距、段距与缩进，并使用原书字体。
+              </p>
+            </Group>
+            {!settings.bookTypography && (
+              <>
+                <Group label="行间距">
+                  <Chips
+                    options={LINE_HEIGHTS.map((_, index) => ({
+                      key: index,
+                      label: LINE_HEIGHT_LABELS[index]!,
+                    }))}
+                    value={settings.lineHeightIdx}
+                    onChange={(index) => update({ lineHeightIdx: index })}
+                  />
+                </Group>
+                <Group label="段间距">
+                  <Chips
+                    options={PARA_GAPS.map((_, index) => ({
+                      key: index,
+                      label: PARA_GAP_LABELS[index]!,
+                    }))}
+                    value={settings.paraGapIdx}
+                    onChange={(index) => update({ paraGapIdx: index })}
+                  />
+                </Group>
+              </>
+            )}
           </>
         )}
         <Group label="页边距">
@@ -324,7 +329,7 @@ export function SettingsPanel({
             />
           </div>
         </Group>
-        {!settings.bookTypography && (
+        {typographyAvailable && !settings.bookTypography && (
           <Group label="段首缩进">
             <Chips
               options={[
@@ -673,6 +678,37 @@ export function SettingsPanel({
               value={settings.pdfGap}
               onChange={(value) => update({ pdfGap: value })}
             />
+            {/* Continuous scroll always fits the page's width; the zoom basis
+                only applies to paged single/double layouts. */}
+            {settings.layoutMode !== "scroll" && (
+              <>
+                <p className="text-text-2 mt-2 mb-1.5 text-[12px]">缩放基准</p>
+                <div className="flex flex-wrap gap-1.5">
+                  <Chips
+                    options={[
+                      { key: "fit" as const, label: "适应页面" },
+                      { key: "width" as const, label: "适应宽度" },
+                      { key: "actual" as const, label: "实际大小" },
+                    ]}
+                    value={settings.pdfZoomMode}
+                    onChange={(value) => update({ pdfZoomMode: value })}
+                  />
+                </div>
+              </>
+            )}
+            <p className="text-text-2 mt-2 mb-1.5 text-[12px]">页面旋转</p>
+            <div className="flex flex-wrap gap-1.5">
+              <Chips
+                options={[
+                  { key: 0 as const, label: "0°" },
+                  { key: 90 as const, label: "90°" },
+                  { key: 180 as const, label: "180°" },
+                  { key: 270 as const, label: "270°" },
+                ]}
+                value={settings.pdfRotation}
+                onChange={(value) => update({ pdfRotation: value })}
+              />
+            </div>
             {/* A PDF is a document: 跟随主题 (the default) gives it the colours
               it was published with in the day and the night palette at night,
               and 原色 / 夜间反色 pin either. Independent of the paper surface —

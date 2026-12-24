@@ -36,6 +36,7 @@ import { FULLSCREEN_MARGIN_BONUS, useReaderLayout } from "@/features/reader/useR
 import { applyPosition, columnPitch, flipPage } from "@/features/reader/paging";
 import { usePdfReading } from "@/features/reader/usePdfReading";
 import { useProseReading } from "@/features/reader/useProseReading";
+import { loadPageSize } from "@/lib/pdf";
 import { setTtsWashRule } from "@/features/reader/pdfTextSelection";
 import type { PdfSearchMark } from "@/features/reader/pdfTextSelection";
 import { searchHitNeedle } from "@/features/search/snippet";
@@ -65,6 +66,7 @@ import {
 } from "@/features/reader/readerKeys";
 import { relayRulerLayout, relayRulerTurn } from "@/features/reader/rulerPointer";
 import { medianCpm } from "@/features/reader/pace";
+import { pdfSpreadPages, pdfSpreadStart } from "@/features/reader/pdfSpreads";
 import {
   POSITION_SAVE_DELAY_MS,
   globalProgress,
@@ -335,6 +337,8 @@ export function ReaderView({
     pageNumberPosition,
     pageIndicatorAutoHide,
     pdfFill,
+    pdfRotation,
+    pdfZoomMode,
     pdfNight: pdfNightAxis,
     pdfImageNight,
     pdfGap,
@@ -485,7 +489,9 @@ export function ReaderView({
     [chapters, initialProgress, initialChapter, linkedChapter],
   );
 
-  const [chapterIdx, setChapterIdx] = useState(start.idx);
+  const [chapterIdx, setChapterIdx] = useState(() =>
+    isPdf && layoutMode === "double" ? pdfSpreadStart(start.idx) : start.idx,
+  );
   const [displayProgress, setDisplayProgress] = useState(() =>
     globalProgress(chapters, start.idx, start.fraction),
   );
@@ -737,6 +743,63 @@ export function ReaderView({
     fractionRef,
     setPending,
   });
+  const fullscreenBonus = fullscreen ? FULLSCREEN_MARGIN_BONUS : 0;
+  // 铺满屏幕: PDF pages meet the window edges like Preview; prose keeps the
+  // user margins. Scroll slots and the spread padding both read from these.
+  const margin = isPdf && pdfFill ? 0 : marginX + fullscreenBonus;
+  const blockMargin = isPdf && pdfFill ? 0 : marginY + fullscreenBonus;
+
+  // Real zoom scale, so the header's percentage reads 100% at 1 PDF unit =
+  // 1 CSS px instead of calling a fitted page "100%". Scroll layout always fits
+  // the width; the three bases apply to paged single/double layouts.
+  const pdfFit: "width" | "box" | "none" =
+    pdfZoomMode === "actual" ? "none" : pdfZoomMode === "width" ? "width" : paged ? "box" : "width";
+  const [pdfPageSize, setPdfPageSize] = useState<{ width: number; height: number } | null>(null);
+  useEffect(() => {
+    if (!isPdf) return;
+    let alive = true;
+    void loadPageSize(bookId).then((size) => {
+      if (alive) setPdfPageSize(size);
+    });
+    return () => {
+      alive = false;
+    };
+  }, [bookId, isPdf]);
+  const pdfBox = useMemo(() => {
+    const quarterTurn = pdfRotation % 180 === 90;
+    const unitW = pdfPageSize ? (quarterTurn ? pdfPageSize.height : pdfPageSize.width) : 0;
+    const unitH = pdfPageSize ? (quarterTurn ? pdfPageSize.width : pdfPageSize.height) : 0;
+    const w =
+      layoutMode === "double" ? (viewportW - margin * 2 - pdfGap) / 2 : viewportW - margin * 2;
+    const h = viewportH - blockMargin * 2;
+    const fitScale =
+      unitW > 0 && unitH > 0
+        ? pdfFit === "none"
+          ? 1
+          : pdfFit === "box"
+            ? Math.min(w / unitW, h / unitH)
+            : w / unitW
+        : 0;
+    return { unitW, unitH, w, h, fitScale };
+  }, [
+    pdfPageSize,
+    pdfRotation,
+    pdfFit,
+    layoutMode,
+    viewportW,
+    viewportH,
+    margin,
+    blockMargin,
+    pdfGap,
+  ]);
+  const pdfScale = pdfBox.fitScale > 0 ? pdfBox.fitScale * pdfZoom : null;
+  /** Whether the rendered page actually exceeds the viewport, so native panning
+   *  replaces wheel page-turning. Fitted spreads may use 适应宽度 without ever
+   *  overflowing, and must keep their normal turn gesture. */
+  const pdfPans =
+    isPdf &&
+    pdfScale !== null &&
+    (pdfBox.unitW * pdfScale > pdfBox.w + 1 || pdfBox.unitH * pdfScale > pdfBox.h + 1);
   /** Folds each progress save into the reading-speed estimate. The hook owns
    *  the two refs that used to sit here — see `useReadingPace`. */
   const reportPace = useReadingPace();
@@ -850,11 +913,11 @@ export function ReaderView({
    * wallpaper) keep their syntax untouched.
    */
   const zhAvailable = !chapterIsPage;
-  // 正文加粗 asks a different question of the same set of books: does the app
-  // set the body text, or is the text a picture of itself? A PDF page is a
-  // canvas pdf.js painted and a comic entry is a plate, so neither has a
-  // weight to change and the panel does not offer the switch there.
-  const boldAvailable = !chapterIsPage;
+  // Does the app set the body text itself, or is the text a picture of itself?
+  // A PDF page is a canvas pdf.js painted and a comic entry is a plate, so
+  // neither has a font, size, line height, indent or weight to change — the
+  // panel hides that whole typography group there.
+  const typographyAvailable = !chapterIsPage;
   const zhConverter = useZhConverter(zhAvailable ? settings.zhConvert : "off");
   const displayChapterData = useMemo(() => {
     if (!chapterData || !zhConverter) return chapterData;
@@ -955,6 +1018,21 @@ export function ReaderView({
   useEffect(() => {
     chapterIdxRef.current = chapterIdx;
   }, [chapterIdx]);
+  // Entering double-page mode snaps a right-hand page onto its spread's left
+  // page before the first paint, so the spine never shifts by one sheet.
+  const [prevSpreadLayout, setPrevSpreadLayout] = useState(layoutMode);
+  if (prevSpreadLayout !== layoutMode) {
+    setPrevSpreadLayout(layoutMode);
+    if (isPdf && layoutMode === "double") {
+      const anchor = pdfSpreadStart(chapterIdx);
+      if (anchor !== chapterIdx) {
+        setChapterIdx(anchor);
+        const progress = globalProgress(chapters, anchor, 0);
+        setProgress({ progress });
+        setDisplayProgress(progress);
+      }
+    }
+  }
 
   const goTo = useCallback(
     (idx: number) => {
@@ -972,17 +1050,22 @@ export function ReaderView({
         foliateRef.current?.goToFraction(at);
         return;
       }
-      if (clamped === chapterIdxRef.current) return;
+      // A double-page PDF shows [cover], [2,3], [4,5]…, so a jump to the right
+      // half of a spread lands on the spread itself rather than shifting the
+      // spine by one page.
+      const target =
+        isPdf && layoutModeRef.current === "double" ? pdfSpreadStart(clamped) : clamped;
+      if (target === chapterIdxRef.current) return;
       // A chapter switch invalidates the paragraph queue the voice is walking.
       stop();
-      setNav(clamped > chapterIdxRef.current ? 1 : -1);
-      setChapterIdx(clamped);
+      setNav(target > chapterIdxRef.current ? 1 : -1);
+      setChapterIdx(target);
       // A paged PDF has no scrollable overflow, so its fraction rides on the
       // page index; a later mode switch re-anchors on the same page.
-      if (isPdf) pdfClaimPage(clamped, chapters.length);
+      if (isPdf) pdfClaimPage(target, chapters.length);
       pendingScroll.current = 0;
       if (!isPdf) fractionRef.current = 0;
-      const progress = globalProgress(chapters, clamped, 0);
+      const progress = globalProgress(chapters, target, 0);
       setProgress({ progress });
       setDisplayProgress(progress);
       setFraction(0);
@@ -993,6 +1076,7 @@ export function ReaderView({
       chapterIdxRef,
       chapters,
       isPdf,
+      layoutModeRef,
       pdfClaimPage,
       setProgress,
       stop,
@@ -1348,8 +1432,8 @@ export function ReaderView({
       // Snap to an exact column boundary: the viewport width includes the page
       // margins, so scrolling by clientWidth drifts and slices the next column.
       const mode = layoutModeRef.current;
-      const margin = marginRef.current;
-      const pitch = columnPitch(el, mode, margin);
+      const pageMargin = marginRef.current;
+      const pitch = columnPitch(el, mode, pageMargin);
       const page = pitch > 0 ? (mode === "double" ? 2 : 1) : 0;
       if (page === 0 || pitch <= 0) {
         flipPage(el, pos + dir * el.clientWidth, pageTransition, dir, reduce);
@@ -1374,6 +1458,17 @@ export function ReaderView({
     ],
   );
 
+  /** The PDF's own outline gives us real chapter starts, in reading order. A
+   *  PDF's `chapters` are pages, so stepping them by one would only turn a page
+   *  — and in a spread, `goTo(chapterIdx + 1)` would canonicalise back onto the
+   *  same spread and do nothing at all. */
+  const pdfChapterPages = useMemo(() => {
+    if (!isPdf) return [] as number[];
+    return [
+      ...new Set(outline.map((item) => item.page).filter((p) => p >= 0 && p < chapters.length)),
+    ].toSorted((a, b) => a - b);
+  }, [isPdf, outline, chapters.length]);
+
   /** Chapter step; foliate's sections replace our chapter index for foliate books. */
   const stepChapter = useCallback(
     (dir: 1 | -1) => {
@@ -1381,9 +1476,39 @@ export function ReaderView({
         foliateRef.current?.section(dir);
         return;
       }
+      if (isPdf) {
+        const spread =
+          layoutModeRef.current === "double"
+            ? pdfSpreadPages(chapterIdx, chapters.length)
+            : { left: chapterIdx, right: null };
+        const first = spread.left;
+        const last = spread.right ?? spread.left;
+        const target =
+          dir === 1
+            ? pdfChapterPages.find((page) => page > last)
+            : pdfChapterPages.findLast((page) => page < first);
+        if (target !== undefined) {
+          goTo(target);
+          return;
+        }
+        // Before the first / after the last bookmark: a page turn is still a
+        // better answer than a dead button.
+        flip(dir, false);
+        return;
+      }
       goTo(chapterIdx + dir);
     },
-    [chapterIdx, goTo, useFoliate, foliateRef],
+    [
+      chapterIdx,
+      chapters.length,
+      flip,
+      goTo,
+      isPdf,
+      layoutModeRef,
+      pdfChapterPages,
+      useFoliate,
+      foliateRef,
+    ],
   );
 
   /**
@@ -1460,7 +1585,7 @@ export function ReaderView({
   // natively instead, and a pinch scales rather than flips.
   useEffect(() => {
     if (layoutMode === "scroll") return;
-    if (isPdf && pdfZoom !== 1) return;
+    if (pdfPans) return;
     const el = scrollRef.current;
     if (!el) return;
     const state = dragState.current;
@@ -1529,7 +1654,7 @@ export function ReaderView({
     // settling there would commit a page the reader still has hold of. The
     // overlay lives inside the viewport, so an unmount takes it with it.
     return () => el.removeEventListener("wheel", onWheel);
-  }, [flip, isPdf, layoutMode, pdfZoom]);
+  }, [flip, layoutMode, pdfPans]);
 
   /**
    * One step *along the reading axis*, which is not the same thing as a page.
@@ -2109,12 +2234,6 @@ export function ReaderView({
   const nightPalette = resolveSurface(settings.nightSurface, customSurface);
   const pdfNightOn = pageIsNight(pdfNightAxis, pageNight);
   const pdfNight = pdfNightOn ? { fg: nightPalette.fg, bg: nightPalette.tint } : null;
-  const fullscreenBonus = fullscreen ? FULLSCREEN_MARGIN_BONUS : 0;
-  // 铺满屏幕: PDF pages meet the window edges like Preview; prose keeps the
-  // user margins. Scroll slots and the spread padding both read from these.
-  const margin = isPdf && pdfFill ? 0 : marginX + fullscreenBonus;
-  const blockMargin = isPdf && pdfFill ? 0 : marginY + fullscreenBonus;
-
   // Typography and palette handed to the foliate renderer: the book keeps its
   // own CSS, the injected stylesheet wins over it for the reading settings.
   //
@@ -2383,6 +2502,7 @@ export function ReaderView({
     isPdf,
     onTogglePanel: togglePanel,
     pdfZoom,
+    pdfScale: pdfScale ?? undefined,
     onZoom: (next: number) => stepPdfZoom(next / pdfZoom),
     fontSize,
     onFontSize: setFontSize,
@@ -2414,6 +2534,7 @@ export function ReaderView({
       index={headerIndex}
       total={headerTotal}
       chapterLabel={headerChapter}
+      onJumpTo={isPdf ? (page) => goTo(page - 1) : undefined}
       {...toolProps}
     />
   );
@@ -2614,10 +2735,10 @@ export function ReaderView({
             useFoliate
               ? "relative overflow-hidden"
               : paged
-                ? isPdf && pdfZoom !== 1
+                ? pdfPans
                   ? "relative overflow-auto"
                   : "relative overflow-x-auto overflow-y-hidden"
-                : isPdf && pdfZoom !== 1
+                : pdfPans
                   ? "overflow-auto"
                   : "overflow-y-auto",
           )}
@@ -2673,6 +2794,8 @@ export function ReaderView({
             pdf={{
               gap: pdfGap,
               zoom: pdfZoom,
+              fit: pdfFit,
+              rotation: pdfRotation,
               animated: pdfZoomAnimated,
               night: pdfNight,
               imageNight: pdfImageNight,
@@ -2684,6 +2807,8 @@ export function ReaderView({
               onSearchFocusConsumed: consumePdfSearchFocus,
               onSelection: onPdfSelection,
               onAnnotationClick: onPdfAnnotationClick,
+              onNavigate: (pageIdx) => goTo(pageIdx),
+              onStep: (dir) => flip(dir, false),
               onLayout: handlePdfLayout,
             }}
             foliate={{
@@ -2896,7 +3021,7 @@ export function ReaderView({
           bookId={bookId}
           verticalAvailable={useFoliate}
           zhAvailable={zhAvailable}
-          boldAvailable={boldAvailable}
+          typographyAvailable={typographyAvailable}
           // The drawer's own ✕. Same call as Escape's, so the two cannot drift
           // apart again — that drift is what left the highlights painted.
           onClose={closePanel}

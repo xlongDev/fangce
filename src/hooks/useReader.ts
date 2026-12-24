@@ -1,7 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 
 import { ipc } from "@/lib/ipc";
-import { demoBooks, demoChapter, demoEnabled, demoToc } from "@/lib/demo";
+import { DEMO_PDF_ID, demoBooks, demoChapter, demoEnabled, demoPdfToc, demoToc } from "@/lib/demo";
 import { readPdfOutline, type PdfOutlineItem } from "@/lib/pdf";
 import type { BookImage, BookSummary, ChapterMeta } from "@/types/ipc";
 import { showToast } from "@/stores/toasts";
@@ -28,7 +28,7 @@ export function useReaderToc(bookId: string | null) {
     queryKey: ["reader", "toc", bookId],
     queryFn: () => {
       if (!bookId) return Promise.resolve<ChapterMeta[]>([]);
-      if (demoEnabled()) return Promise.resolve(demoToc);
+      if (demoEnabled()) return Promise.resolve(bookId === DEMO_PDF_ID ? demoPdfToc : demoToc);
       return ipc.readerToc(bookId);
     },
     enabled: bookId !== null,

@@ -286,10 +286,19 @@ function pdfEnabled(): boolean {
 }
 
 /** The fixture PDF's book id, so `demoPdfBytes` knows what it can answer. */
-const PDF_ID = "demo-pdf";
+export const DEMO_PDF_ID = "demo-pdf";
+
+/** The demo PDF has six real pages. In demo mode the chapter list doubles as
+ *  the page list, so it has to match the fixture rather than the prose demo's
+ *  four chapters. */
+export const demoPdfToc: ChapterMeta[] = Array.from({ length: 6 }, (_, idx) => ({
+  idx,
+  title: `第 ${idx + 1} 页`,
+  chars: 0,
+}));
 
 const pdfBook: BookSummary = {
-  id: PDF_ID,
+  id: DEMO_PDF_ID,
   title: "PDF 样书",
   subtitle: null,
   description: null,
@@ -363,7 +372,7 @@ const kindleBook: BookSummary = {
  * showing its honest "PDF 阅读只能在桌面端使用" instead of an empty page.
  */
 export async function demoPdfBytes(bookId: string): Promise<ArrayBuffer | null> {
-  if (bookId !== PDF_ID) return null;
+  if (bookId !== DEMO_PDF_ID) return null;
   const response = await fetch("/demo/pdf-pages.pdf");
   if (!response.ok) throw new Error(`样书 PDF 取不到：HTTP ${response.status}`);
   return response.arrayBuffer();

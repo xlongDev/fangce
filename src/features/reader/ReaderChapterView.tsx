@@ -12,6 +12,7 @@ import type { LayoutMode, PageTransition } from "@/features/reader/theme";
 import type { TtsWashStyle } from "@/features/reader/ttsWash";
 import { SEARCH_HIT_HEX, washCss } from "@/features/reader/ttsWash";
 import type { PdfSearchMark } from "@/features/reader/pdfTextSelection";
+import { pdfNextSpread, pdfSpreadPages } from "@/features/reader/pdfSpreads";
 import { cn } from "@/lib/cn";
 import { useAccentHex } from "@/hooks/useTheme";
 import { useReaderSettings, type PdfImageNight } from "@/stores/reader";
@@ -100,6 +101,8 @@ export function ReaderChapterView({
   pdf: {
     gap: number | undefined;
     zoom: number;
+    fit: "width" | "box" | "none";
+    rotation: 0 | 90 | 180 | 270;
     animated: boolean;
     night: { fg: string; bg: string } | null;
     /** Recorded-raster policy inside that night axis. */
@@ -117,6 +120,8 @@ export function ReaderChapterView({
     searchMarksByPage?: Map<number, PdfSearchMark[]>;
     onSelection: (range: TextRange, rect: DOMRect, pageNumber: number, bottom: number) => void;
     onAnnotationClick: (annotation: Annotation, x: number, y: number, pageNumber: number) => void;
+    onNavigate?: (pageIdx: number) => void;
+    onStep?: (dir: 1 | -1) => void;
     onLayout: (slotHeight: number) => void;
   };
   foliate: {
@@ -210,13 +215,22 @@ export function ReaderChapterView({
     // turns without one.
     //
     // Each page view warms the one a turn will ask for, so that turn is a blit
-    // rather than a 50–150 ms raster. The step is the spread, not one page:
-    // in double-page mode a turn advances both views at once.
+    // rather than a 50–150 ms raster. In double-page mode the turn advances a
+    // whole spread (cover → [2,3] → [4,5]…), so the offset to the next spread's
+    // pages is 1 after the cover and 2 after that.
     // `ponytail:` forward only — a turn is what the reader feels, and a
     // spread's worth of rasters is the memory that buys it. Caching history
     // too would double that for a rarer gesture. See `MAX_RASTERS`.
-    const step = doublePage ? 2 : 1;
-    const prefetchAfter = (page: number) => (page + step <= total ? page + step : null);
+    const spread = doublePage
+      ? pdfSpreadPages(chapterIdx, total)
+      : { left: chapterIdx, right: null };
+    const nextSpread = doublePage ? pdfNextSpread(chapterIdx, total, 1) : null;
+    const prefetchOffset = nextSpread === null ? 1 : nextSpread - spread.left;
+    const prefetchAfter = (page: number) => {
+      if (!doublePage) return page + 1 <= total ? page + 1 : null;
+      if (nextSpread === null) return null;
+      return page + prefetchOffset <= total ? page + prefetchOffset : null;
+    };
     return paged ? (
       <div
         className="mx-auto flex h-full w-full items-stretch justify-center"
@@ -226,49 +240,57 @@ export function ReaderChapterView({
           <Suspense fallback={<p className="text-sm opacity-60">正在准备 PDF 渲染…</p>}>
             <PdfPageView
               bookId={bookId}
-              pageNumber={chapterIdx + 1}
-              prefetchPage={prefetchAfter(chapterIdx + 1)}
-              fit="box"
+              pageNumber={spread.left + 1}
+              prefetchPage={prefetchAfter(spread.left + 1)}
+              fit={pdf.fit}
               zoom={pdf.zoom}
+              rotation={pdf.rotation}
+              rounded={!doublePage}
               animated={pdf.animated}
               nightFg={pdf.night?.fg ?? null}
               nightBg={pdf.night?.bg ?? null}
               imageNight={pdf.imageNight}
-              annotations={pdf.annotationsByPage.get(chapterIdx)}
+              annotations={pdf.annotationsByPage.get(spread.left)}
               ttsWash={pdf.wash}
               searchMarks={pdf.searchMarks}
               searchFocusKey={pdf.searchFocusKey}
               searchInk={pdf.searchInk}
               onSearchFocusConsumed={pdf.onSearchFocusConsumed}
               onSelection={(range, rect, bottom) =>
-                pdf.onSelection(range, rect, chapterIdx + 1, bottom)
+                pdf.onSelection(range, rect, spread.left + 1, bottom)
               }
               onAnnotationClick={(annotation, x, y) =>
-                pdf.onAnnotationClick(annotation, x, y, chapterIdx + 1)
+                pdf.onAnnotationClick(annotation, x, y, spread.left + 1)
               }
+              onNavigate={pdf.onNavigate}
+              onStep={pdf.onStep}
             />
           </Suspense>
         </div>
-        {doublePage && chapterIdx + 1 < total && (
+        {spread.right !== null && (
           <div className="h-full min-w-0 flex-1">
             <Suspense fallback={null}>
               <PdfPageView
                 bookId={bookId}
-                pageNumber={chapterIdx + 2}
-                prefetchPage={prefetchAfter(chapterIdx + 2)}
-                fit="box"
+                pageNumber={spread.right + 1}
+                prefetchPage={prefetchAfter(spread.right + 1)}
+                fit={pdf.fit}
                 zoom={pdf.zoom}
+                rotation={pdf.rotation}
+                rounded={false}
                 animated={pdf.animated}
                 nightFg={pdf.night?.fg ?? null}
                 nightBg={pdf.night?.bg ?? null}
                 imageNight={pdf.imageNight}
-                annotations={pdf.annotationsByPage.get(chapterIdx + 1)}
+                annotations={pdf.annotationsByPage.get(spread.right)}
                 onSelection={(range, rect, bottom) =>
-                  pdf.onSelection(range, rect, chapterIdx + 2, bottom)
+                  pdf.onSelection(range, rect, spread.right! + 1, bottom)
                 }
                 onAnnotationClick={(annotation, x, y) =>
-                  pdf.onAnnotationClick(annotation, x, y, chapterIdx + 2)
+                  pdf.onAnnotationClick(annotation, x, y, spread.right! + 1)
                 }
+                onNavigate={pdf.onNavigate}
+                onStep={pdf.onStep}
               />
             </Suspense>
           </div>
@@ -282,6 +304,7 @@ export function ReaderChapterView({
           margin={margin}
           blockMargin={blockMargin}
           zoom={pdf.zoom}
+          rotation={pdf.rotation}
           animated={pdf.animated}
           nightFg={pdf.night?.fg ?? null}
           nightBg={pdf.night?.bg ?? null}
@@ -295,6 +318,8 @@ export function ReaderChapterView({
           onSearchFocusConsumed={pdf.onSearchFocusConsumed}
           onSelection={pdf.onSelection}
           onAnnotationClick={pdf.onAnnotationClick}
+          onNavigate={pdf.onNavigate}
+          onStep={pdf.onStep}
           onLayout={pdf.onLayout}
         />
       </Suspense>

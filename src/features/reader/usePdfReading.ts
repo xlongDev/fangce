@@ -6,6 +6,7 @@ import type { Annotation, ChapterMeta } from "@/types/ipc";
 import { applyPosition } from "@/features/reader/paging";
 import type { CurlTurn } from "@/features/reader/pdfCurl";
 import { cancelPdfTurn, snapshotPdfTurn } from "@/features/reader/pdfTurn";
+import { pdfNextSpread, pdfSpreadStart } from "@/features/reader/pdfSpreads";
 import { globalProgress } from "@/features/reader/progress";
 import { relayRulerLayout } from "@/features/reader/rulerPointer";
 import type { PendingSelection, TextRange } from "@/features/reader/selection";
@@ -178,8 +179,10 @@ export function usePdfReading({
   const claimPage = useCallback(
     (page: number, chapterCount: number) => {
       // A paged PDF has no scrollable overflow, so its fraction rides on the
-      // page index; a later mode switch re-anchors on the same page.
-      fractionRef.current = chapterCount > 1 ? page / (chapterCount - 1) : 0;
+      // page index; a later mode switch re-anchors on the same page. In a
+      // double-page spread the canonical index is the left page of the pair.
+      const anchor = isPdf && layoutModeRef.current === "double" ? pdfSpreadStart(page) : page;
+      fractionRef.current = chapterCount > 1 ? anchor / (chapterCount - 1) : 0;
       if (layoutModeRef.current === "scroll" && pdfSlotH.current > 0) {
         const el = scrollRef.current;
         if (el) {
@@ -190,7 +193,7 @@ export function usePdfReading({
         }
       }
     },
-    [fractionRef, layoutModeRef, scrollRef],
+    [fractionRef, isPdf, layoutModeRef, scrollRef],
   );
 
   const takeSuppressed = useCallback(() => {
@@ -223,28 +226,28 @@ export function usePdfReading({
 
   const turn = useCallback<PdfReading["turn"]>(
     ({ dir, scrub, chapterIdx, chapterCount, revert, goTo, pageTransition, reduce }) => {
-      // A paged layout turns the pages it shows: one in 单页, the whole pair in
-      // 双页. The reader's "下一页" button and the arrow keys promise the next
-      // *spread*, not the next sheet crossing the spine — a one-page step here
-      // gave [42,43] → [43,44], which reads as a page that did not finish
-      // turning. Scroll layout has no spread and keeps the one-page step.
+      // A paged layout turns the spreads it shows: one page in 单页, the next
+      // spread in 双页. The cover stands alone, so the first turn is a one-page
+      // step [1] → [2,3], and later turns advance two pages [2,3] → [4,5]… The
+      // reader's "下一页" button and the arrow keys promise the next *spread*,
+      // not the next sheet crossing the spine — a one-page step here gave
+      // [42,43] → [43,44], which reads as a page that did not finish turning.
+      // Scroll layout has no spread and keeps the one-page step.
       //
       // The page being left has to be copied out before the step: it lives in
       // the canvas pdf.js is about to redraw, so once the number changes there
       // is nothing left to animate. The copy rides over the incoming page(s)
-      // until the turn is done. The animation is told the step as well, so its
-      // travel and its live Push cover exactly the canvases that change.
-      const step = layoutModeRef.current === "double" ? 2 : 1;
-      // `goTo` clamps the index. A last spread of an odd book still has one
-      // page to reveal on its own; clamp to that final index, then refuse a
-      // turn that would leave the reader on the very page it is already on —
-      // no snapshot of a page that never moves. This is the edge check the
-      // shared `flip` preamble skips for PDF.
-      const target = Math.max(0, Math.min(chapterCount - 1, chapterIdx + dir * step));
-      if (target === chapterIdx) return null;
+      // until the turn is done. The animation is told how many pages the turn
+      // crossed, so its travel and its live Push cover exactly what changed.
+      const double = layoutModeRef.current === "double";
+      const target = double
+        ? pdfNextSpread(chapterIdx, chapterCount, dir)
+        : Math.max(0, Math.min(chapterCount - 1, chapterIdx + dir));
+      if (target === null || target === chapterIdx) return null;
+      const pagesPerTurn: 1 | 2 = double ? (Math.abs(target - chapterIdx) === 1 ? 1 : 2) : 1;
       const sheet =
         layoutModeRef.current !== "scroll"
-          ? snapshotPdfTurn(viewportRef.current, dir, pageTransition, reduce, step)
+          ? snapshotPdfTurn(viewportRef.current, dir, pageTransition, reduce, pagesPerTurn)
           : null;
       goTo(target);
       if (!sheet) return null;

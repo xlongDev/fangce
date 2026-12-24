@@ -75,6 +75,8 @@ export interface ReaderToolButtonsProps {
   isPdf: boolean;
   onTogglePanel: (panel: Exclude<Panel, "none">) => void;
   pdfZoom: number;
+  /** Real scale (1 PDF unit = 1 CSS px) for the readout; falls back to `pdfZoom`. */
+  pdfScale?: number;
   onZoom: (next: number) => void;
   fontSize: number;
   onFontSize: (next: number) => void;
@@ -122,6 +124,68 @@ export interface ReaderHeaderBarProps extends ReaderToolButtonsProps {
   total: number;
   /** Chapter heading, shown for prose books only. */
   chapterLabel: string;
+  /** PDF only: jumps to a 1-based page number. */
+  onJumpTo?: (page: number) => void;
+}
+
+/** Clickable "第 N / M 页" readout for PDFs; becomes a number input in place. */
+function PageJump({
+  index,
+  total,
+  onJump,
+}: {
+  index: number;
+  total: number;
+  onJump: (page: number) => void;
+}) {
+  const [editing, setEditing] = useState(false);
+  const [draft, setDraft] = useState(String(index));
+  const inputRef = useRef<HTMLInputElement>(null);
+  useEffect(() => {
+    if (editing) inputRef.current?.select();
+  }, [editing]);
+  const commit = () => {
+    setEditing(false);
+    const value = Number.parseInt(draft, 10);
+    if (Number.isFinite(value)) onJump(Math.min(total, Math.max(1, value)));
+  };
+  if (editing) {
+    return (
+      <p className="text-text-3 truncate text-xs" data-reader-chapter>
+        第{" "}
+        <input
+          ref={inputRef}
+          type="number"
+          min={1}
+          max={total}
+          value={draft}
+          aria-label="跳转页码"
+          className="border-hairline bg-glass-pane text-text-1 w-10 rounded px-1 text-center text-xs outline-none"
+          onChange={(event) => setDraft(event.target.value)}
+          onBlur={commit}
+          onKeyDown={(event) => {
+            if (event.key === "Enter") commit();
+            if (event.key === "Escape") setEditing(false);
+          }}
+        />{" "}
+        / {total} 页
+      </p>
+    );
+  }
+  return (
+    <button
+      type="button"
+      title="跳转到指定页"
+      onClick={() => {
+        setDraft(String(index));
+        setEditing(true);
+      }}
+      className="text-text-3 focus-visible:focus-ring hover:text-text-1 block cursor-pointer truncate text-xs"
+      data-reader-chapter
+    >
+      第 {index} / {total} 页
+    </button>
+  );
 }
 
 /**
@@ -148,6 +212,7 @@ export function ReaderToolButtons({
   isPdf,
   onTogglePanel,
   pdfZoom,
+  pdfScale,
   onZoom,
   fontSize,
   onFontSize,
@@ -317,7 +382,7 @@ export function ReaderToolButtons({
             className={CHROME_BTN}
             onClick={() => onZoom(1)}
           >
-            <span className={CHROME_READOUT}>{Math.round(pdfZoom * 100)}%</span>
+            <span className={CHROME_READOUT}>{Math.round((pdfScale ?? pdfZoom) * 100)}%</span>
           </GlassIconButton>
           <GlassIconButton
             label="放大页面"
@@ -406,6 +471,7 @@ export function ReaderHeaderBar({
   total,
   isPdf,
   chapterLabel,
+  onJumpTo,
   ...tools
 }: ReaderHeaderBarProps) {
   return (
@@ -431,10 +497,14 @@ export function ReaderHeaderBar({
         >
           {title}
         </p>
-        <p className="text-text-3 truncate text-xs" data-reader-chapter>
-          第 {index} / {total} {isPdf ? "页" : "章"}
-          {!isPdf && chapterLabel && ` · ${chapterLabel}`}
-        </p>
+        {isPdf && onJumpTo ? (
+          <PageJump index={index} total={total} onJump={onJumpTo} />
+        ) : (
+          <p className="text-text-3 truncate text-xs" data-reader-chapter>
+            第 {index} / {total} {isPdf ? "页" : "章"}
+            {!isPdf && chapterLabel && ` · ${chapterLabel}`}
+          </p>
+        )}
       </div>
       <ReaderToolButtons {...tools} isPdf={isPdf} fullscreen={fullscreen} />
     </header>
