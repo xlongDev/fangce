@@ -13,6 +13,7 @@ import {
   SpeakerHigh,
   Star,
   Tag,
+  Trash,
   MagicWand,
 } from "@phosphor-icons/react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
@@ -707,15 +708,17 @@ export function ShelfBatchBar({
                         )}
                       </GlassMenu>
                     )}
-                    <GlassButton
+                    <GlassIconButton
                       size="sm"
                       variant="ghost"
                       className="text-danger"
+                      label="删除"
+                      title="删除选中的书"
                       disabled={selection.count === 0 || busy.delete}
                       onClick={selection.openDelete}
                     >
-                      删除
-                    </GlassButton>
+                      <Trash size={14} />
+                    </GlassIconButton>
                     <GlassButton size="sm" variant="primary" onClick={selection.exit}>
                       完成
                     </GlassButton>
