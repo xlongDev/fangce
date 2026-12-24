@@ -81,6 +81,19 @@ describe("speechUnits", () => {
     expect(units[0]?.source).toBe(2);
   });
 
+  it("drops punctuation-only runs, which Edge answers with no audio", () => {
+    // A spaced-out PDF line used to segment into "回 到 了 1 0 前 。 " plus a
+    // lone "”"; that second unit made the engine return an error and end the
+    // session. Nothing speakable means nothing to send.
+    const units = speechUnits([
+      { index: 0, text: "回 到 了 1 0 前 。 ”" },
+      { index: 1, text: "……”" },
+      { index: 2, text: "下一句。" },
+    ]);
+    expect(units.map((unit) => unit.text)).toEqual(["回 到 了 1 0 前 。", "下一句。"]);
+    expect(units.map((unit) => unit.source)).toEqual([0, 2]);
+  });
+
   it("trims the indentation HTML pretty-printing leaves in front of a run", () => {
     const text = "  一行 文字  ";
     const units = speechUnits([{ index: 0, text }]);

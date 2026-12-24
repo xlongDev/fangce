@@ -317,6 +317,11 @@ export function wordCues(text: string, words: readonly { at: number; text: strin
  */
 export const SPEECH_UNIT_MAX_CHARS = 900;
 
+/** Anything a voice can say: a letter or a digit. A run of punctuation alone
+ *  ("”", "……") is not speakable — Edge answers it with no audio at all, which
+ *  used to end the whole read-aloud session with an error. */
+const SPEAKABLE = /[\p{L}\p{N}]/u;
+
 export function speechUnits(
   sources: readonly SpeechSource[],
   maxChars: number = Number.POSITIVE_INFINITY,
@@ -326,7 +331,7 @@ export function speechUnits(
     if (source.text.trim() === "") continue;
     for (const span of sentenceSpans(source.text)) {
       const { text, start, end } = trimSpan(source.text.slice(span.start, span.end), span.start);
-      if (text === "") continue;
+      if (text === "" || !SPEAKABLE.test(text)) continue;
       if (text.length <= maxChars) {
         units.push({ text, source: source.index, start, end });
         continue;
@@ -340,7 +345,7 @@ export function speechUnits(
         const piece = text.slice(cursor, stop);
         const lead = piece.length - piece.trimStart().length;
         const clean = piece.trim();
-        if (clean !== "") {
+        if (clean !== "" && SPEAKABLE.test(clean)) {
           const from = start + cursor + lead;
           units.push({ text: clean, source: source.index, start: from, end: from + clean.length });
         }

@@ -278,14 +278,97 @@ function collapse(value: string): { compact: string; map: number[] } {
   return { compact, map };
 }
 
+/** Semi-global alignment of `needle` against `layer`, both whitespace-free.
+ *  Returns the layer index each needle character lines up with (`-1` where the
+ *  layer has no counterpart), or `null` when the two do not look like the same
+ *  run of text.
+ *
+ *  Why it exists: pdf-extract drops the odd glyph (a `工` in 工作方式, a `年`
+ *  in 10年前) that pdf.js's layer still draws. One missing character is enough
+ *  to break both the exact and the whitespace-collapsed `indexOf`, which left
+ *  the sentence being read with no wash at all. The alignment tolerates a few
+ *  missing/extra characters and maps the needle's span onto the layer's. */
+function alignNeedle(needle: string, layer: string): Int32Array | null {
+  const n = needle.length;
+  const m = layer.length;
+  if (n < 3 || m === 0) return null;
+  const cols = m + 1;
+  // 0 = diagonal (match or substitution), 1 = needle char absent from the
+  // layer, 2 = layer char absent from the needle.
+  const dir = new Uint8Array((n + 1) * cols);
+  let prev = new Int32Array(cols);
+  let cur = new Int32Array(cols);
+  for (let i = 1; i <= n; i += 1) {
+    cur[0] = i;
+    dir[i * cols] = 1;
+    for (let j = 1; j <= m; j += 1) {
+      const diag = prev[j - 1]! + (needle[i - 1] === layer[j - 1] ? 0 : 1);
+      const up = prev[j]! + 1;
+      const left = cur[j - 1]! + 1;
+      let best = diag;
+      let code = 0;
+      if (up < best) {
+        best = up;
+        code = 1;
+      }
+      if (left < best) {
+        best = left;
+        code = 2;
+      }
+      cur[j] = best;
+      dir[i * cols + j] = code;
+    }
+    [prev, cur] = [cur, prev];
+  }
+  // The layer may start and end anywhere around the needle: free suffix.
+  let end = 0;
+  let best = prev[0]!;
+  for (let j = 1; j <= m; j += 1) {
+    if (prev[j]! < best) {
+      best = prev[j]!;
+      end = j;
+    }
+  }
+  const map = new Int32Array(n).fill(-1);
+  let i = n;
+  let j = end;
+  while (i > 0) {
+    const code = dir[i * cols + j];
+    if (code === 0) {
+      map[i - 1] = j - 1;
+      i -= 1;
+      j -= 1;
+    } else if (code === 1) {
+      i -= 1;
+    } else {
+      j -= 1;
+    }
+  }
+  let matched = 0;
+  let first = -1;
+  let last = -1;
+  for (let at = 0; at < n; at += 1) {
+    const to = map[at]!;
+    if (to < 0) continue;
+    if (first < 0) first = to;
+    last = to;
+    if (needle[at] === layer[to]) matched += 1;
+  }
+  // Four characters in five exact, and the aligned run cannot be much longer
+  // than the needle — a short needle matching scattered characters is noise.
+  if (first < 0 || matched * 5 < n * 4) return null;
+  if (last - first + 1 > n + Math.max(4, Math.ceil(n * 0.25))) return null;
+  return map;
+}
+
 /** Locates `needle` in the layer's joined text and resolves the span
  *  `from..to` (offsets inside the needle) to real layer offsets.
  *
  *  The spoken text comes from the extraction pipeline, the layer from pdf.js's
- *  own: the two disagree on whitespace (pdf.js emits one space per text item)
- *  and occasionally on reading order. An exact match is tried first; the
- *  fallback compares with every whitespace run collapsed, carrying `from..to`
- *  across the collapse on both sides. */
+ *  own: the two disagree on whitespace (pdf.js emits one space per text item),
+ *  occasionally on reading order, and on glyphs the extractor dropped. An
+ *  exact match is tried first, then a whitespace-collapsed match, then a
+ *  fuzzy alignment that tolerates a few missing/extra characters. */
 export function locateLayerText(
   container: HTMLElement,
   needle: string,
@@ -300,9 +383,27 @@ export function locateLayerText(
   const mark = collapse(needle);
   if (mark.compact.length === 0) return null;
   const hit = layer.compact.indexOf(mark.compact);
-  if (hit < 0) return null;
-  const start = layer.map[hit + compactAt(needle, from)];
-  const lastChar = layer.map[hit + compactAt(needle, to) - 1];
+  if (hit >= 0) {
+    const start = layer.map[hit + compactAt(needle, from)];
+    const lastChar = layer.map[hit + compactAt(needle, to) - 1];
+    if (start === undefined || lastChar === undefined) return null;
+    return { start, end: lastChar + 1 };
+  }
+  const aligned = alignNeedle(mark.compact, layer.compact);
+  if (!aligned) return null;
+  const fromAt = compactAt(needle, from);
+  const toAt = compactAt(needle, to);
+  let first = -1;
+  let last = -1;
+  for (let at = fromAt; at < toAt; at += 1) {
+    const layerAt = aligned[at];
+    if (layerAt === undefined || layerAt < 0) continue;
+    if (first < 0) first = layerAt;
+    last = layerAt;
+  }
+  if (first < 0) return null;
+  const start = layer.map[first];
+  const lastChar = layer.map[last];
   if (start === undefined || lastChar === undefined) return null;
   return { start, end: lastChar + 1 };
 }

@@ -44,6 +44,26 @@ describe("locateLayerText", () => {
     expect(hit).toEqual({ start: 3, end: 6 });
   });
 
+  it("still anchors when extraction dropped a glyph the layer draws", () => {
+    // Real page 4 of 不被替代的人: pdf-extract drops 工 (工作方式) and 年
+    // (10年前), so neither the exact nor the collapsed match finds the
+    // sentence, and the whole sentence was read with no wash on the page.
+    const page = layer(
+      "我不假思索地回答：“",
+      "一觉醒来，发现现在的AI只是一场梦，工作方式一下",
+      "回到了10年前。",
+      "”",
+      "对！没有AI可用。",
+    );
+    const needle = "我不假思索地回答：“一觉醒来，发现现在的AI只是一场梦，作方式一下回到了10前。”";
+    expect(locateLayerText(page, needle, 0, needle.length)).toEqual({ start: 0, end: 43 });
+    // The word being read maps across the dropped glyph, not to the needle's
+    // own offsets.
+    expect(locateLayerText(page, needle, 29, 31)).toEqual({ start: 30, end: 32 });
+    expect(locateLayerText(page, needle, 33, 36)).toEqual({ start: 34, end: 37 });
+    expect(locateLayerText(page, needle, 39, 41)).toEqual({ start: 41, end: 43 });
+  });
+
   it("returns null when the text is not on the page", () => {
     expect(locateLayerText(layer("Hello world"), "Goodbye", 0, 3)).toBeNull();
   });
