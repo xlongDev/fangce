@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { ArrowClockwise, Sparkle } from "@phosphor-icons/react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 
@@ -7,11 +7,22 @@ import { AiSpeechButton } from "@/components/common/AiSpeechButton";
 import { AiSpeechText } from "@/components/common/AiSpeechText";
 import { EmptyState } from "@/components/common/EmptyState";
 import { LiveHalo } from "@/components/glass/button";
+import { aiSpeechUnits } from "@/features/reader/aiSpeech";
 import { GuideCards } from "@/features/reader/GuideCards";
+import { warmSpeechTexts } from "@/features/reader/nextChapterSpeech";
 import type { Panel } from "@/features/reader/ReaderChrome";
-import { useAiChat, useAiConfig } from "@/hooks/useAi";
+import { useSpeechVoices } from "@/features/reader/tts";
+import { defaultVoice } from "@/features/reader/voice";
+import { useAiConfig } from "@/hooks/useAi";
+import type { useAiChat } from "@/hooks/useAi";
 import { cn } from "@/lib/cn";
 import { isDesktopRuntime, ipc } from "@/lib/ipc";
+import { useReaderSettings } from "@/stores/reader";
+
+export type GuideChat = Pick<
+  ReturnType<typeof useAiChat>,
+  "text" | "streaming" | "error" | "sendDigest" | "cancel"
+>;
 
 /**
  * The AI reading guide for one book: a summary written from the book's own
@@ -22,20 +33,27 @@ import { isDesktopRuntime, ipc } from "@/lib/ipc";
  * tokens. The text and its staleness come back in one row, so a cached guide
  * is on screen as soon as that query settles: no status round trip first, and
  * no event replay to wait for.
+ *
+ * `chat` is owned by the reader page, not by this drawer: dismissing the panel
+ * by clicking the backdrop leaves the stream listening, so the generation
+ * keeps running in the background and reopening shows its live progress.
  */
 export function GuidePanel({
   bookId,
   chapterIdx,
+  chat,
   onOpenPanel,
 }: {
   bookId: string;
   /** The spine's position, for the one card that can be spoiler-filtered. */
   chapterIdx: number;
+  /** The stream lives above the drawer so closing it never drops the answer. */
+  chat: GuideChat;
   /** The cards under the guide are doorways to the panels that own the data. */
   onOpenPanel: (panel: Exclude<Panel, "none">) => void;
 }) {
   const queryClient = useQueryClient();
-  const { text: streamed, streaming, error, sendDigest, cancel } = useAiChat();
+  const { text: streamed, streaming, error, sendDigest, cancel } = chat;
   const { data: config } = useAiConfig();
   const spoilerSafe = config?.spoilerSafe ?? false;
   // The cast card follows the character panel's rule; the guide and the
@@ -75,6 +93,29 @@ export function GuidePanel({
   // and loading states the single action lives in the state itself, where the
   // reader is already looking.
   const showFooter = hasText || error !== null;
+
+  // A guide opens with a short heading ("一句话概括") followed by a long
+  // sentence. On a cold cache that sentence can take longer to synthesise than
+  // the heading takes to read, so the voice pauses at the boundary. Warm the
+  // first two units into the Rust disk cache while the guide is on screen —
+  // the same trick as `useNextChapterSpeech`, with no model tokens spent.
+  const speechEnabled = useReaderSettings((state) => state.aiSpeechEnabled);
+  const storedVoice = useReaderSettings((state) => state.speechVoiceURI);
+  const { voices } = useSpeechVoices();
+  const voiceUri = storedVoice ?? defaultVoice(voices, null)?.uri ?? null;
+  const warmed = useRef<string | null>(null);
+  useEffect(() => {
+    if (!speechEnabled || !hasText || streaming) return;
+    const stamp = `${bookId}|${voiceUri}|${text.length}`;
+    if (warmed.current === stamp) return;
+    warmed.current = stamp;
+    warmSpeechTexts(
+      voiceUri,
+      aiSpeechUnits(text)
+        .slice(0, 2)
+        .map((unit) => unit.text),
+    );
+  }, [bookId, hasText, speechEnabled, streaming, text, voiceUri]);
 
   return (
     <div className="flex min-h-0 flex-1 flex-col">

@@ -5,7 +5,7 @@ import { AnnotationList } from "@/features/reader/AnnotationList";
 import { AskAiPanel } from "@/features/reader/AskAiPanel";
 import { FoliateSearchPanel } from "@/features/reader/FoliateSearchPanel";
 import type { FoliateSearchHit } from "@/features/reader/FoliateBookView";
-import { GuidePanel } from "@/features/reader/GuidePanel";
+import { GuidePanel, type GuideChat } from "@/features/reader/GuidePanel";
 import { ReaderDrawer } from "@/features/reader/ReaderDrawer";
 import { SettingsPanel } from "@/features/reader/SettingsPanel";
 import { SummaryPanel } from "@/features/reader/SummaryPanel";
@@ -56,6 +56,7 @@ export function panelTitle(panel: Exclude<Panel, "none">): string {
 export function ReaderPanels({
   panel,
   bookId,
+  guideChat,
   onClose,
   onOpenPanel,
   paired = false,
@@ -71,6 +72,8 @@ export function ReaderPanels({
 }: {
   panel: Panel;
   bookId: string;
+  /** The guide's stream, owned by the page so closing the drawer is not a stop. */
+  guideChat: GuideChat;
   onClose: () => void;
   /** Cross-panel doorways: the guide's cards open the panels that own the data. */
   onOpenPanel: (panel: Exclude<Panel, "none">) => void;
@@ -266,7 +269,12 @@ export function ReaderPanels({
               />
             )}
             {panel === "guide" && (
-              <GuidePanel bookId={bookId} chapterIdx={graph.currentIdx} onOpenPanel={onOpenPanel} />
+              <GuidePanel
+                bookId={bookId}
+                chapterIdx={graph.currentIdx}
+                chat={guideChat}
+                onOpenPanel={onOpenPanel}
+              />
             )}
           </Reveal>
         </ReaderDrawer>

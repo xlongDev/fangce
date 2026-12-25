@@ -120,6 +120,7 @@ import { useReadAloud } from "@/hooks/useReadAloud";
 import { useAccentHex } from "@/hooks/useTheme";
 import { useReadingClock, useReadingPace } from "@/hooks/useReading";
 import { useReaderPanels } from "@/hooks/useReaderPanels";
+import { useAiChat } from "@/hooks/useAi";
 import {
   LINE_HEIGHTS,
   PARA_GAPS,
@@ -567,6 +568,17 @@ export function ReaderView({
     setSearch,
     close: closePanel,
   } = useReaderPanels(initialQuery);
+  // The guide's stream belongs to the page, not to the drawer: closing the
+  // panel by clicking the backdrop leaves `aiDigest` running and its words
+  // arriving, so reopening shows live progress instead of an empty state.
+  const guideChat = useAiChat();
+  const resetGuideChat = guideChat.reset;
+  const guideChatBook = useRef(bookId);
+  useEffect(() => {
+    if (guideChatBook.current === bookId) return;
+    guideChatBook.current = bookId;
+    resetGuideChat();
+  }, [bookId, resetGuideChat]);
   // 清空输入框 = 查询退场，墨水跟着退：foliate 的整书命中由此收掉（PDF 侧
   // 由查询数据自己退场驱动各页清除）。关闭抽屉不清——墨水和查询是读者的
   // 上下文，合上面板读命中的那一页不该看着墨水一起消失。
@@ -2520,6 +2532,7 @@ export function ReaderView({
     onHideZhButton: () => settings.update({ zhToolbarButton: false }),
     paired: pair !== null,
     onOpenPair,
+    guideStreaming: guideChat.streaming && panel !== "guide",
   } satisfies ReaderToolButtonsProps;
 
   const headerBar = (
@@ -3019,6 +3032,7 @@ export function ReaderView({
           // rule hold even for the frame before it runs.
           panel={secondary ? "none" : panel}
           bookId={bookId}
+          guideChat={guideChat}
           verticalAvailable={useFoliate}
           zhAvailable={zhAvailable}
           typographyAvailable={typographyAvailable}

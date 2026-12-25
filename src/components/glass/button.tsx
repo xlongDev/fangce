@@ -124,6 +124,8 @@ interface GlassIconButtonProps extends Omit<HTMLMotionProps<"button">, "ref" | "
    *  (the strong accent action), `accent-glass` (the quiet accent action) or
    *  `subtle` (a button inside a row that should stay flat). */
   variant?: Variant;
+  /** Carries 霞 when the button owns a running job. */
+  live?: boolean;
   children?: ReactNode;
 }
 

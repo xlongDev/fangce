@@ -106,6 +106,9 @@ export interface ReaderToolButtonsProps {
   /** Which way the one popover in this cluster opens. A pair mounts the
    *  cluster in the bar at the bottom, where "down" is off-screen. */
   menuPlacement?: "down" | "up";
+  /** A guide is still generating with the drawer closed: the button carries
+   *  霞 so the background run is visible, and reopens its progress. */
+  guideStreaming?: boolean;
 }
 
 export interface ReaderHeaderBarProps extends ReaderToolButtonsProps {
@@ -231,6 +234,7 @@ export function ReaderToolButtons({
   paired,
   onOpenPair,
   menuPlacement = "down",
+  guideStreaming = false,
 }: ReaderToolButtonsProps) {
   return (
     <div className="flex flex-wrap items-center gap-1">
@@ -311,6 +315,8 @@ export function ReaderToolButtons({
         label="AI 导读"
         size="sm"
         className={CHROME_BTN}
+        live={guideStreaming}
+        title={guideStreaming ? "导读正在后台生成，点击查看进度" : undefined}
         onClick={() => onTogglePanel("guide")}
       >
         <Sparkle size={16} />

@@ -7,7 +7,7 @@ import { GuidePanel } from "./GuidePanel";
 
 // The hook and the query are the seams: the panel either reads a cached guide
 // or waits for the reader to ask. Both are cheap to state here.
-const { chat, state, queryClient } = vi.hoisted(() => ({
+const { chat, state, queryClient, warmSpeechTexts } = vi.hoisted(() => ({
   chat: {
     text: "",
     streaming: false,
@@ -21,10 +21,19 @@ const { chat, state, queryClient } = vi.hoisted(() => ({
     spoilerSafe: false,
   },
   queryClient: { invalidateQueries: vi.fn() },
+  warmSpeechTexts: vi.fn(),
 }));
 vi.mock("@/hooks/useAi", () => ({
-  useAiChat: () => chat,
   useAiConfig: () => ({ data: { spoilerSafe: state.spoilerSafe } }),
+}));
+vi.mock("@/features/reader/tts", () => ({
+  useSpeechVoices: () => ({
+    voices: [{ uri: "edge:zh-CN-YunjianNeural", name: "云健", lang: "zh-CN", engine: "edge" }],
+    edgeError: null,
+  }),
+}));
+vi.mock("@/features/reader/nextChapterSpeech", () => ({
+  warmSpeechTexts: (...args: unknown[]) => warmSpeechTexts(...args),
 }));
 vi.mock("@tanstack/react-query", () => ({
   // Keyed, because the panel renders the guide cards too: one blanket `data`
@@ -44,7 +53,7 @@ function Probe() {
 function mount() {
   render(
     <MemoryRouter initialEntries={["/reader"]}>
-      <GuidePanel bookId="b1" chapterIdx={4} onOpenPanel={() => {}} />
+      <GuidePanel bookId="b1" chapterIdx={4} chat={chat} onOpenPanel={() => {}} />
       <Probe />
     </MemoryRouter>,
   );
@@ -62,6 +71,7 @@ describe("GuidePanel", () => {
     state.guide = null;
     state.spoilerSafe = false;
     queryClient.invalidateQueries.mockClear();
+    warmSpeechTexts.mockClear();
   });
 
   it("separates the provider's verdict from its advice", () => {
@@ -145,6 +155,27 @@ describe("GuidePanel", () => {
     expect(screen.getByText(/重新生成才跟得上/)).toBeTruthy();
     // Opening a stale guide is not consent to regenerate it.
     expect(chat.sendDigest).not.toHaveBeenCalledWith("b1", true);
+  });
+
+  it("warms the opening units of a cached guide so the short heading does not pause before the first sentence", () => {
+    state.guide = {
+      text: "# 一句话概括\n\n《脉络：小我与大势》沿着时间轴线与空间维度，把历史串成宏观脉络。\n\n这本书讲什么",
+      stale: false,
+    };
+    mount();
+
+    expect(warmSpeechTexts).toHaveBeenCalledWith("edge:zh-CN-YunjianNeural", [
+      "一句话概括",
+      "《脉络：小我与大势》沿着时间轴线与空间维度，把历史串成宏观脉络。",
+    ]);
+  });
+
+  it("does not warm a guide that is still streaming", () => {
+    chat.text = "# 一句话概括";
+    chat.streaming = true;
+    mount();
+
+    expect(warmSpeechTexts).not.toHaveBeenCalled();
   });
 
   it("only calls refresh when the reader already has a guide", async () => {
