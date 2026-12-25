@@ -17,6 +17,8 @@ import type {
   ImportOutcome,
   ImportProgress,
   KindleSendProgress,
+  LibraryCleanupProgress,
+  LibraryMigrationProgress,
   RagProgress,
   SourceProgress,
   SummaryProgress,
@@ -364,6 +366,12 @@ const IMPORT_PROGRESS_EVENT = "book://import-progress";
 /** Event the backend emits once per book while a batch delete runs. */
 const DELETE_PROGRESS_EVENT = "book://delete-progress";
 
+/** Event the backend emits once per book while copying into/out of the library. */
+const LIBRARY_MIGRATION_PROGRESS_EVENT = "book://migration-progress";
+
+/** Event the backend emits once per book while cleaning redundant library copies. */
+const LIBRARY_CLEANUP_PROGRESS_EVENT = "book://cleanup-progress";
+
 /** Event the backend emits while a batch of books is sent to Kindle. */
 const KINDLE_SEND_PROGRESS_EVENT = "kindle://send-progress";
 
@@ -472,6 +480,26 @@ export async function onKindleSendProgress(
 ): Promise<UnlistenFn | undefined> {
   if (!isTauri()) return undefined;
   return listen<KindleSendProgress>(KINDLE_SEND_PROGRESS_EVENT, (event) => handler(event.payload));
+}
+
+/** Subscribes to per-book copy progress for 复制进书库 / 转为原地读. */
+export async function onLibraryMigrationProgress(
+  handler: (progress: LibraryMigrationProgress) => void,
+): Promise<UnlistenFn | undefined> {
+  if (!isTauri()) return undefined;
+  return listen<LibraryMigrationProgress>(LIBRARY_MIGRATION_PROGRESS_EVENT, (event) =>
+    handler(event.payload),
+  );
+}
+
+/** Subscribes to per-book progress while cleaning redundant library copies. */
+export async function onLibraryCleanupProgress(
+  handler: (progress: LibraryCleanupProgress) => void,
+): Promise<UnlistenFn | undefined> {
+  if (!isTauri()) return undefined;
+  return listen<LibraryCleanupProgress>(LIBRARY_CLEANUP_PROGRESS_EVENT, (event) =>
+    handler(event.payload),
+  );
 }
 
 /** Subscribes to streamed AI chunks; no-op outside the Tauri shell. */

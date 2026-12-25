@@ -145,6 +145,8 @@ pub fn run() -> tauri::Result<()> {
             commands::book::book_relink,
             commands::book::book_copy_into_library,
             commands::book::book_copy_out_of_library,
+            commands::book::book_cleanup_copies_preview,
+            commands::book::book_cleanup_copies,
             commands::book::book_export,
             commands::book::book_export_with_metadata,
             commands::book::book_source_url,
@@ -579,6 +581,8 @@ mod specta_bindings {
                 commands::book::book_relink,
                 commands::book::book_copy_into_library,
                 commands::book::book_copy_out_of_library,
+                commands::book::book_cleanup_copies_preview,
+                commands::book::book_cleanup_copies,
                 commands::book::book_cover_save,
                 commands::book::book_import,
                 commands::book::book_scan_paths,
@@ -721,6 +725,8 @@ mod specta_bindings {
             .typ::<commands::summary::SummaryProgress>()
             .typ::<commands::source::SourceProgress>()
             .typ::<commands::kindle::KindleSendProgress>()
+            .typ::<commands::book::LibraryMigrationProgress>()
+            .typ::<commands::book::LibraryCleanupProgress>()
             .typ::<tts_export::AudiobookExportProgress>()
             .error_handling(tauri_specta::ErrorHandlingMode::Throw)
             .dangerously_cast_bigints_to_number();

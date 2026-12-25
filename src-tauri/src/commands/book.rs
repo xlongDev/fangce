@@ -31,6 +31,23 @@ pub const IMPORT_PROGRESS_EVENT: &str = "book://import-progress";
 /// [`IMPORT_PROGRESS_EVENT`]: a long batch is a counter, not a frozen shelf.
 pub const DELETE_PROGRESS_EVENT: &str = "book://delete-progress";
 
+/// Emitted once per book while a copy-into-library or copy-out-of-library
+/// batch runs. Same reason as import/delete: hundreds of files are minutes of
+/// copying, and a frozen dialog reads as a hang.
+pub const LIBRARY_MIGRATION_PROGRESS_EVENT: &str = "book://migration-progress";
+
+/// Progress of one migration batch, correlated by `request_id` so a late event
+/// from an older run cannot move the current pill.
+#[derive(specta::Type, Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LibraryMigrationProgress {
+    pub request_id: String,
+    pub done: usize,
+    pub total: usize,
+    /// Title of the book whose copy just finished, for the pill's live line.
+    pub title: String,
+}
+
 /// `book.list`
 #[tauri::command]
 #[specta::specta]
@@ -341,11 +358,14 @@ pub struct CopyIntoLibraryOutcome {
 #[tauri::command]
 #[specta::specta]
 pub async fn book_copy_into_library(
+    app: AppHandle,
     state: State<'_, AppState>,
     ids: Vec<String>,
+    request_id: String,
 ) -> AppResult<CopyIntoLibraryOutcome> {
     let library = state.library.clone();
     let books_dir = state.layout.books_dir.clone();
+    let total = ids.len();
     tauri::async_runtime::spawn_blocking(move || {
         let mut outcome = CopyIntoLibraryOutcome {
             copied: 0,
@@ -353,23 +373,53 @@ pub async fn book_copy_into_library(
             missing: Vec::new(),
             failed: Vec::new(),
         };
-        for id in ids {
-            match copy_into_library_one(&library, &books_dir, &id) {
+        emit_migration_progress(&app, &request_id, &library, "", 0, total);
+        for (index, id) in ids.iter().enumerate() {
+            match copy_into_library_one(&library, &books_dir, id) {
                 Ok(true) => outcome.copied += 1,
                 Ok(false) => outcome.skipped += 1,
                 Err(err) => record_migration_failure(
                     &library,
-                    &id,
+                    id,
                     err,
                     &mut outcome.missing,
                     &mut outcome.failed,
                 ),
             }
+            emit_migration_progress(&app, &request_id, &library, id, index + 1, total);
         }
         Ok(outcome)
     })
     .await
     .map_err(|err| AppError::Message(format!("复制进书库被中断：{err}")))?
+}
+
+/// One progress event per processed book, with its title so the pill can say
+/// which copy just landed instead of showing a bare counter.
+fn emit_migration_progress(
+    app: &AppHandle,
+    request_id: &str,
+    library: &Library,
+    id: &str,
+    done: usize,
+    total: usize,
+) {
+    let title = if id.is_empty() {
+        String::new()
+    } else {
+        library
+            .with(|conn| repository::get(conn, id))
+            .ok()
+            .flatten()
+            .map(|book| book.title)
+            .unwrap_or_default()
+    };
+    // A closed window simply stops listening; the returned outcome is the
+    // authoritative end state either way.
+    let _ = app.emit(
+        LIBRARY_MIGRATION_PROGRESS_EVENT,
+        LibraryMigrationProgress { request_id: request_id.to_string(), done, total, title },
+    );
 }
 
 fn record_migration_failure(
@@ -443,13 +493,16 @@ pub struct CopyOutOfLibraryOutcome {
 #[tauri::command]
 #[specta::specta]
 pub async fn book_copy_out_of_library(
+    app: AppHandle,
     state: State<'_, AppState>,
     ids: Vec<String>,
     dir: String,
+    request_id: String,
 ) -> AppResult<CopyOutOfLibraryOutcome> {
     let library = state.library.clone();
     let data_dir = state.layout.data_dir.canonicalize().unwrap_or(state.layout.data_dir.clone());
     let books_dir = state.layout.books_dir.canonicalize().unwrap_or(state.layout.books_dir.clone());
+    let total = ids.len();
     tauri::async_runtime::spawn_blocking(move || {
         let target_dir = PathBuf::from(&dir)
             .canonicalize()
@@ -466,18 +519,20 @@ pub async fn book_copy_out_of_library(
             missing: Vec::new(),
             failed: Vec::new(),
         };
-        for id in ids {
-            match copy_out_of_library_one(&library, &books_dir, &target_dir, &id) {
+        emit_migration_progress(&app, &request_id, &library, "", 0, total);
+        for (index, id) in ids.iter().enumerate() {
+            match copy_out_of_library_one(&library, &books_dir, &target_dir, id) {
                 Ok(true) => outcome.copied += 1,
                 Ok(false) => outcome.skipped += 1,
                 Err(err) => record_migration_failure(
                     &library,
-                    &id,
+                    id,
                     err,
                     &mut outcome.missing,
                     &mut outcome.failed,
                 ),
             }
+            emit_migration_progress(&app, &request_id, &library, id, index + 1, total);
         }
         Ok(outcome)
     })
@@ -509,10 +564,7 @@ fn copy_out_of_library_one(
     if !path.canonicalize().map(|p| p.starts_with(&books)).unwrap_or(false) {
         return Err(AppError::InvalidArgument("书库副本不在书库目录内".into()));
     }
-    let dest = target_dir.join(safe_filename(&title, format.extension()));
-    if std::fs::symlink_metadata(&dest).is_ok() {
-        return Err(AppError::InvalidArgument("目标位置已有同名文件".into()));
-    }
+    let dest = unique_dest(target_dir, &title, format.extension())?;
     if let Err(err) = std::fs::copy(&path, &dest) {
         std::fs::remove_file(&dest).ok();
         return Err(err.into());
@@ -535,11 +587,13 @@ fn copy_out_of_library_one(
 }
 
 /// A readable file name from the shelf's title, bounded by 180 bytes so a
-/// long CJK title cannot hit the filesystem's 255-byte name limit.
-fn safe_filename(title: &str, ext: &str) -> String {
+/// long CJK title cannot hit the filesystem's 255-byte name limit. `suffix`
+/// (`" (2)"`, ...) is accounted for inside the same budget.
+fn safe_filename_with_suffix(title: &str, ext: &str, suffix: &str) -> String {
     let mut stem = String::new();
+    let limit = 180usize.saturating_sub(suffix.len());
     for ch in title.chars() {
-        if stem.len() + ch.len_utf8() > 180 {
+        if stem.len() + ch.len_utf8() > limit {
             break;
         }
         if matches!(ch, '/' | '\\' | ':' | '*' | '?' | '"' | '<' | '>' | '|') || ch.is_control() {
@@ -550,7 +604,202 @@ fn safe_filename(title: &str, ext: &str) -> String {
     }
     let stem = stem.trim().trim_matches('.').trim();
     let stem = if stem.is_empty() { "book" } else { stem };
-    format!("{stem}.{ext}")
+    format!("{stem}{suffix}.{ext}")
+}
+
+/// First free path for one book in `target_dir`. Two different book rows can
+/// share a title and format (different editions, same name); the first copy in
+/// a batch creates the file and the second must not overwrite it. Appending
+/// ` (2)`, ` (3)`... keeps both files with no data loss.
+fn unique_dest(target_dir: &Path, title: &str, ext: &str) -> AppResult<PathBuf> {
+    for n in 1..=999 {
+        let suffix = if n == 1 { String::new() } else { format!(" ({n})") };
+        let dest = target_dir.join(safe_filename_with_suffix(title, ext, &suffix));
+        if std::fs::symlink_metadata(&dest).is_err() {
+            return Ok(dest);
+        }
+    }
+    Err(AppError::InvalidArgument("同名副本过多，无法为这本书分配文件名".into()))
+}
+
+/// Emitted once per book while redundant library copies are cleaned up.
+pub const LIBRARY_CLEANUP_PROGRESS_EVENT: &str = "book://cleanup-progress";
+
+#[derive(specta::Type, Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LibraryCleanupProgress {
+    pub request_id: String,
+    pub done: usize,
+    pub total: usize,
+    pub title: String,
+    pub freed_bytes: u64,
+}
+
+#[derive(specta::Type, Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CleanupCopiesPreview {
+    pub cleanable: usize,
+    pub bytes: u64,
+    pub skipped: usize,
+    /// First few reasons a copy cannot be cleaned, for the confirmation dialog.
+    pub reasons: Vec<String>,
+}
+
+#[derive(specta::Type, Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CleanupCopiesOutcome {
+    pub deleted: usize,
+    pub bytes: u64,
+    pub skipped: usize,
+    pub failed: Vec<String>,
+}
+
+struct CleanupCandidate {
+    title: String,
+    library_copy: PathBuf,
+    external_path: PathBuf,
+    content_hash: String,
+    size: u64,
+}
+
+/// External books whose library copy still exists. One query for the whole
+/// shelf, then metadata-only checks for the preview — hashing 40 GB of files
+/// just to show a button would take minutes.
+fn cleanup_candidates(
+    library: &Library,
+    books_dir: &Path,
+) -> AppResult<(Vec<CleanupCandidate>, usize, Vec<String>)> {
+    let rows = library.with(|conn| -> AppResult<Vec<_>> {
+        let mut stmt = conn.prepare(
+            "SELECT b.id, b.title, b.format, b.file_path, b.content_hash, b.file_size \
+             FROM books b JOIN external_books e ON e.book_id = b.id \
+             WHERE b.deleted_at IS NULL",
+        )?;
+        let mapped = stmt.query_map([], |row| {
+            Ok((
+                row.get::<_, String>(0)?,
+                row.get::<_, String>(1)?,
+                row.get::<_, String>(2)?,
+                row.get::<_, String>(3)?,
+                row.get::<_, String>(4)?,
+                row.get::<_, i64>(5)?,
+            ))
+        })?;
+        let mut out = Vec::new();
+        for row in mapped {
+            out.push(row?);
+        }
+        Ok(out)
+    })?;
+    let mut candidates = Vec::new();
+    let mut skipped = 0usize;
+    let mut reasons = Vec::new();
+    for (id, title, format, file_path, content_hash, size) in rows {
+        let Some(format) = document::BookFormat::from_path(Path::new(&format!(
+            "x.{}",
+            format.to_ascii_lowercase()
+        ))) else {
+            continue;
+        };
+        let library_copy = books_dir.join(format!("{id}.{}", format.extension()));
+        if std::fs::symlink_metadata(&library_copy).is_err() {
+            continue;
+        }
+        let external_path = PathBuf::from(&file_path);
+        let ok = content_hash.len() == 64
+            && std::fs::metadata(&external_path).map(|m| m.len() == size as u64).unwrap_or(false);
+        if ok {
+            candidates.push(CleanupCandidate {
+                title,
+                library_copy,
+                external_path,
+                content_hash,
+                size: size as u64,
+            });
+        } else {
+            skipped += 1;
+            if reasons.len() < 8 {
+                reasons.push(format!("{title}：外置文件缺失或大小不符"));
+            }
+        }
+    }
+    Ok((candidates, skipped, reasons))
+}
+
+/// `book.cleanupCopiesPreview` — how many redundant library copies can be
+/// deleted right now, and why the rest are kept.
+#[tauri::command]
+#[specta::specta]
+pub async fn book_cleanup_copies_preview(
+    state: State<'_, AppState>,
+) -> AppResult<CleanupCopiesPreview> {
+    let library = state.library.clone();
+    let books_dir = state.layout.books_dir.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let (candidates, skipped, reasons) = cleanup_candidates(&library, &books_dir)?;
+        Ok(CleanupCopiesPreview {
+            cleanable: candidates.len(),
+            bytes: candidates.iter().map(|c| c.size).sum(),
+            skipped,
+            reasons,
+        })
+    })
+    .await
+    .map_err(|err| AppError::Message(format!("检查书库副本被中断：{err}")))?
+}
+
+/// `book.cleanupCopies` — deletes only library copies whose external twin is
+/// verified byte-for-byte against `books.content_hash`. Never touches the
+/// database, covers, or any external file; a failed check skips that book.
+#[tauri::command]
+#[specta::specta]
+pub async fn book_cleanup_copies(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    request_id: String,
+) -> AppResult<CleanupCopiesOutcome> {
+    let library = state.library.clone();
+    let books_dir = state.layout.books_dir.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let (candidates, skipped, reasons) = cleanup_candidates(&library, &books_dir)?;
+        let total = candidates.len();
+        let mut outcome = CleanupCopiesOutcome { deleted: 0, bytes: 0, skipped, failed: reasons };
+        let emit = |done: usize, title: &str, freed_bytes: u64| {
+            let _ = app.emit(
+                LIBRARY_CLEANUP_PROGRESS_EVENT,
+                LibraryCleanupProgress {
+                    request_id: request_id.clone(),
+                    done,
+                    total,
+                    title: title.to_string(),
+                    freed_bytes,
+                },
+            );
+        };
+        emit(0, "", 0);
+        for (index, candidate) in candidates.iter().enumerate() {
+            let reason = match verify_source_hash(&candidate.external_path, &candidate.content_hash)
+            {
+                Err(err) => Some(format!("{}：{}", candidate.title, err)),
+                Ok(()) => match std::fs::remove_file(&candidate.library_copy) {
+                    Err(err) => Some(format!("{}：删除书库副本失败（{err}）", candidate.title)),
+                    Ok(()) => {
+                        outcome.deleted += 1;
+                        outcome.bytes += candidate.size;
+                        None
+                    }
+                },
+            };
+            if let Some(reason) = reason {
+                outcome.failed.push(reason);
+            }
+            emit(index + 1, &candidate.title, outcome.bytes);
+        }
+        outcome.skipped += total - outcome.deleted;
+        Ok(outcome)
+    })
+    .await
+    .map_err(|err| AppError::Message(format!("清理书库副本被中断：{err}")))?
 }
 
 /// `book.export` — saves a copy of the book's own file wherever the reader
@@ -1240,7 +1489,24 @@ mod tests {
     fn progress_event_is_namespaced() {
         assert!(IMPORT_PROGRESS_EVENT.starts_with("book://"));
         assert!(DELETE_PROGRESS_EVENT.starts_with("book://"));
+        assert!(LIBRARY_MIGRATION_PROGRESS_EVENT.starts_with("book://"));
         assert_ne!(IMPORT_PROGRESS_EVENT, DELETE_PROGRESS_EVENT);
+        assert_ne!(LIBRARY_MIGRATION_PROGRESS_EVENT, DELETE_PROGRESS_EVENT);
+    }
+
+    #[test]
+    fn migration_progress_payload_is_camel_case() {
+        let value = serde_json::to_value(LibraryMigrationProgress {
+            request_id: "req-1".into(),
+            done: 3,
+            total: 10,
+            title: "三体".into(),
+        })
+        .expect("payload must serialize");
+        assert_eq!(value["requestId"], "req-1");
+        assert_eq!(value["done"], 3);
+        assert_eq!(value["total"], 10);
+        assert_eq!(value["title"], "三体");
     }
 
     #[test]
@@ -1401,10 +1667,120 @@ mod tests {
     }
 
     #[test]
+    fn cleanup_preflight_keeps_books_whose_external_file_is_missing_or_wrong_size() {
+        let dir = crate::document::fixture::temp_dir("cleanup-preflight");
+        let layout = crate::db::Layout::create(dir.clone()).expect("layout");
+        let outside = dir.join("outside");
+        std::fs::create_dir_all(&outside).expect("outside");
+        let library = Library::open(&dir).expect("library");
+
+        for (id, bytes, external_bytes) in [
+            ("ok", b"the same bytes".as_slice(), b"the same bytes".as_slice()),
+            ("bad", b"library copy".as_slice(), b"different size".as_slice()),
+        ] {
+            let source = layout.books_dir.join(format!("{id}.epub"));
+            std::fs::write(&source, bytes).expect("library copy");
+            let external = outside.join(format!("{id}.epub"));
+            std::fs::write(&external, external_bytes).expect("external file");
+            let hash = import::sha256_file(&source).expect("hash");
+            let external_text = external.to_string_lossy().into_owned();
+            library
+                .with_tx(|tx| {
+                    repository::insert(
+                        tx,
+                        &repository::NewBook {
+                            id,
+                            title: id,
+                            subtitle: None,
+                            description: None,
+                            language: None,
+                            publisher: None,
+                            identifier: None,
+                            format: document::BookFormat::Epub,
+                            content_hash: &hash,
+                            file_path: &external_text,
+                            file_size: bytes.len() as i64,
+                            cover_path: None,
+                            authors: &[],
+                        },
+                    )?;
+                    tx.execute("INSERT INTO external_books (book_id) VALUES (?1)", [id])?;
+                    Ok(())
+                })
+                .expect("seed");
+        }
+
+        let (candidates, skipped, reasons) =
+            cleanup_candidates(&library, &layout.books_dir).expect("preflight");
+        assert_eq!(candidates.len(), 1);
+        assert_eq!(candidates[0].title, "ok");
+        assert_eq!(skipped, 1);
+        assert_eq!(reasons.len(), 1);
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
     fn safe_filename_keeps_a_readable_stem_without_path_characters() {
-        assert_eq!(safe_filename("反抗者/上: 修订版", "epub"), "反抗者_上_ 修订版.epub");
-        assert_eq!(safe_filename("...", "pdf"), "book.pdf");
-        assert!(safe_filename(&"书".repeat(100), "epub").len() <= 185);
+        assert_eq!(
+            safe_filename_with_suffix("反抗者/上: 修订版", "epub", ""),
+            "反抗者_上_ 修订版.epub"
+        );
+        assert_eq!(safe_filename_with_suffix("...", "pdf", ""), "book.pdf");
+        assert!(safe_filename_with_suffix(&"书".repeat(100), "epub", "").len() <= 185);
+        assert!(safe_filename_with_suffix(&"书".repeat(100), "epub", " (12)").len() <= 185);
+    }
+
+    #[test]
+    fn a_same_titled_book_gets_a_numbered_copy_instead_of_overwriting() {
+        let dir = crate::document::fixture::temp_dir("copy-out-duplicate-title");
+        let layout = crate::db::Layout::create(dir.clone()).expect("layout");
+        let target = dir.join("outside");
+        std::fs::create_dir_all(&target).expect("target");
+        let library = Library::open(&dir).expect("library");
+
+        for (id, bytes) in
+            [("b1", b"first edition".as_slice()), ("b2", b"second edition".as_slice())]
+        {
+            let source = layout.books_dir.join(format!("{id}.epub"));
+            std::fs::write(&source, bytes).expect("source");
+            let hash = import::sha256_file(&source).expect("hash");
+            let source_text = source.to_string_lossy().into_owned();
+            library
+                .with_tx(|tx| {
+                    repository::insert(
+                        tx,
+                        &repository::NewBook {
+                            id,
+                            title: "同名书",
+                            subtitle: None,
+                            description: None,
+                            language: None,
+                            publisher: None,
+                            identifier: None,
+                            format: document::BookFormat::Epub,
+                            content_hash: &hash,
+                            file_path: &source_text,
+                            file_size: bytes.len() as i64,
+                            cover_path: None,
+                            authors: &[],
+                        },
+                    )?;
+                    Ok(())
+                })
+                .expect("seed");
+        }
+
+        assert!(copy_out_of_library_one(&library, &layout.books_dir, &target, "b1").expect("b1"));
+        assert!(copy_out_of_library_one(&library, &layout.books_dir, &target, "b2").expect("b2"));
+        let first = target.join("同名书.epub");
+        let second = target.join("同名书 (2).epub");
+        assert_eq!(std::fs::read(&first).expect("first"), b"first edition");
+        assert_eq!(std::fs::read(&second).expect("second"), b"second edition");
+        assert_eq!(
+            library.with(|conn| repository::source(conn, "b2")).expect("source").0,
+            second.to_string_lossy()
+        );
+        std::fs::remove_dir_all(&dir).ok();
     }
 
     /// The footprint card's 补充封面 must count only catalogue downloads

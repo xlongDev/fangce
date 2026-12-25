@@ -428,16 +428,33 @@ export const commands = {
    *  and drops their external marker. The original file is never moved or
    *  deleted: the reader verifies and cleans it up themselves.
    */
-  bookCopyIntoLibrary: (ids: string[], options?: InvokeOptions) =>
-    __TAURI_INVOKE<CopyIntoLibraryOutcome>("book_copy_into_library", { ids }, options),
+  bookCopyIntoLibrary: (ids: string[], requestId: string, options?: InvokeOptions) =>
+    __TAURI_INVOKE<CopyIntoLibraryOutcome>("book_copy_into_library", { ids, requestId }, options),
   /**
    *  `book.copyOutOfLibrary` — copies library-owned books into a reader-chosen
    *  directory outside the library and marks them as in place. The library's own
    *  copy is kept: the reader verifies the new files and removes the duplicates
    *  themselves. Never moves or overwrites.
    */
-  bookCopyOutOfLibrary: (ids: string[], dir: string, options?: InvokeOptions) =>
-    __TAURI_INVOKE<CopyOutOfLibraryOutcome>("book_copy_out_of_library", { ids, dir }, options),
+  bookCopyOutOfLibrary: (ids: string[], dir: string, requestId: string, options?: InvokeOptions) =>
+    __TAURI_INVOKE<CopyOutOfLibraryOutcome>(
+      "book_copy_out_of_library",
+      { ids, dir, requestId },
+      options,
+    ),
+  /**
+   *  `book.cleanupCopiesPreview` — how many redundant library copies can be
+   *  deleted right now, and why the rest are kept.
+   */
+  bookCleanupCopiesPreview: (options?: InvokeOptions) =>
+    __TAURI_INVOKE<CleanupCopiesPreview>("book_cleanup_copies_preview", undefined, options),
+  /**
+   *  `book.cleanupCopies` — deletes only library copies whose external twin is
+   *  verified byte-for-byte against `books.content_hash`. Never touches the
+   *  database, covers, or any external file; a failed check skips that book.
+   */
+  bookCleanupCopies: (requestId: string, options?: InvokeOptions) =>
+    __TAURI_INVOKE<CleanupCopiesOutcome>("book_cleanup_copies", { requestId }, options),
   /**
    *  `book.cover_save` — stores a PNG the frontend rendered for a book whose
    *  cover cannot be extracted on the Rust side (PDF first pages, drawn by
@@ -2878,6 +2895,21 @@ export type ChatMessage_Serialize = {
   toolCallId?: string;
 };
 
+export type CleanupCopiesOutcome = {
+  deleted: number;
+  bytes: number;
+  skipped: number;
+  failed: string[];
+};
+
+export type CleanupCopiesPreview = {
+  cleanable: number;
+  bytes: number;
+  skipped: number;
+  /**  First few reasons a copy cannot be cleaned, for the confirmation dialog. */
+  reasons: string[];
+};
+
 /**
  *  Result of a cleanup sweep: how many files went and how many bytes that
  *  reclaimed. Kept separate from [`CoverOpResult`] because orphan cleanup is
@@ -3732,6 +3764,14 @@ export type KindleSendProgress = {
   messages: number;
 };
 
+export type LibraryCleanupProgress = {
+  requestId: string;
+  done: number;
+  total: number;
+  title: string;
+  freedBytes: number;
+};
+
 /**  Counts for the shelf's filter panel, one list per dimension. */
 export type LibraryFacets = {
   formats: Facet[];
@@ -3752,6 +3792,18 @@ export type LibraryFacets = {
 
 /**  Which shelf the user is looking at. */
 export type LibraryFilter = "all" | "recent" | "favorites";
+
+/**
+ *  Progress of one migration batch, correlated by `request_id` so a late event
+ *  from an older run cannot move the current pill.
+ */
+export type LibraryMigrationProgress = {
+  requestId: string;
+  done: number;
+  total: number;
+  /**  Title of the book whose copy just finished, for the pill's live line. */
+  title: string;
+};
 
 /**  Sort orders exposed by the UI. */
 export type LibrarySort =
