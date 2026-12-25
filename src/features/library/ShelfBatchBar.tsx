@@ -16,7 +16,7 @@ import {
   Trash,
   MagicWand,
 } from "@phosphor-icons/react";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useQuery } from "@tanstack/react-query";
 
 import { GlassButton, GlassIconButton } from "@/components/glass/button";
 import { GlassInput } from "@/components/glass/input";
@@ -26,10 +26,12 @@ import { Reveal } from "@/components/motion/Reveal";
 import { cn } from "@/lib/cn";
 import { useSavePath } from "@/hooks/useSavePath";
 import { pickOutLibraryDir } from "@/features/library/relink";
+import { migrationAvailability } from "@/features/library/migrationAvailability";
 import { useBatchExport } from "@/hooks/useCatalogExport";
 import { navigateTo } from "@/features/command/registerCoreCommands";
 import { showToast } from "@/stores/toasts";
 import { useKindleSend } from "@/stores/kindleSend";
+import { useLibraryMigration } from "@/stores/libraryMigration";
 import type { BatchExportKind } from "@/lib/bindings";
 import { SPRING, useMotion } from "@/lib/motion";
 import { AiErrorCard } from "@/components/common/AiErrorCard";
@@ -278,52 +280,27 @@ export function ShelfBatchBar({
   }, [selection.managing, anchorRef, scopeLabel]);
 
   const shortScopeLabel = scopeLabel?.replace(/^当前范围：/, "范围：") ?? null;
+  const { externalCount, libraryCount, canCopyInto, canCopyOut, copyIntoTip, copyOutTip } =
+    migrationAvailability(selection.selectedBooks, isDesktopRuntime);
 
   const openGuideConfirm = () => {
     void cached.refetch();
     setGuideConfirm(true);
   };
 
-  const queryClient = useQueryClient();
-  const copyIntoLibrary = useMutation({
-    mutationFn: (ids: string[]) => ipc.bookCopyIntoLibrary(ids),
-    onSuccess: async ({ copied, skipped, missing, failed }) => {
-      setCopyConfirm(false);
-      await queryClient.invalidateQueries({ queryKey: ["books"] });
-      const parts = [`已复制 ${copied} 本进书库`];
-      if (skipped > 0) parts.push(`跳过 ${skipped} 本已入库`);
-      if (missing.length > 0) {
-        parts.push(`${missing.length} 本原文件已缺失（请先重新定位或重新导入，不勾原地读）`);
-      }
-      if (failed.length > 0) parts.push(`${failed.length} 本失败：${failed[0]}`);
-      const clean = missing.length === 0 && failed.length === 0;
-      showToast(
-        clean ? "success" : "error",
-        `${parts.join("，")}。${clean ? "原文件未删除。" : ""}`,
-      );
-    },
-  });
-  const copyOutOfLibrary = useMutation({
-    mutationFn: ({ ids, dir }: { ids: string[]; dir: string }) =>
-      ipc.bookCopyOutOfLibrary(ids, dir),
-    onSuccess: async ({ copied, skipped, missing, failed }) => {
-      setOutConfirm(false);
-      await queryClient.invalidateQueries({ queryKey: ["books"] });
-      const parts = [`已转为原地读 ${copied} 本`];
-      if (skipped > 0) parts.push(`跳过 ${skipped} 本已在原地读`);
-      if (missing.length > 0) parts.push(`${missing.length} 本书库副本已缺失`);
-      if (failed.length > 0) parts.push(`${failed.length} 本失败：${failed[0]}`);
-      const clean = missing.length === 0 && failed.length === 0;
-      showToast(
-        clean ? "success" : "error",
-        `${parts.join("，")}。${clean ? "书库副本已保留，确认无误后可自行清理。" : ""}`,
-      );
-    },
-  });
+  // Both migrations run in the shell's store so the dialog can close at once
+  // and the run pill carries per-book progress across pages.
+  const startCopyInto = () => {
+    const ids = selection.selectedBooks.map((book) => book.id);
+    setCopyConfirm(false);
+    void useLibraryMigration.getState().start("into", ids);
+  };
   const startCopyOut = async () => {
+    const ids = selection.selectedBooks.map((book) => book.id);
     const dir = await pickOutLibraryDir();
     if (dir !== null) {
-      copyOutOfLibrary.mutate({ ids: selection.selectedBooks.map((book) => book.id), dir });
+      setOutConfirm(false);
+      void useLibraryMigration.getState().start("out", ids, dir);
     }
   };
 
@@ -555,8 +532,8 @@ export function ShelfBatchBar({
                         <GlassButton
                           size="sm"
                           variant="subtle"
-                          title="把选中的原地读书复制进书库，保留原文件"
-                          disabled={selection.count === 0 || !isDesktopRuntime}
+                          title={copyIntoTip}
+                          disabled={!canCopyInto}
                           onClick={() => setCopyConfirm(true)}
                         >
                           <FolderPlus size={13} /> 复制进书库
@@ -564,8 +541,8 @@ export function ShelfBatchBar({
                         <GlassButton
                           size="sm"
                           variant="subtle"
-                          title="把选中的书复制一份到书库外的目录，标为原地读"
-                          disabled={selection.count === 0 || !isDesktopRuntime}
+                          title={copyOutTip}
+                          disabled={!canCopyOut}
                           onClick={() => setOutConfirm(true)}
                         >
                           <FolderOpen size={13} /> 转为原地读
@@ -668,13 +645,13 @@ export function ShelfBatchBar({
                         <GlassMenuItem
                           icon={<FolderPlus size={14} />}
                           label="复制进书库"
-                          disabled={selection.count === 0 || !isDesktopRuntime}
+                          disabled={!canCopyInto}
                           onClick={() => setCopyConfirm(true)}
                         />
                         <GlassMenuItem
                           icon={<FolderOpen size={14} />}
                           label="转为原地读"
-                          disabled={selection.count === 0 || !isDesktopRuntime}
+                          disabled={!canCopyOut}
                           onClick={() => setOutConfirm(true)}
                         />
                         <GlassMenuItem
@@ -830,66 +807,57 @@ export function ShelfBatchBar({
 
       <GlassDialog
         open={copyConfirm}
-        onOpenChange={(next) => {
-          if (!next && !copyIntoLibrary.isPending) setCopyConfirm(false);
-        }}
+        onOpenChange={setCopyConfirm}
         title="复制进书库"
         description="把选中的原地读书复制一份到书库目录，之后不再依赖原文件。"
         widthClass="w-[min(92vw,440px)]"
       >
         <div className="text-text-2 space-y-2 text-sm leading-relaxed">
+          {libraryCount > 0 && (
+            <p>
+              其中 {externalCount} 本为原地读会被复制，其余 {libraryCount}{" "}
+              本已在书库内，会自动跳过。
+            </p>
+          )}
           <p>已复制进书库的书会自动跳过；原文件不会移动或删除，确认迁移无误后可自行清理。</p>
           <p>
             原文件已缺失的书无法复制，需先打开该书「重新定位原文件」，或重新导入（不勾原地读）。
           </p>
         </div>
         <div className="flex justify-end gap-2 pt-4">
-          <GlassButton
-            variant="subtle"
-            disabled={copyIntoLibrary.isPending}
-            onClick={() => setCopyConfirm(false)}
-          >
+          <GlassButton variant="subtle" onClick={() => setCopyConfirm(false)}>
             取消
           </GlassButton>
-          <GlassButton
-            variant="primary"
-            disabled={copyIntoLibrary.isPending}
-            onClick={() => copyIntoLibrary.mutate(selection.selectedBooks.map((book) => book.id))}
-          >
-            {copyIntoLibrary.isPending ? "正在复制…" : "开始复制"}
+          <GlassButton variant="primary" onClick={startCopyInto}>
+            开始复制
           </GlassButton>
         </div>
       </GlassDialog>
 
       <GlassDialog
         open={outConfirm}
-        onOpenChange={(next) => {
-          if (!next && !copyOutOfLibrary.isPending) setOutConfirm(false);
-        }}
+        onOpenChange={setOutConfirm}
         title="转为原地读"
         description="选一个书库之外的目录，把选中的书复制一份过去并标为原地读。"
         widthClass="w-[min(92vw,440px)]"
       >
         <div className="text-text-2 space-y-2 text-sm leading-relaxed">
           <p>
-            书库里的副本会保留，确认新文件无误后可自行清理；目标目录不能选在书库内，同名文件不会被覆盖。
+            书库里的副本会保留，确认新文件无误后可自行清理；目标目录不能选在书库内，同名文件会自动加序号，不会覆盖。
           </p>
-          <p>已经是原地读的书会自动跳过。</p>
+          {externalCount > 0 && (
+            <p>
+              其中 {libraryCount} 本为书库副本会被复制，其余 {externalCount}{" "}
+              本已是原地读，会自动跳过。
+            </p>
+          )}
         </div>
         <div className="flex justify-end gap-2 pt-4">
-          <GlassButton
-            variant="subtle"
-            disabled={copyOutOfLibrary.isPending}
-            onClick={() => setOutConfirm(false)}
-          >
+          <GlassButton variant="subtle" onClick={() => setOutConfirm(false)}>
             取消
           </GlassButton>
-          <GlassButton
-            variant="primary"
-            disabled={copyOutOfLibrary.isPending}
-            onClick={() => void startCopyOut()}
-          >
-            {copyOutOfLibrary.isPending ? "正在复制…" : "选择目录并开始"}
+          <GlassButton variant="primary" onClick={() => void startCopyOut()}>
+            选择目录并开始
           </GlassButton>
         </div>
       </GlassDialog>

@@ -10,7 +10,16 @@ import { DURATION, EASE_OUT, useMotion } from "@/lib/motion";
  * empty slot above it wasted the space. Slots are assigned to the pills that
  * are actually on screen, so one run sits lowest and two never overlap.
  */
-const ORDER = ["guide", "fill", "tag", "audiobook", "kindle", "backup"] as const;
+const ORDER = [
+  "guide",
+  "fill",
+  "tag",
+  "audiobook",
+  "kindle",
+  "migration",
+  "cleanup",
+  "backup",
+] as const;
 export type RunPillId = (typeof ORDER)[number];
 
 const mounted = new Set<RunPillId>();

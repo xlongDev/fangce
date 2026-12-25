@@ -40,6 +40,9 @@ import { GuideBatchPill } from "@/features/library/GuideBatchPill";
 import { FillRunPill } from "@/features/library/FillRunPill";
 import { TagRunPill } from "@/features/library/TagRunPill";
 import { KindleSendPill } from "@/features/library/KindleSendPill";
+import { LibraryMigrationPill } from "@/features/library/LibraryMigrationPill";
+import { LibraryMigrationDialog } from "@/features/library/LibraryMigrationDialog";
+import { LibraryCleanupDialog, LibraryCleanupPill } from "@/features/library/LibraryCleanupDialog";
 // The export pill only exists once someone starts an export. Loading it lazily
 // keeps its glass/fold code out of the reader's first paint.
 const AudiobookRunPill = lazy(() =>
@@ -598,6 +601,11 @@ export function AppShell() {
         <TagRunPill />
         {/* 批量发 Kindle：确认即关对话框，进度和终态跟着 shell 跨页面。 */}
         <KindleSendPill />
+        {/* 复制进书库 / 转为原地读：前台进度对话框与后台胶囊都挂在 shell。 */}
+        <LibraryMigrationPill />
+        <LibraryMigrationDialog />
+        <LibraryCleanupPill />
+        <LibraryCleanupDialog />
         {/* 全书有声书导出同理：对话框可以关，合成继续，进度留在 shell。 */}
         <Suspense fallback={null}>
           <AudiobookRunPill />

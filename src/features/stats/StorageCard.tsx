@@ -1,11 +1,14 @@
-import { CaretDown, CaretRight, HardDrives } from "@phosphor-icons/react";
+import { CaretDown, CaretRight, HardDrives, Trash } from "@phosphor-icons/react";
 import { AnimatePresence, motion } from "motion/react";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 
+import { GlassButton } from "@/components/glass/button";
 import { GlassPanel } from "@/components/glass/panel";
 import { QueryError } from "@/components/common/QueryError";
 import { formatBytes } from "@/features/library/format";
 import { useStorage } from "@/hooks/useLibrary";
+import { isDesktopRuntime } from "@/lib/ipc";
+import { useLibraryCleanup } from "@/stores/libraryCleanup";
 import { displayTitle } from "@/lib/title";
 import type { StorageFormat, StorageSummary, StorageTopBook } from "@/types/ipc";
 
@@ -129,6 +132,9 @@ export function StorageCard({
   onOpenCovers: () => void;
 }) {
   const { data, error, refetch } = useStorage();
+  useEffect(() => {
+    if (isDesktopRuntime) void useLibraryCleanup.getState().inspect();
+  }, []);
 
   return (
     <GlassPanel className="px-5 py-4">
@@ -174,6 +180,8 @@ function StorageBody({
   onOpenCovers: () => void;
 }) {
   const [expanded, setExpanded] = useState(false);
+  const cleanupPreview = useLibraryCleanup((s) => s.preview);
+  const openCleanup = useLibraryCleanup((s) => s.openConfirm);
   const total = data?.totalBytes ?? 0;
   const orphans = data?.orphanCoversCount ?? 0;
   const parts: {
@@ -291,6 +299,17 @@ function StorageBody({
                 ))}
             </AnimatePresence>
           </ul>
+        </div>
+      )}
+      {isDesktopRuntime && (cleanupPreview?.cleanable ?? 0) > 0 && (
+        <div className="border-hairline mt-4 flex items-center justify-between gap-3 border-t pt-3">
+          <p className="text-text-3 text-[11px] leading-snug">
+            原地读的书仍保留书库副本，校验外置文件后可清理。
+          </p>
+          <GlassButton size="sm" variant="subtle" onClick={openCleanup}>
+            <Trash size={12} />
+            清理书库副本（{cleanupPreview!.cleanable}）
+          </GlassButton>
         </div>
       )}
     </>
