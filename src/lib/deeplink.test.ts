@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { deepLinkRoute, parseDeepLink } from "./deeplink";
+import { deepLinkRoute, filePathFromUrl, parseDeepLink } from "./deeplink";
 
 // Ids in the shape the app hands out, so the fixtures look like the real thing.
 const BOOK = "6f1d2c3e-0000-4000-8000-000000000001";
@@ -51,5 +51,20 @@ describe("deepLinkRoute", () => {
       `/reader?book=${BOOK}&annotation=${NOTE}`,
     );
     expect(deepLinkRoute({ bookId: BOOK, annotationId: null })).toBe(`/reader?book=${BOOK}`);
+  });
+});
+
+describe("filePathFromUrl", () => {
+  it("decodes a file URL Finder hands over", () => {
+    expect(filePathFromUrl("file:///Users/xiaolong/%E4%B8%8B%E8%BD%BD/a%20book.epub")).toBe(
+      "/Users/xiaolong/下载/a book.epub",
+    );
+  });
+
+  it("refuses anything that is not a file URL", () => {
+    expect(filePathFromUrl(`fangce://book/${BOOK}`)).toBeNull();
+    expect(filePathFromUrl("https://example.com/book.epub")).toBeNull();
+    expect(filePathFromUrl("not a url")).toBeNull();
+    expect(filePathFromUrl("file:///%E0%A4%A")).toBeNull();
   });
 });

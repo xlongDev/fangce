@@ -1,33 +1,69 @@
-import { useCallback, useEffect } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { getCurrent, onOpenUrl } from "@tauri-apps/plugin-deep-link";
 
-import { deepLinkRoute, parseDeepLink } from "@/lib/deeplink";
+import { deepLinkRoute, filePathFromUrl, parseDeepLink } from "@/lib/deeplink";
 import { isDesktopRuntime } from "@/lib/ipc";
+import { useImportBooks } from "@/hooks/useLibrary";
+import { batchNeedsPassword } from "@/features/library/pack";
+import { showToast } from "@/stores/toasts";
 
 /**
- * Follows the `fangce://` links the operating system hands the app.
+ * Follows what the operating system hands the app: `fangce://` links and
+ * `file://` URLs from Finder's "Open With".
  *
- * Mounted once, inside the router, because a link arrives from outside on
- * whichever route the reader happens to be on — and following it means "open
- * this highlight", so it navigates rather than pushing a page onto whatever
- * the reader was doing.
+ * Mounted once, inside the router, because both arrive from outside on
+ * whichever route the reader happens to be on — and following either means
+ * "open this book or highlight", so it navigates rather than pushing a page
+ * onto whatever the reader was doing.
  *
  * Both arrivals are covered: the app already running (`onOpenUrl`) and the app
- * launched *by* the link, which is the usual case for a link in someone else's
- * notes (`getCurrent`).
+ * launched *by* the link or file, which is the usual case (`getCurrent`).
  */
 export function useDeepLink() {
   const navigate = useNavigate();
+  const { mutate: importPaths } = useImportBooks();
+  const [lockedPaths, setLockedPaths] = useState<string[] | null>(null);
+
+  const openPaths = useCallback(
+    (paths: string[], password?: string) => {
+      importPaths(
+        { paths, password },
+        {
+          onSuccess: (outcomes) => {
+            const opened = outcomes.find((outcome) => "id" in outcome);
+            if (opened) navigate(`/reader?book=${opened.id}`);
+            else {
+              const failed = outcomes.find((outcome) => outcome.kind === "failed");
+              if (failed && failed.kind === "failed") showToast("error", failed.message);
+            }
+          },
+        },
+      );
+    },
+    [navigate, importPaths],
+  );
 
   const follow = useCallback(
     (urls: string[] | null) => {
+      if (!urls) return;
       // The OS hands over a list to match macOS's own API; a link arrives
       // alone in practice, and the first one that parses is the one to open.
-      const link = urls?.map(parseDeepLink).find((parsed) => parsed !== null);
+      const link = urls.map(parseDeepLink).find((parsed) => parsed !== null);
       if (link) navigate(deepLinkRoute(link));
+
+      const paths = urls.map(filePathFromUrl).filter((path): path is string => path !== null);
+      if (paths.length === 0) return;
+      // The OS cannot supply a pack password; hold the paths for the shell's
+      // password dialog instead of failing the import.
+      if (batchNeedsPassword(paths)) {
+        setLockedPaths(paths);
+        return;
+      }
+      setLockedPaths(null);
+      openPaths(paths);
     },
-    [navigate],
+    [navigate, openPaths],
   );
 
   useEffect(() => {
@@ -52,4 +88,14 @@ export function useDeepLink() {
       stop?.();
     };
   }, [follow]);
+
+  return {
+    lockedPaths,
+    cancelLocked: () => setLockedPaths(null),
+    importLocked: (password: string) => {
+      if (!lockedPaths) return;
+      setLockedPaths(null);
+      openPaths(lockedPaths, password);
+    },
+  };
 }

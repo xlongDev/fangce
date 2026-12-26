@@ -66,3 +66,23 @@ export function deepLinkRoute(link: DeepLink): string {
   if (link.annotationId !== null) params.set("annotation", link.annotationId);
   return `/reader?${params.toString()}`;
 }
+
+/**
+ * A `file://` URL from Finder's "Open With", as a filesystem path.
+ *
+ * shortcut: macOS URLs only; Windows delivers file associations via argv.
+ */
+export function filePathFromUrl(url: string): string | null {
+  let parsed: URL;
+  try {
+    parsed = new URL(url);
+  } catch {
+    return null;
+  }
+  if (parsed.protocol !== "file:") return null;
+  try {
+    return decodeURIComponent(parsed.pathname);
+  } catch {
+    return null;
+  }
+}

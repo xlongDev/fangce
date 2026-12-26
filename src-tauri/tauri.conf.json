@@ -50,6 +50,84 @@
     "targets": ["dmg", "app", "nsis", "deb", "appimage"],
     "createUpdaterArtifacts": true,
     "resources": ["Credits.rtfd"],
+    "fileAssociations": [
+      {
+        "ext": ["epub"],
+        "name": "EPUB 电子书",
+        "contentTypes": ["org.idpf.epub-container"],
+        "mimeType": "application/epub+zip",
+        "role": "Viewer",
+        "rank": "Alternate"
+      },
+      {
+        "ext": ["pdf"],
+        "name": "PDF 文档",
+        "contentTypes": ["com.adobe.pdf"],
+        "mimeType": "application/pdf",
+        "role": "Viewer",
+        "rank": "Alternate"
+      },
+      {
+        "ext": ["txt"],
+        "name": "纯文本",
+        "contentTypes": ["public.plain-text"],
+        "mimeType": "text/plain",
+        "role": "Viewer",
+        "rank": "Alternate"
+      },
+      {
+        "ext": ["md", "markdown"],
+        "name": "Markdown 文档",
+        "contentTypes": ["net.daringfireball.markdown"],
+        "role": "Viewer",
+        "rank": "Alternate"
+      },
+      {
+        "ext": ["mobi", "azw", "azw3", "prc"],
+        "name": "Mobipocket 电子书",
+        "contentTypes": ["org.mobipocket.mobi", "com.amazon.azw"],
+        "role": "Viewer",
+        "rank": "Alternate"
+      },
+      {
+        "ext": ["fb2"],
+        "name": "FictionBook 电子书",
+        "contentTypes": ["com.readest.fb2"],
+        "role": "Viewer",
+        "rank": "Alternate"
+      },
+      {
+        "ext": ["cbz"],
+        "name": "漫画压缩包",
+        "contentTypes": ["dyn.ah62d4rv4ge80g2x4"],
+        "role": "Viewer",
+        "rank": "Alternate"
+      },
+      {
+        "ext": ["ctz"],
+        "name": "方册书档",
+        "description": "方册书档",
+        "mimeType": "application/x-fangce-pack",
+        "role": "Viewer",
+        "rank": "Owner",
+        "exportedType": {
+          "identifier": "dev.xlong.fangce.ctz",
+          "conformsTo": ["public.data", "public.archive"]
+        }
+      },
+      {
+        "ext": ["ctzx"],
+        "name": "方册加密书档",
+        "description": "方册加密书档",
+        "mimeType": "application/x-fangce-encrypted-pack",
+        "role": "Viewer",
+        "rank": "Owner",
+        "exportedType": {
+          "identifier": "dev.xlong.fangce.ctzx",
+          "conformsTo": ["public.data", "public.archive"]
+        }
+      }
+    ],
     "macOS": {
       "dmg": {
         "background": "./dmg-background.tiff",

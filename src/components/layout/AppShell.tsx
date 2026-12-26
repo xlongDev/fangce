@@ -68,6 +68,11 @@ const AudiobookBatchSheet = lazy(() =>
     default: module.AudiobookBatchSheet,
   })),
 );
+const PackPasswordDialog = lazy(() =>
+  import("@/features/library/PackDialog").then((module) => ({
+    default: module.PackPasswordDialog,
+  })),
+);
 import { registerCoreCommands, useNavigationBridge } from "@/features/command/registerCoreCommands";
 import { DURATION, EASE_OUT } from "@/lib/motion";
 
@@ -242,7 +247,7 @@ export function AppShell() {
   useNavigationBridge();
   // Lives here rather than on the reader route: a link opens a book from
   // wherever the reader is, and /reader is not where it arrives.
-  useDeepLink();
+  const { lockedPaths, cancelLocked, importLocked } = useDeepLink();
   const collapsed = useSettings((s) => s.sidebarCollapsed);
   const sidebarHidden = useSettings((s) => s.sidebarHidden);
   const showSidebar = useSettings((s) => s.setSidebarHidden);
@@ -615,6 +620,13 @@ export function AppShell() {
           <FillRunSheet />
           <TagReviewSheet />
           <AudiobookBatchSheet />
+          {lockedPaths && (
+            <PackPasswordDialog
+              count={lockedPaths.length}
+              onCancel={cancelLocked}
+              onConfirm={importLocked}
+            />
+          )}
         </Suspense>
       </div>
     </TtsHost>
