@@ -116,15 +116,31 @@ export function TtsPlayer({
   const live = status !== "idle" || error !== null;
   const open = session.open && (live || session.controls !== null);
 
-  // Esc closes the card. It is not modal, so nothing else claims the key while
-  // it is open; the reader's own shortcuts are behind this listener.
+  // Esc or a click on the blank page closes the card. It is not modal, so
+  // nothing else claims Escape while it is open; the reader's own shortcuts
+  // are behind this listener. A capture-phase pointerdown (the same idiom as
+  // `GlassMenu`) lets the click reach the page underneath instead of swallowing
+  // it behind an invisible backdrop.
   useEffect(() => {
     if (!open) return;
     const onKey = (event: KeyboardEvent) => {
       if (event.key === "Escape") session.setOpen(false);
     };
+    const onPointerDown = (event: PointerEvent) => {
+      const card = document.querySelector("[data-tts-card]");
+      const target = event.target as Element | null;
+      if (card?.contains(target)) return;
+      // 倍速 is the footer's shortcut into this card; an outside-click close
+      // on pointerdown would fight that button's own toggle on click.
+      if (target?.closest('[aria-label="倍速"]')) return;
+      session.setOpen(false);
+    };
     window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
+    document.addEventListener("pointerdown", onPointerDown, true);
+    return () => {
+      window.removeEventListener("keydown", onKey);
+      document.removeEventListener("pointerdown", onPointerDown, true);
+    };
   }, [open, session]);
 
   /* The voice the picker marks as the current one: the saved pick, resolved

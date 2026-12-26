@@ -272,8 +272,11 @@ export function SpeechCard({
   );
   const isCustomSleep =
     sleep?.kind === "minutes" && !SLEEP_MINUTES.some((preset) => preset === sleep.minutes);
+  const customValue = Number(customMinutes);
+  const customValid =
+    customMinutes !== "" && Number.isFinite(customValue) && customValue >= 1 && customValue <= 720;
   const applyCustomSleep = () => {
-    const minutes = Math.round(Number(customMinutes));
+    const minutes = Math.round(customValue);
     if (!Number.isFinite(minutes) || minutes < 1) return;
     onSleep(Math.min(minutes, 720));
   };
@@ -572,13 +575,22 @@ export function SpeechCard({
           <motion.div
             key="speed"
             {...VIEW_OUT}
-            className="mt-3 flex flex-wrap gap-1.5"
+            // Seven equal cells, not a wrapping row: `flex-wrap` left the last
+            // rate alone on a second line in the 420px in-app card, and the
+            // uneven pill widths read as a list of odds and ends. `px-1` leaves
+            // room for `1.75×` in WebKit's wider metrics too.
+            className="mt-3 grid grid-cols-7 gap-1.5"
             initial={{ y: rise }}
             animate={{ y: 0 }}
             transition={SPRING.enter}
           >
             {SPEECH_RATES.map((value) => (
-              <Chip key={value} active={value === rate} onClick={() => onRate(value)}>
+              <Chip
+                key={value}
+                active={value === rate}
+                onClick={() => onRate(value)}
+                className="w-full px-1"
+              >
                 {value}×
               </Chip>
             ))}
@@ -639,14 +651,18 @@ export function SpeechCard({
                     max={720}
                     value={customMinutes}
                     onChange={(event) => setCustomMinutes(event.target.value)}
-                    placeholder="自定义"
+                    placeholder="1–720"
                     aria-label="自定义定时分钟数"
-                    className="text-text-1 placeholder:text-text-3 w-11 [appearance:textfield] bg-transparent text-center text-[12px] outline-none [&::-webkit-inner-spin-button]:appearance-none [&::-webkit-outer-spin-button]:appearance-none"
+                    className="text-text-1 placeholder:text-text-3 border-hairline bg-surface-2 w-12 [appearance:textfield] rounded-full px-1.5 text-center text-[12px] outline-none [&::-webkit-inner-spin-button]:appearance-none [&::-webkit-outer-spin-button]:appearance-none"
                   />
                   <span className="text-text-3 text-[12px]">分钟</span>
                   <button
                     type="submit"
-                    className="press glass-accent-liquid focus-visible:focus-ring rounded-full px-2.5 py-1 text-[12px] font-medium"
+                    disabled={!customValid}
+                    className={cn(
+                      "press focus-visible:focus-ring rounded-full px-2.5 py-1 text-[12px] font-medium",
+                      customValid ? "glass-accent-liquid" : "text-text-3 cursor-not-allowed",
+                    )}
                   >
                     开始
                   </button>

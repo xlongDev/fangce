@@ -253,6 +253,19 @@ test("the footer's rate button opens the speeds, not the card's table of content
   await expect(page.getByRole("button", { name: "1.5×", exact: true })).toBeVisible();
   await expect(page.getByRole("button", { name: /语速/ })).toHaveCount(0);
 
+  // Seven equal rates on one row: `flex-wrap` stranded `2×` alone on a second
+  // line in the 420px in-app card. Measured in one frame, so the row's entrance
+  // animation cannot split the readings across two frames.
+  const chips = page.locator("[data-tts-card] button[aria-pressed]");
+  await expect(chips).toHaveCount(7);
+  const tops = await page.evaluate(() =>
+    Array.from(document.querySelectorAll("[data-tts-card] button[aria-pressed]")).map((el) =>
+      Math.round(el.getBoundingClientRect().top),
+    ),
+  );
+  expect(tops).toHaveLength(7);
+  expect(new Set(tops).size).toBe(1);
+
   // The longest label the reader can pick has to fit the circle drawn around it.
   // `1.75×` is five characters in a 32px box with no padding, and at 11px it
   // measured *wider than the button*. Relational on purpose — the assertion is
@@ -331,6 +344,12 @@ test("the card opens over the page, not over the reader's footer", async ({ page
     });
   await expect.poll(gap).toBeGreaterThan(12);
   await expect.poll(gap).toBeLessThan(30);
+
+  // Clicking the blank page outside the card closes it, the same way Esc and
+  // the × in its header do — without leaving an invisible backdrop over the
+  // reader.
+  await page.mouse.click(12, 12);
+  await expect(page.locator("[data-tts-card]")).toHaveCount(0);
 });
 
 test("coming back to the book hands the voice back to the reader", async ({ page }) => {

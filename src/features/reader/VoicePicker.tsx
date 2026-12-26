@@ -36,10 +36,12 @@ export function Chip({
   active,
   onClick,
   children,
+  className,
 }: {
   active: boolean;
   onClick: () => void;
   children: ReactNode;
+  className?: string;
 }) {
   return (
     <button
@@ -48,6 +50,7 @@ export function Chip({
       onClick={onClick}
       className={cn(
         "press focus-visible:focus-ring shrink-0 rounded-full px-3 py-1.5 text-[12px] font-medium",
+        className,
         // Both states are lit panes now: the accent choice carries the liquid
         // material the rest of the app uses, and the resting choices keep the
         // same rim and specular wash instead of a flat surface fill.
