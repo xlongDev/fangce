@@ -26,9 +26,9 @@ interface ShelfSelectionOptions {
    *
    * The persistent shelf stays mounted while another page is open, hidden by
    * opacity — but its batch bar is portalled to the shell's overlay host and
-   * its Escape/click-outside listeners sit on `window`, so neither is hidden
-   * with it. Inactive means no selection mode at all: the bar is not drawn and
-   * a click on another page cannot silently clear the selection behind it.
+   * its Escape listener sits on `window`, so neither is hidden with it.
+   * Inactive means no selection mode at all: the bar is not drawn and a click
+   * on another page cannot silently clear the selection behind it.
    */
   active?: boolean;
   alwaysManaging?: boolean;
@@ -80,38 +80,6 @@ export function useShelfSelection({
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [managing, deleteOpen, exit]);
-
-  /**
-   * Clicking empty space also leaves batch-manage mode.
-   *
-   * Also a window listener and not a scrim, for the same reason Escape is: a
-   * scrim over the shelf would turn every card press into an exit (the bug the
-   * batch bar's comment records). "Empty" is defined negatively — a press that
-   * lands on nothing interactive. Cards, buttons, inputs, the batch bar, any
-   * dialog (its content *and* its scrim, so dismissing the tag sheet by
-   * clicking outside does not take the mode down with it) all keep the mode;
-   * a press whose target is the scroller itself is the scrollbar, and dragging
-   * it must not exit either.
-   */
-  useEffect(() => {
-    if (!managing) return;
-    const onPointerDown = (event: PointerEvent) => {
-      if (deleteOpen) return;
-      const target = event.target;
-      if (!(target instanceof Element)) return;
-      if (target.closest("[data-shelf-scroller]") === target) return;
-      if (
-        target.closest(
-          "button, a, input, textarea, select, label, [role='button'], [role='dialog'], " +
-            "[data-dialog-overlay], [data-batch-bar], [data-guide-batch-pill]",
-        )
-      )
-        return;
-      exit();
-    };
-    window.addEventListener("pointerdown", onPointerDown);
-    return () => window.removeEventListener("pointerdown", onPointerDown);
   }, [managing, deleteOpen, exit]);
 
   const toggle = (book: BookSummary) =>

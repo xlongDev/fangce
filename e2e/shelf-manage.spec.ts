@@ -31,9 +31,9 @@ import { expect, test } from "@playwright/test";
  * 3. Escape leaves the mode and drops the selection. With the scrim gone the
  *    keyboard needed its own way out; the bar's 完成 is the pointer one.
  *
- * 4. Clicking empty space also leaves the mode — but "empty" is defined
- *    negatively, by what was *not* pressed, because a press on the shelf is
- *    the mode's whole purpose. See the test at the bottom of this file.
+ * 4. Clicking empty space does NOT leave the mode — a stray press on the
+ *    header or the shelf's air must not drop a selection. Only Escape and the
+ *    bar's 完成 exit. See the test at the bottom of this file.
  */
 /**
  * The shelf count folds its *height* shut on entering manage mode, using the
@@ -367,12 +367,12 @@ test("batch favourite is one icon toggle that adds before it removes", async ({ 
 });
 
 /**
- * Clicking empty space also leaves the mode — but "empty" is defined
- * negatively, by what was *not* pressed, because a press on the shelf is the
- * mode's whole purpose. A card, a bar button, a dialog scrim all keep the
- * mode; bare header text does not.
+ * A stray press on bare header text or the shelf's air must not drop a
+ * selection: there is no undo for a cleared multi-book selection, and the
+ * 完成 button + Escape are explicit ways out. Cards, bar buttons and dialog
+ * scrims all keep the mode too.
  */
-test("clicking empty space leaves the mode; pressing controls does not", async ({ page }) => {
+test("clicking empty space does not leave the mode; Escape and 完成 do", async ({ page }) => {
   await page.setViewportSize({ width: 1280, height: 800 });
   await page.goto("/?demo=1");
   await expect(page.locator("[data-shelf-scroller]")).toBeVisible();
@@ -399,11 +399,14 @@ test("clicking empty space leaves the mode; pressing controls does not", async (
   await expect(overlay).toHaveCount(0);
   await expect(bar).toContainText(/已选 \d+ 本/);
 
-  // Bare header text is empty space: mode and selection both go.
+  // Bare header text is empty space: the mode and the selection stay put.
   await page.getByText("所有导入的书籍").first().click();
-  await expect(bar).toBeHidden();
+  await expect(bar).toBeVisible();
+  await expect(bar).toContainText(/已选 \d+ 本/);
 
-  // Re-entering starts from nothing.
+  // Escape is the explicit way out, and re-entering starts from nothing.
+  await page.keyboard.press("Escape");
+  await expect(bar).toBeHidden();
   await page.getByRole("button", { name: "选择", exact: true }).click();
   await expect(bar).toContainText("已选 0 本");
 });
