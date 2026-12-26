@@ -28,7 +28,7 @@ pub async fn cover_preview_file(path: String) -> AppResult<String> {
         let bytes = std::fs::read(&path)
             .map_err(|err| AppError::Message(format!("读取封面失败：{err}")))?;
         let mime = crate::library::metadata::preview_mime(&bytes)
-            .ok_or_else(|| AppError::Parse("这不是 JPG 或 PNG 图片".into()))?;
+            .ok_or_else(|| AppError::Parse("这不是 JPG、PNG、WebP 或 GIF 图片".into()))?;
         Ok::<_, AppError>(format!(
             "data:{mime};base64,{}",
             base64::engine::general_purpose::STANDARD.encode(&bytes)

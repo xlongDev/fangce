@@ -206,7 +206,7 @@ function BookMetaForm({ book, busy, onCancel, onSave }: BookMetaFormProps) {
     const picked = await openDialog({
       multiple: false,
       directory: false,
-      filters: [{ name: "封面图片", extensions: ["jpg", "jpeg", "png"] }],
+      filters: [{ name: "封面图片", extensions: ["jpg", "jpeg", "png", "webp", "gif"] }],
     });
     if (typeof picked !== "string") return;
     try {
@@ -215,7 +215,7 @@ function BookMetaForm({ book, busy, onCancel, onSave }: BookMetaFormProps) {
       setPendingCover(null);
       setCandidates(null);
     } catch {
-      showToast("error", "读取封面失败，请换一张 JPG 或 PNG 图片");
+      showToast("error", "读取封面失败，请换一张 JPG、PNG、WebP 或 GIF 图片");
     }
   };
   /** File/word/highlight counts. Fetched once when the sheet opens; the shelf
@@ -330,7 +330,7 @@ function BookMetaForm({ book, busy, onCancel, onSave }: BookMetaFormProps) {
                 type="button"
                 size="sm"
                 variant="subtle"
-                title="从本机选一张 JPG 或 PNG 作为封面"
+                title="从本机选一张 JPG、PNG、WebP 或 GIF 作为封面"
                 disabled={coverPreview.isPending}
                 onClick={() => void pickLocalCover()}
               >

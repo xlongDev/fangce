@@ -223,7 +223,11 @@ describe("uploading a local cover", () => {
     const { user, onSave } = open();
     await user.click(screen.getByRole("button", { name: /上传封面/ }));
 
-    expect(mocks.openDialog).toHaveBeenCalled();
+    expect(mocks.openDialog).toHaveBeenCalledWith(
+      expect.objectContaining({
+        filters: [{ name: "封面图片", extensions: ["jpg", "jpeg", "png", "webp", "gif"] }],
+      }),
+    );
     expect(mocks.coverPreviewFile).toHaveBeenCalledWith("/books/covers/chosen.png");
     expect(screen.getByAltText("上传的封面预览")).toBeInTheDocument();
     expect(screen.getByText("保存时上传")).toBeInTheDocument();

@@ -1333,7 +1333,7 @@ pub async fn book_update(
                     .map_err(|err| AppError::Message(format!("读取封面失败：{err}")))?;
                 let extension =
                     crate::library::metadata::image_extension(&bytes).ok_or_else(|| {
-                        AppError::InvalidArgument("封面仅支持 JPG 或 PNG 图片".into())
+                        AppError::InvalidArgument("封面仅支持 JPG、PNG、WebP 或 GIF 图片".into())
                     })?;
                 Ok((bytes, extension))
             })

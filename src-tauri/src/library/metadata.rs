@@ -1333,17 +1333,25 @@ pub async fn download_cover(client: &Client, url: &str) -> AppResult<Vec<u8>> {
     Ok(bytes.to_vec())
 }
 
-/// `jpg` or `png`, from the bytes rather than from the URL.
+/// `jpg`, `png`, `webp` or `gif`, from the bytes rather than from the URL.
 ///
-/// The extension matters: the shelf serves the file through the asset protocol,
+/// The extension matters: the shelf serves the file through the custom protocol,
 /// which picks a content type from it. A JPEG stored as `.png` is the kind of
-/// thing that works everywhere until it does not.
+/// thing that works everywhere until it does not. The set matches
+/// `document::safe_image_extension` minus SVG: an SVG uploaded here would run as
+/// same-origin markup on the `fangce://` protocol.
 pub fn image_extension(bytes: &[u8]) -> Option<&'static str> {
     if bytes.starts_with(&[0xFF, 0xD8, 0xFF]) {
         return Some("jpg");
     }
     if bytes.starts_with(&[0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A]) {
         return Some("png");
+    }
+    if bytes.len() >= 12 && bytes.starts_with(b"RIFF") && &bytes[8..12] == b"WEBP" {
+        return Some("webp");
+    }
+    if bytes.starts_with(b"GIF87a") || bytes.starts_with(b"GIF89a") {
+        return Some("gif");
     }
     None
 }
@@ -1355,6 +1363,8 @@ pub fn preview_mime(bytes: &[u8]) -> Option<&'static str> {
     match image_extension(bytes) {
         Some("jpg") => Some("image/jpeg"),
         Some("png") => Some("image/png"),
+        Some("webp") => Some("image/webp"),
+        Some("gif") => Some("image/gif"),
         _ => None,
     }
 }
@@ -2262,6 +2272,10 @@ mod tests {
     fn the_extension_comes_from_the_bytes() {
         assert_eq!(image_extension(&[0xFF, 0xD8, 0xFF, 0xE0]), Some("jpg"));
         assert_eq!(image_extension(&[0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A]), Some("png"));
+        assert_eq!(image_extension(b"RIFF\x10\x00\x00\x00WEBPVP8 "), Some("webp"));
+        assert_eq!(image_extension(b"GIF89a\x01\x00"), Some("gif"));
+        assert_eq!(image_extension(b"GIF87a\x01\x00"), Some("gif"));
+        assert_eq!(image_extension(b"<svg xmlns='http://www.w3.org/2000/svg'/>"), None);
         assert_eq!(image_extension(b"<html>not an image</html>"), None);
         assert_eq!(image_extension(b""), None);
     }
@@ -2277,6 +2291,8 @@ mod tests {
             preview_mime(&[0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A]),
             Some("image/png")
         );
+        assert_eq!(preview_mime(b"RIFF\x10\x00\x00\x00WEBPVP8 "), Some("image/webp"));
+        assert_eq!(preview_mime(b"GIF89a\x01\x00"), Some("image/gif"));
         assert_eq!(preview_mime(b"<html>not an image</html>"), None);
     }
 
