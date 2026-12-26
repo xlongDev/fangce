@@ -30,8 +30,11 @@ pub struct DuplicateBook {
 #[derive(specta::Type, Debug, Clone, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct DuplicateGroup {
-    /// 「同一 ISBN」 or 「书名相同」 — how strong the match is.
+    /// 「同一 ISBN」 or 「书名完全一致」 — how strong the match is.
     pub reason: String,
+    /// The normalized ISBN that formed an ISBN group, so the report can show
+    /// the evidence rather than asking the reader to trust the badge.
+    pub isbn: Option<String>,
     /// Oldest first: that is the copy the reader is most likely to keep.
     pub books: Vec<DuplicateBook>,
 }
@@ -65,9 +68,13 @@ fn group(books: Vec<DuplicateBook>) -> Vec<DuplicateGroup> {
         }
     }
     let mut groups: Vec<DuplicateGroup> = by_isbn
-        .into_values()
-        .filter(|items| items.len() > 1)
-        .map(|items| DuplicateGroup { reason: "同一 ISBN".into(), books: items })
+        .into_iter()
+        .filter(|(_, items)| items.len() > 1)
+        .map(|(isbn, items)| DuplicateGroup {
+            reason: "同一 ISBN".into(),
+            isbn: Some(isbn),
+            books: items,
+        })
         .collect();
 
     let mut by_title: HashMap<String, Vec<DuplicateBook>> = HashMap::new();
@@ -83,12 +90,9 @@ fn group(books: Vec<DuplicateBook>) -> Vec<DuplicateGroup> {
         }
         by_title.entry(key).or_default().push(book.clone());
     }
-    groups.extend(
-        by_title
-            .into_values()
-            .filter(|items| items.len() > 1)
-            .map(|items| DuplicateGroup { reason: "书名完全一致".into(), books: items }),
-    );
+    groups.extend(by_title.into_values().filter(|items| items.len() > 1).map(|items| {
+        DuplicateGroup { reason: "书名完全一致".into(), isbn: None, books: items }
+    }));
 
     for group in &mut groups {
         group.books.sort_by_key(|book| book.added_at);

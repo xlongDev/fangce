@@ -1,10 +1,14 @@
+import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Copy, MagnifyingGlass } from "@phosphor-icons/react";
 
 import { GlassButton } from "@/components/glass/button";
 import { GlassDialog } from "@/components/glass/overlay";
 import { isDesktopRuntime, ipc } from "@/lib/ipc";
+import { Chip } from "@/features/reader/VoicePicker";
 import type { DuplicateBook, DuplicateGroup } from "@/types/ipc";
+
+type ReasonFilter = "all" | "isbn" | "title";
 
 /**
  * 「疑似重复」: read-only, and deliberately so.
@@ -33,8 +37,14 @@ export function DuplicateDialog({
     enabled: open && isDesktopRuntime,
   });
 
+  const [reason, setReason] = useState<ReasonFilter>("all");
   const groups = report.data ?? [];
-  const books = groups.reduce((sum, group) => sum + group.books.length, 0);
+  const isbnGroups = groups.filter((group) => group.isbn !== null).length;
+  const visible =
+    reason === "all"
+      ? groups
+      : groups.filter((group) => (group.isbn !== null) === (reason === "isbn"));
+  const books = visible.reduce((sum, group) => sum + group.books.length, 0);
 
   return (
     <GlassDialog
@@ -43,7 +53,7 @@ export function DuplicateDialog({
         if (!next) onClose();
       }}
       title="疑似重复"
-      description="按 ISBN 精确匹配，其余按书名完全一致判断。点放大镜可在书架里查找这一组；报告不会自动合并或删除。"
+      description="依据规范化 ISBN 与书名精确比对生成疑似重复分组。可通过组内检索按钮在书库中定位相应条目；本报告为只读结果，不执行合并或删除操作。"
       widthClass="w-[min(92vw,600px)]"
       animateSize
     >
@@ -57,15 +67,26 @@ export function DuplicateDialog({
         <p className="text-danger py-4 text-[13px] leading-relaxed">{report.error.message}</p>
       ) : groups.length === 0 ? (
         <p className="text-text-2 py-4 text-[13px] leading-relaxed">
-          没找到疑似重复的书。同名不同卷、不同译本也不会被误判成重复。
+          未检测到疑似重复条目。不同卷次、译本或含副标题的条目不会因标题相近而误判。
         </p>
       ) : (
         <>
+          <div className="mb-3 flex flex-wrap gap-1.5">
+            <Chip active={reason === "all"} onClick={() => setReason("all")}>
+              全部 {groups.length}
+            </Chip>
+            <Chip active={reason === "isbn"} onClick={() => setReason("isbn")}>
+              同一 ISBN {isbnGroups}
+            </Chip>
+            <Chip active={reason === "title"} onClick={() => setReason("title")}>
+              书名完全一致 {groups.length - isbnGroups}
+            </Chip>
+          </div>
           <p className="text-text-3 mb-3 text-xs">
-            {groups.length} 组 · 共 {books} 本。组内按加入时间排序，最早的那本在最上面。
+            共 {visible.length} 组 · {books} 本；组内按入库时间升序排列。
           </p>
           <ul className="max-h-[55vh] space-y-3 overflow-y-auto pr-1">
-            {groups.map((group) => (
+            {visible.map((group) => (
               <Group
                 key={`${group.reason}|${group.books[0]?.id ?? ""}`}
                 group={group}
@@ -88,15 +109,30 @@ export function DuplicateDialog({
 function Group({ group, onLocate }: { group: DuplicateGroup; onLocate: (term: string) => void }) {
   const oldest = group.books[0];
   const term = searchTerm(oldest?.title ?? "");
+  // An ISBN group can collect different volumes, editions or bundles that
+  // share a catalogued ISBN. Naming it after one member would misrepresent the
+  // other rows, so fall back to a neutral label in that case.
+  const sameTitle = group.books.every(
+    (book) => normalizeTitle(book.title) === normalizeTitle(oldest?.title ?? ""),
+  );
+  const label =
+    group.isbn !== null && !sameTitle ? "同一 ISBN 的多个条目" : wrapTitle(oldest?.title ?? "—");
   return (
     <li className="glass space-y-2 rounded-md p-3">
       <div className="flex items-center gap-2">
         <Copy size={14} className="text-text-3 shrink-0" />
         <h3 className="text-text-1 min-w-0 flex-1 truncate text-[13px] font-medium">
-          《{oldest?.title ?? "—"}》 · {group.books.length} 本
+          {label} · {group.books.length} 本
         </h3>
-        <span className="border-hairline text-text-3 shrink-0 rounded-full border px-1.5 py-0.5 text-[10px]">
-          {group.reason}
+        <span
+          className="border-hairline text-text-3 shrink-0 rounded-full border px-1.5 py-0.5 text-[10px] tabular-nums"
+          title={
+            group.isbn !== null
+              ? "匹配依据：规范化 ISBN 精确相等"
+              : "匹配依据：书名规范化后完全一致"
+          }
+        >
+          {group.isbn !== null ? `ISBN ${group.isbn}` : "书名完全一致"}
         </span>
         {/* Wider than the group on purpose: a search for the main title also
             finds the copy whose cataloguer added a subtitle, which the exact
@@ -138,6 +174,16 @@ export function searchTerm(title: string): string {
   return head.length >= 2 ? head : title.trim();
 }
 
+/** Same normalization as `library/duplicates.rs::normalized_title`. */
+function normalizeTitle(raw: string): string {
+  return raw.replace(/[^\p{L}\p{N}]/gu, "").toLowerCase();
+}
+
+/** Avoid doubled 《》 when the source title already carries its own brackets. */
+function wrapTitle(raw: string): string {
+  return `《${raw.trim().replace(/^《+|》+$/g, "")}》`;
+}
+
 function Book({ book }: { book: DuplicateBook }) {
   return (
     <li className="flex items-start gap-2 py-1.5 text-[12px]">
@@ -161,12 +207,7 @@ function readableSize(bytes: number): string {
     : `${Math.max(1, Math.round(bytes / 1024))} KB`;
 }
 
-const DAY = new Intl.DateTimeFormat("zh-CN", {
-  year: "2-digit",
-  month: "2-digit",
-  day: "2-digit",
-});
-
 function dateOf(seconds: number): string {
-  return DAY.format(new Date(seconds * 1000));
+  const d = new Date(seconds * 1000);
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
 }

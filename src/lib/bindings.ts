@@ -3306,15 +3306,25 @@ export type DuplicateBook_Serialize = {
 export type DuplicateGroup = DuplicateGroup_Serialize | DuplicateGroup_Deserialize;
 
 export type DuplicateGroup_Deserialize = {
-  /**  「同一 ISBN」 or 「书名相同」 — how strong the match is. */
+  /**  「同一 ISBN」 or 「书名完全一致」 — how strong the match is. */
   reason: string;
+  /**
+   *  The normalized ISBN that formed an ISBN group, so the report can show
+   *  the evidence rather than asking the reader to trust the badge.
+   */
+  isbn?: string | null;
   /**  Oldest first: that is the copy the reader is most likely to keep. */
   books: DuplicateBook_Deserialize[];
 };
 
 export type DuplicateGroup_Serialize = {
-  /**  「同一 ISBN」 or 「书名相同」 — how strong the match is. */
+  /**  「同一 ISBN」 or 「书名完全一致」 — how strong the match is. */
   reason: string;
+  /**
+   *  The normalized ISBN that formed an ISBN group, so the report can show
+   *  the evidence rather than asking the reader to trust the badge.
+   */
+  isbn: string | null;
   /**  Oldest first: that is the copy the reader is most likely to keep. */
   books: DuplicateBook_Serialize[];
 };

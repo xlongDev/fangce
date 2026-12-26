@@ -15,6 +15,7 @@ import type { DuplicateGroup } from "@/types/ipc";
 
 const group: DuplicateGroup = {
   reason: "同一 ISBN",
+  isbn: "9787536692930",
   books: [
     {
       id: "a",
@@ -29,6 +30,29 @@ const group: DuplicateGroup = {
       title: "三体：地球往事",
       isbn: "9787536692930",
       format: "azw3",
+      fileSize: 2_097_152,
+      addedAt: 1_700_086_400,
+    },
+  ],
+};
+
+const titleGroup: DuplicateGroup = {
+  reason: "书名完全一致",
+  isbn: null,
+  books: [
+    {
+      id: "c",
+      title: "《文明之光》",
+      isbn: null,
+      format: "epub",
+      fileSize: 1_048_576,
+      addedAt: 1_700_000_000,
+    },
+    {
+      id: "d",
+      title: "《文明之光》",
+      isbn: null,
+      format: "pdf",
       fileSize: 2_097_152,
       addedAt: 1_700_086_400,
     },
@@ -55,12 +79,32 @@ describe("the duplicate report", () => {
   it("names the evidence and lists every copy, without offering to delete one", async () => {
     open();
 
-    await waitFor(() => expect(screen.getByText(/《三体》 · 2 本/)).toBeInTheDocument());
-    expect(screen.getByText("同一 ISBN")).toBeInTheDocument();
+    await waitFor(() =>
+      expect(screen.getByText(/同一 ISBN 的多个条目 · 2 本/)).toBeInTheDocument(),
+    );
+    expect(screen.getByText("ISBN 9787536692930")).toBeInTheDocument();
     expect(screen.getByText("三体：地球往事")).toBeInTheDocument();
     expect(screen.getByText("2.0 MB")).toBeInTheDocument();
+    expect(screen.getAllByText(/^\d{4}-\d{2}-\d{2}$/)).toHaveLength(2);
     // A read-only report: the only action is closing it.
     expect(screen.queryByRole("button", { name: /删除|合并/ })).not.toBeInTheDocument();
+  });
+
+  it("shows the matched ISBN or a neutral label, filters by reason, and never doubles 《》", async () => {
+    mocks.libraryDuplicates.mockResolvedValue([group, titleGroup]);
+    const user = userEvent.setup();
+    open();
+
+    await waitFor(() => expect(screen.getByText(/《文明之光》 · 2 本/)).toBeInTheDocument());
+    expect(screen.queryByText(/《《/)).not.toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: "书名完全一致 1" }));
+    expect(screen.getByText(/《文明之光》 · 2 本/)).toBeInTheDocument();
+    expect(screen.queryByText("ISBN 9787536692930")).not.toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: "同一 ISBN 1" }));
+    expect(screen.getByText("ISBN 9787536692930")).toBeInTheDocument();
+    expect(screen.queryByText(/《文明之光》 · 2 本/)).not.toBeInTheDocument();
   });
 
   /** A read-only report is only useful if the reader can get back to the
@@ -77,7 +121,7 @@ describe("the duplicate report", () => {
     mocks.libraryDuplicates.mockResolvedValue([]);
     open();
 
-    await waitFor(() => expect(screen.getByText(/没找到疑似重复的书/)).toBeInTheDocument());
+    await waitFor(() => expect(screen.getByText(/未检测到疑似重复条目/)).toBeInTheDocument());
   });
 });
 

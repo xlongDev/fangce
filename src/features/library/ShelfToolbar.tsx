@@ -358,7 +358,7 @@ export function ShelfToolbar({
           <button
             type="button"
             aria-label="查找疑似重复"
-            title="查找疑似重复（只提示，不合并）"
+            title="重复条目检测（只读报告，不合并或删除）"
             onClick={onDuplicates}
             className="glass text-text-2 hover:text-text-1 focus-visible:focus-ring press inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-md"
           >
