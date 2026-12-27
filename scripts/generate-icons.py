@@ -224,12 +224,14 @@ def build_ico(master: str, dst: str) -> None:
         fh.write(header + directory + blob)
 
 
-TRAY = 44  # menu-bar template, square: macOS scales it to 18pt by height
+TRAY = 44  # menu-bar template, square: macOS scales it to 22pt
 TRAY_SS = 8
-TRAY_BAR_H = 4.5
-TRAY_GAP = 2.5
-TRAY_W = 34.0
-TRAY_SHORT = 19.0
+# Glyph kept to 28x24 of the 44px canvas (~14x12pt on screen): the previous
+# 34x34 filled the bar and read as oversized next to native status items.
+TRAY_BAR_H = 3.0
+TRAY_GAP = 2.0
+TRAY_W = 28.0
+TRAY_SHORT = 16.0
 
 
 def render_tray() -> bytearray:
