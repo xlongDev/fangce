@@ -1,21 +1,25 @@
-//! `mini_bar.*` commands: the shell state behind the floating read-aloud bar.
+//! `mini_bar.*` commands: the shell state behind the two off-window controls.
 //!
-//! The bar is a second window, and it exists because a window that is not on
-//! screen cannot draw. The in-app pill lives inside the main window, so putting
-//! that window away — minimized to the Dock, or hidden by the red button —
-//! takes the transport with it, and the only thing left to pause with is the
-//! menu-bar icon. This is the other half: a small always-on-top capsule that
-//! stays on the desktop while the reader is somewhere else.
+//! Both exist because a window that is not on screen cannot draw. The in-app
+//! pill lives inside the main window, so putting that window away — minimized
+//! to the Dock, or hidden by the red button — takes the transport with it:
+//! * the floating bar is a small always-on-top capsule on the desktop, on while
+//!   a session is live, the setting allows it, and the reader has not folded it
+//!   away;
+//! * on macOS the menu-bar icon is independent of the bar — it shows whenever a
+//!   session is live and the main window is away, even if the bar was switched
+//!   off or folded away. Windows and Linux have no Dock, so their tray is
+//!   permanent and carries the window/quit entries instead.
 //!
 //! What this module does *not* decide is what the bar shows. The queue, the
 //! position and the voice are frontend state, and the frontend is exactly what
 //! the bar is drawn next to; so the frontend pushes what to draw over
-//! `tts://mini-state` and the bar forwards its buttons as the same names the
-//! tray already uses (`tts://control`). What is left for Rust are the two
-//! things the frontend cannot see: whether the main window is on screen at all,
-//! and the shape of the bar's own frame — a webview knows its content and not
-//! the window around it, so the bar says which face it is drawing and the
-//! geometry is worked out here.
+//! `tts://mini-state`, and both surfaces forward their buttons as the same
+//! names (`tts://control`). What is left for Rust are the three things the
+//! frontend cannot see: whether the main window is on screen at all, the shape
+//! of the bar's own frame (a webview knows its content and not the window
+//! around it, so the bar says which face it is drawing and the geometry is
+//! worked out here), and the macOS status item's visibility.
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, PoisonError};
@@ -24,7 +28,7 @@ use std::time::Duration;
 use serde::Deserialize;
 use tauri::{
     AppHandle, Manager, PhysicalPosition, PhysicalSize, State, WebviewUrl, WebviewWindow,
-    WebviewWindowBuilder,
+    WebviewWindowBuilder, tray::TrayIcon,
 };
 
 use crate::reveal_window;
@@ -91,12 +95,68 @@ pub struct MiniBar {
     /// somewhere else — and then the capsule's own place is the one thing worth
     /// keeping, because the clamp has just consumed it.
     anchor: Mutex<Option<(i32, i32)>>,
+    /// Whether a read-aloud session is on, independent of whether the floating
+    /// bar is allowed or dismissed. Only the macOS menu-bar icon uses this.
+    speech_live: AtomicBool,
+    /// The macOS menu-bar icon. Windows and Linux keep their tray permanent
+    /// and never call `sync_tray_visible`.
+    tray: Mutex<Option<TrayIcon>>,
+    /// Last visibility written to the tray, so the ticker does not recreate the
+    /// NSStatusItem every 400ms.
+    tray_shown: AtomicBool,
 }
 
 /// Registers the bar's state. Called from `setup`, which is the only place that
 /// can happen — the commands below reach for it by type.
 pub fn install(app: &tauri::App) {
     app.manage(MiniBar::default());
+}
+
+/// Attaches the tray built in `install_tray` to the same owner as the bar.
+#[cfg_attr(not(target_os = "macos"), allow(unused_variables))]
+pub fn attach_tray(app: &AppHandle, tray: TrayIcon) {
+    let state = app.state::<MiniBar>();
+    #[cfg(target_os = "macos")]
+    // The builder creates the status item immediately; the tray starts hidden
+    // and only a read-aloud session with the window away brings it back.
+    if let Err(err) = tray.set_visible(false) {
+        tracing::warn!(%err, "menu-bar icon could not be hidden at launch");
+        // `set_visible(true)` recreates the NSStatusItem, so assume the icon is
+        // still up rather than let the first session create a second one.
+        state.tray_shown.store(true, Ordering::SeqCst);
+    }
+    *state.tray.lock().unwrap_or_else(PoisonError::into_inner) = Some(tray);
+}
+
+/// Shows or hides the macOS menu-bar icon.
+///
+/// On macOS `set_visible(false)` removes the status item and `true` recreates
+/// it, so the call is gated on the last known state: the tick asks every 400ms,
+/// and recreating the item each time would let it drift in the menu bar.
+#[cfg_attr(not(target_os = "macos"), allow(unused_variables))]
+fn sync_tray_visible(app: &AppHandle, show: bool) {
+    #[cfg(target_os = "macos")]
+    {
+        let state = app.state::<MiniBar>();
+        if state.tray_shown.swap(show, Ordering::SeqCst) == show {
+            return;
+        }
+        let tray = state.tray.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some(tray) = tray.as_ref()
+            && let Err(err) = tray.set_visible(show)
+        {
+            tracing::warn!(%err, "menu-bar icon could not be shown or hidden");
+        }
+    }
+}
+
+/// Whether the macOS menu-bar icon belongs in the status bar.
+///
+/// Deliberately narrower than [`bar_belongs`]: turning off or folding away the
+/// floating bar says "no desktop capsule", not "no way to pause while the
+/// window is hidden". Only a live session with the main window away qualifies.
+fn tray_belongs(live: bool, main_visible: bool, main_minimized: bool) -> bool {
+    live && (!main_visible || main_minimized)
 }
 
 /// Whether the bar belongs on screen.
@@ -183,17 +243,23 @@ fn resized_y(old_y: i32, old_height: i32, new_height: i32, work_top: i32) -> (i3
     if top < work_top { (work_top, true) } else { (top, false) }
 }
 
-/// `mini_bar.watch` — the frontend's answer to "is a voice on, and is the bar
-/// allowed to appear".
+/// `mini_bar.watch` — the frontend's answer to "is a voice on, is the bar
+/// allowed to appear, and is a session live".
 ///
-/// Also the switch for the ticker: the poll only runs while this is true, so an
-/// app that is not reading anything does not wake up four times a second.
+/// `active` drives the floating bar (`miniBarAllowed && live`); `live` drives
+/// the macOS menu-bar icon even when the bar was switched off or folded away.
+/// Both also switch the ticker: the poll only runs while a session is live, so
+/// an app that is not reading anything does not wake up four times a second.
 #[tauri::command]
 #[specta::specta]
-pub fn mini_bar_watch(app: AppHandle, state: State<'_, MiniBar>, active: bool) {
+pub fn mini_bar_watch(app: AppHandle, state: State<'_, MiniBar>, active: bool, live: bool) {
     state.wanted.store(active, Ordering::SeqCst);
+    state.speech_live.store(live, Ordering::SeqCst);
     if !active {
         set_bar_visible(&app, false);
+    }
+    if !live {
+        sync_tray_visible(&app, false);
         return;
     }
     // A new session starts with the bar allowed, whatever was folded away
@@ -315,7 +381,7 @@ fn start_ticker(app: &AppHandle) {
         loop {
             tokio::time::sleep(TICK).await;
             let state = app.state::<MiniBar>();
-            if !state.wanted.load(Ordering::SeqCst) {
+            if !state.speech_live.load(Ordering::SeqCst) {
                 state.watching.store(false, Ordering::SeqCst);
                 break;
             }
@@ -339,6 +405,10 @@ fn start_ticker(app: &AppHandle) {
                 minimized,
             );
             set_bar_visible(&app, show);
+            sync_tray_visible(
+                &app,
+                tray_belongs(state.speech_live.load(Ordering::SeqCst), visible, minimized),
+            );
         }
     });
 }
@@ -455,6 +525,14 @@ mod tests {
     #[test]
     fn an_idle_app_never_shows_the_bar() {
         assert!(!bar_belongs(false, false, false, true));
+    }
+
+    #[test]
+    fn the_tray_only_needs_a_live_session_and_an_away_window() {
+        assert!(!tray_belongs(true, true, false));
+        assert!(tray_belongs(true, false, false));
+        assert!(tray_belongs(true, true, true));
+        assert!(!tray_belongs(false, false, true));
     }
 
     #[test]

@@ -388,15 +388,16 @@ pub fn run() -> tauri::Result<()> {
                     graph_runs: Default::default(),
                 });
 
-                // Last, because it is the one piece of the shell that can be
-                // built without the library: a tray that fails to appear should
-                // not take the data directory down with it.
-                install_tray(app)?;
-
                 // The floating bar's state, and nothing else: its window is
                 // built on demand, the first time a read-aloud session goes
                 // looking for it (see `commands::mini_bar`).
                 commands::mini_bar::install(app);
+
+                // Last, because it is the one piece of the shell that can be
+                // built without the library: a tray that fails to appear should
+                // not take the data directory down with it.
+                let tray = install_tray(app)?;
+                commands::mini_bar::attach_tray(app.handle(), tray);
                 Ok(())
             }
         });
@@ -452,39 +453,57 @@ pub(crate) fn reveal_window(app: &AppHandle) {
 
 /// Builds the menu-bar icon.
 ///
-/// It carries two kinds of item, and the split is the whole reason it exists in
-/// this shape. The ones that need the *window* — show it, quit — are done here.
-/// The ones that need the *session* cannot be: the queue, the position and the
-/// voice are frontend state, and the frontend is exactly what is invisible when
-/// this menu is being used. Those are forwarded over `TRAY_CONTROL_EVENT` and
-/// carried out by the player that owns the transport (`TtsPlayer`), which is
-/// sitting in the shell whether or not a reader is on screen.
+/// On macOS it is a read-aloud status item, not a second app switch: Dock click
+/// (`RunEvent::Reopen`) brings the main window back and ⌘Q quits, so the menu
+/// carries the transport, a way back to the sentence being spoken, and a
+/// separated 退出 for quitting without first raising the window. `MiniBar`
+/// shows the icon only while a session is on and the main window is out of the
+/// way. Windows and Linux have no Dock, so they keep the icon permanent with
+/// their window/quit entries.
 ///
-/// The menu opens on left click as well as right: on a menu-bar icon the left
-/// click is the one people reach for, and everything this app can usefully do
-/// with a closed window is on it.
-fn install_tray(app: &tauri::App) -> tauri::Result<()> {
-    let show = MenuItem::with_id(app, "show", "显示主窗口", true, None::<&str>)?;
-    let toggle = MenuItem::with_id(app, "toggle", "播放 / 暂停", true, None::<&str>)?;
-    let prev = MenuItem::with_id(app, "prev", "上一句", true, None::<&str>)?;
-    let next = MenuItem::with_id(app, "next", "下一句", true, None::<&str>)?;
-    let stop = MenuItem::with_id(app, "stop", "停止朗读", true, None::<&str>)?;
-    let quit = MenuItem::with_id(app, "quit", "退出 方册", true, None::<&str>)?;
-    let menu = Menu::with_items(
-        app,
-        &[&show, &toggle, &prev, &next, &stop, &PredefinedMenuItem::separator(app)?, &quit],
-    )?;
-
+/// The session controls cannot run in Rust — the queue, position and voice are
+/// frontend state — so they are forwarded over `TRAY_CONTROL_EVENT` to the
+/// `TtsPlayer` that owns the transport. The menu opens on left click as well as
+/// right: on a menu-bar icon the left click is the one people reach for.
+fn install_tray(app: &tauri::App) -> tauri::Result<tauri::tray::TrayIcon> {
     // Shape and alpha only: macOS paints a template image in its own menu-bar
     // colour, so the glyph carries no colour of its own — it is the app icon's
     // five reading lines as a mask (`pnpm icons`).
     let icon = tauri::image::Image::from_bytes(include_bytes!("../icons/trayTemplate.png"))?;
-
-    TrayIconBuilder::with_id("fangce")
+    let mut builder = TrayIconBuilder::with_id("fangce")
         .icon_templated(icon)
         .tooltip("方册")
-        .menu(&menu)
-        .show_menu_on_left_click(true)
+        .show_menu_on_left_click(true);
+
+    #[cfg(target_os = "macos")]
+    {
+        let toggle = MenuItem::with_id(app, "toggle", "播放 / 暂停", true, None::<&str>)?;
+        let stop = MenuItem::with_id(app, "stop", "停止朗读", true, None::<&str>)?;
+        let focus = MenuItem::with_id(app, "focus", "回到阅读", true, None::<&str>)?;
+        let quit = MenuItem::with_id(app, "quit", "退出 方册", true, None::<&str>)?;
+        let menu = Menu::with_items(
+            app,
+            &[&toggle, &stop, &focus, &PredefinedMenuItem::separator(app)?, &quit],
+        )?;
+        builder = builder.menu(&menu);
+    }
+
+    #[cfg(not(target_os = "macos"))]
+    {
+        let show = MenuItem::with_id(app, "show", "显示主窗口", true, None::<&str>)?;
+        let toggle = MenuItem::with_id(app, "toggle", "播放 / 暂停", true, None::<&str>)?;
+        let prev = MenuItem::with_id(app, "prev", "上一句", true, None::<&str>)?;
+        let next = MenuItem::with_id(app, "next", "下一句", true, None::<&str>)?;
+        let stop = MenuItem::with_id(app, "stop", "停止朗读", true, None::<&str>)?;
+        let quit = MenuItem::with_id(app, "quit", "退出 方册", true, None::<&str>)?;
+        let menu = Menu::with_items(
+            app,
+            &[&show, &toggle, &prev, &next, &stop, &PredefinedMenuItem::separator(app)?, &quit],
+        )?;
+        builder = builder.menu(&menu);
+    }
+
+    builder
         .on_menu_event(|app, event| match event.id().as_ref() {
             "show" => reveal_window(app),
             "quit" => app.exit(0),
@@ -493,8 +512,7 @@ fn install_tray(app: &tauri::App) -> tauri::Result<()> {
                 let _ = app.emit(TRAY_CONTROL_EVENT, action.to_string());
             }
         })
-        .build(app)?;
-    Ok(())
+        .build(app)
 }
 
 /// Generates `src/lib/bindings.ts` from the command signatures.

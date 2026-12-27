@@ -174,9 +174,11 @@ export function TtsPlayer({
   const theme = useResolvedTheme();
   useEffect(() => {
     // The bar's whole way back is 「回到阅读」 — a chapter position. An answer
-    // has no chapter to return to (`bookId` is deliberately null), so a bar
-    // offering that button would be offering a jump to nowhere.
-    void ipc.miniBarWatch(miniBarAllowed && live && origin !== "ai");
+    // has no chapter to return to (`bookId` is deliberately null), so neither
+    // the bar nor the menu-bar icon should offer that button for one.
+    // `live` drives the macOS tray independently of `miniBarAllowed`, so
+    // turning the bar off or folding it away still leaves a way to pause.
+    void ipc.miniBarWatch(miniBarAllowed && live && origin !== "ai", live && origin !== "ai");
   }, [miniBarAllowed, live, origin]);
 
   // Memoised on the values rather than rebuilt per render: the shell re-renders

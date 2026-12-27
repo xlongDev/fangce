@@ -153,8 +153,8 @@ export const ipc = {
    * missing Tauri internals on the first render of the web build and of every
    * test that renders it.
    */
-  miniBarWatch(active: boolean): Promise<void> {
-    return isDesktopRuntime ? commands.miniBarWatch(active) : Promise.resolve();
+  miniBarWatch(active: boolean, live: boolean): Promise<void> {
+    return isDesktopRuntime ? commands.miniBarWatch(active, live) : Promise.resolve();
   },
   miniBarDismiss(): Promise<void> {
     return isDesktopRuntime ? commands.miniBarDismiss() : Promise.resolve();

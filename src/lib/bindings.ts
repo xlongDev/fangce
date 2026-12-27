@@ -1463,14 +1463,16 @@ export const commands = {
   ttsExportReveal: (path: string, title: string, options?: InvokeOptions) =>
     __TAURI_INVOKE<null>("tts_export_reveal", { path, title }, options),
   /**
-   *  `mini_bar.watch` — the frontend's answer to "is a voice on, and is the bar
-   *  allowed to appear".
+   *  `mini_bar.watch` — the frontend's answer to "is a voice on, is the bar
+   *  allowed to appear, and is a session live".
    *
-   *  Also the switch for the ticker: the poll only runs while this is true, so an
-   *  app that is not reading anything does not wake up four times a second.
+   *  `active` drives the floating bar (`miniBarAllowed && live`); `live` drives
+   *  the macOS menu-bar icon even when the bar was switched off or folded away.
+   *  Both also switch the ticker: the poll only runs while a session is live, so
+   *  an app that is not reading anything does not wake up four times a second.
    */
-  miniBarWatch: (active: boolean, options?: InvokeOptions) =>
-    __TAURI_INVOKE<void>("mini_bar_watch", { active }, options),
+  miniBarWatch: (active: boolean, live: boolean, options?: InvokeOptions) =>
+    __TAURI_INVOKE<void>("mini_bar_watch", { active, live }, options),
   /**
    *  `mini_bar.dismiss` — the bar's own fold-away button.
    *
