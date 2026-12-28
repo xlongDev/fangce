@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import type { PDFDocumentProxy, PDFPageProxy } from "pdfjs-dist";
 
 import { cn } from "@/lib/cn";
@@ -21,15 +21,14 @@ import { createPdfLinkService, renderPdfAnnotations } from "./pdfAnnotations";
 import {
   clearPageHighlights,
   clearPageSearchHits,
-  clearTtsWash,
   layerOffsetAtPoint,
   paintPageHighlights,
   paintPageSearchHits,
-  paintTtsWash,
-  locateLayerText,
   resolveLayerSelection,
 } from "./pdfTextSelection";
 import type { PdfSearchMark } from "./pdfTextSelection";
+import { glyphPageForViewport, washRectsForNeedle } from "./pdfGlyphRects";
+import type { PdfGlyphPage } from "./pdfGlyphRects";
 import type { TextRange } from "./selection";
 import { selectionBottom } from "./selection";
 
@@ -158,8 +157,8 @@ export function PdfPageView({
   const [base, setBase] = useState<{ w: number; h: number } | null>(null);
   /** The text layer exists and matches the current page render. */
   const [textReady, setTextReady] = useState(false);
-  /** True while this page owns the read-aloud wash (see the paint effect). */
-  const washPainted = useRef(false);
+  /** PDF-native glyph boxes for the read-aloud overlay, rebuilt with the layer. */
+  const [glyphPage, setGlyphPage] = useState<PdfGlyphPage | null>(null);
   /** The zoom the next raster is drawn at. Lags `zoom` so a pinch redraws
       once, when it rests, instead of on every frame. */
   const rasterZoomRef = useRef(zoom);
@@ -473,6 +472,18 @@ export function PdfPageView({
           // from being read against a page the reader has turned to.
           report(bookId, pageNumber, (layer.textContent?.trim() ?? "") === "");
         }
+        // Rebuild the glyph geometry whenever this render runs, not only when
+        // the text layer was rebuilt: a theme change restarts this effect and
+        // clears `glyphPage`, while `layerKey` (page/fit/rotation) stays equal,
+        // so the layer above is reused and the wash would otherwise vanish.
+        if (layer && layeredRef.current === layerKey) {
+          const glyphs = await glyphPageForViewport(
+            page,
+            page.getViewport({ scale: Math.max(fitScale, 0.01), rotation: rot }),
+            layer,
+          ).catch(() => null);
+          if (!cancelled) setGlyphPage(glyphs);
+        }
         // Embedded links and author annotations live in pdf.js's own layer,
         // aligned to the same display viewport as the text layer.
         const annotationDiv = annotationRef.current;
@@ -537,10 +548,6 @@ export function PdfPageView({
       prefetchSlot.task?.cancel();
       clearPageHighlights(pageNumber);
       clearPageSearchHits(pageNumber);
-      if (washPainted.current) {
-        clearTtsWash();
-        washPainted.current = false;
-      }
     };
   }, [bookId, pageNumber, prefetchPage, fit, rotation, nightFg, nightBg, imageNight, report]);
 
@@ -558,25 +565,34 @@ export function PdfPageView({
     return () => clearPageHighlights(pageNumber);
   }, [annotations, textReady, pageNumber]);
 
-  // Read-aloud wash: anchor the spoken sentence in this page's text layer,
-  // then paint the span inside it (the whole sentence, or the word the engine
-  // last reported). Only the page that owns the wash may clear it — a
-  // neighbour mounting with no wash must not erase the paint.
+  // Read-aloud wash: PDF-native glyph rectangles above the canvas, one
+  // continuous band per visual line of the spoken span. Never on the fallback-
+  // font text layer, whose drift and per-glyph fragments broke alignment.
+  const ttsRects = useMemo(
+    () =>
+      textReady && glyphPage && ttsWash
+        ? washRectsForNeedle(glyphPage, ttsWash.text, ttsWash.from, ttsWash.to)
+        : [],
+    [textReady, glyphPage, ttsWash],
+  );
   useEffect(() => {
+    const first = ttsRects[0];
     const layer = layerRef.current;
-    if (!layer || !textReady) return;
-    if (!ttsWash) {
-      if (washPainted.current) {
-        clearTtsWash();
-        washPainted.current = false;
+    if (!first || !layer) return;
+    // Bring the spoken line into view (`nearest` never yanks a visible line).
+    const layerTop = layer.getBoundingClientRect().top;
+    let nearest: HTMLElement | null = null;
+    let best = Number.POSITIVE_INFINITY;
+    for (const span of layer.querySelectorAll<HTMLElement>("span")) {
+      const top = span.getBoundingClientRect().top - layerTop;
+      const distance = Math.abs(top - first.y);
+      if (distance < best) {
+        best = distance;
+        nearest = span;
       }
-      return;
     }
-    const hit = locateLayerText(layer, ttsWash.text, ttsWash.from, ttsWash.to);
-    if (!hit) return;
-    paintTtsWash(layer, hit.start, hit.end);
-    washPainted.current = true;
-  }, [ttsWash, textReady]);
+    nearest?.scrollIntoView({ block: "nearest", inline: "nearest" });
+  }, [ttsRects]);
 
   // Search-hit markers: located in the layer like the read-aloud wash, then
   // painted as one highlight union. A click's focus request is honoured here
@@ -686,6 +702,36 @@ export function PdfPageView({
               : undefined
           }
         />
+        {ttsRects.length > 0 && (
+          <div
+            data-pdf-tts-overlay
+            className="pointer-events-none absolute top-0 left-0"
+            style={
+              base
+                ? {
+                    width: `${base.w}px`,
+                    height: `${base.h}px`,
+                    transform: `scale(${zoom})`,
+                    transformOrigin: "0 0",
+                  }
+                : undefined
+            }
+          >
+            {ttsRects.map((rect) => (
+              <div
+                key={`${rect.x}-${rect.y}`}
+                className="absolute rounded-[2px]"
+                style={{
+                  left: `${rect.x}px`,
+                  top: `${rect.y}px`,
+                  width: `${rect.width}px`,
+                  height: `${rect.height}px`,
+                  background: "var(--pdf-tts-wash-bg)",
+                }}
+              />
+            ))}
+          </div>
+        )}
       </div>
       {state !== "ready" && (
         <div className="absolute inset-0 flex items-center justify-center">

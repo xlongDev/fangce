@@ -14,6 +14,8 @@ function fakeTts(overrides: Partial<Tts> = {}): Tts {
     error: null,
     loading: false,
     play: vi.fn(),
+    append: vi.fn(),
+    extendTail: vi.fn(() => false),
     stop: vi.fn(),
     pause: vi.fn(),
     resume: vi.fn(),

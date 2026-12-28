@@ -11,12 +11,16 @@ import {
 } from "@/features/reader/selection";
 import {
   cursorAt,
+  endsSentence,
+  joinSentenceHalves,
+  locateSelectionOffset,
   paragraphIndex,
   pdfWashNeedle,
   SPEECH_UNIT_MAX_CHARS,
   speechUnits,
   stepIndex,
   washSpan,
+  type SpeechBoundary,
   type SpeechGranularity,
   type SpeechStatus,
   type SpeechTransport,
@@ -60,6 +64,8 @@ export interface ReadAloudOptions {
   /** Which renderer is on screen: the two paths queue up differently. */
   useFoliate: boolean;
   isPdf: boolean;
+  /** Chapter (PDF page) on screen. Anchors the PDF continuous queue. */
+  chapterIdx?: number;
   /** Paragraphs of the chapter on screen, wallpaper markers already blanked. */
   paragraphs: string[] | null;
   scrollRef: RefObject<HTMLDivElement | null>;
@@ -95,8 +101,17 @@ export interface ReadAloudControls {
   units: readonly SpeechUnit[];
   /** The wash the prose path paints, in the coordinates of its paragraph. */
   span: WashSpan | null;
-  /** The same wash as a needle into a PDF page's own text layer. */
-  pdfWash: { text: string; from: number; to: number } | null;
+  /** The same wash as a needle into a PDF page's own text layer, tagged with
+   *  the 0-based page that owns it — the voice can be a page ahead of the one
+   *  on screen while a continuous queue crosses a boundary. */
+  pdfWash: { text: string; from: number; to: number; page: number } | null;
+  /** Page owning the current voice unit in a continuous PDF session, else null. */
+  pdfVoicePage: number | null;
+  /** Last page appended to the continuous PDF queue, else null. */
+  pdfTailPage: number | null;
+  /** Extends the live PDF queue with one more page's speech units, without
+   *  interrupting the voice. Edge only; a system voice rolls over instead. */
+  appendPdfPage: (page: number, pageParagraphs: string[]) => void;
   /** Speed reading, which takes over the reading area while it is on. */
   rsvpOpen: boolean;
   /** The footer's one button: the same button closes the overlay. */
@@ -118,8 +133,10 @@ export interface ReadAloudControls {
    *  player asks for when the reader comes back to a page the voice has moved
    *  on from (see `SpeechTransport.reveal`). */
   reveal: () => void;
-  /** 「朗读此处」: picks the voice up at the character the reader selected. */
-  speakFromSelection: (range: TextRange) => void;
+  /** 「朗读此处」: picks the voice up at the character the reader selected.
+   *  For a PDF, `page` / `pageParagraphs` are the selection's own page — a
+   *  two-page spread's right sheet or a scroll slot need not be `chapterIdx`. */
+  speakFromSelection: (range: TextRange, page?: number, pageParagraphs?: string[]) => void;
   /**
    * Restarts the prose queue at its first unit. The reader's own
    * chapter-advance effect calls it once the new chapter has rendered, which is
@@ -133,6 +150,7 @@ export function useReadAloud({
   tts,
   useFoliate,
   isPdf,
+  chapterIdx = 0,
   paragraphs,
   scrollRef,
   foliateRef,
@@ -152,6 +170,8 @@ export function useReadAloud({
     error,
     loading,
     play,
+    append,
+    extendTail,
     stop,
     pause,
     resume,
@@ -191,6 +211,49 @@ export function useReadAloud({
    *  below that maps an index back onto the page has to stand down. */
   const aiReading = useSpeechSession((state) => state.origin === "ai");
 
+  /** One page's fragment inside a spoken utterance. A sentence cut across a
+   *  PDF page boundary produces one utterance with two parts, so Edge synthesises
+   *  it once (no sentence-final pause at the seam) while the wash and the page
+   *  turn still switch at the word that crosses onto the next page. */
+  interface PdfSpeechPart {
+    page: number;
+    paragraphs: string[];
+    unit: SpeechUnit;
+    /** Start of this part's text inside the utterance's spoken text. */
+    offset: number;
+  }
+  interface PdfSpeechUtterance {
+    text: string;
+    parts: PdfSpeechPart[];
+  }
+  /** Utterances the live PDF voice is walking, in reading order — one per Edge
+   *  request. Empty unless the voice is in continuous PDF mode. */
+  const [pdfUtterances, setPdfUtterances] = useState<PdfSpeechUtterance[]>([]);
+  /** Mirror of the state above for the append/stitch path: the engine call and
+   *  the state update must agree on the same queue without side effects in a
+   *  state updater (StrictMode-safe). */
+  const pdfUtterancesRef = useRef<PdfSpeechUtterance[]>([]);
+  const updatePdfUtterances = useCallback((next: PdfSpeechUtterance[]) => {
+    pdfUtterancesRef.current = next;
+    setPdfUtterances(next);
+  }, []);
+
+  const makePdfUtterances = useCallback(
+    (page: number, pageParagraphs: string[]): PdfSpeechUtterance[] =>
+      speechUnits(speechSources(pageParagraphs), SPEECH_UNIT_MAX_CHARS).map((at) => ({
+        text: at.text,
+        parts: [{ page, paragraphs: pageParagraphs, unit: at, offset: 0 }],
+      })),
+    [],
+  );
+
+  /** Stops the voice and clears the continuous queue together: a later page
+   *  must never inherit unit indices from a queue the reader abandoned. */
+  const stopBook = useCallback(() => {
+    updatePdfUtterances([]);
+    stop();
+  }, [stop, updatePdfUtterances]);
+
   /**
    * Every way this reader starts the book's own voice.
    *
@@ -215,6 +278,89 @@ export function useReadAloud({
     [play],
   );
 
+  /**
+   * Starts a PDF continuous session on one page. The page's units are both
+   * handed to `play` and held as the first entry of `pdfPages`, so `unit` can
+   * always be mapped back to a page and its paragraphs as the voice walks on.
+   */
+  const startPdfPage = useCallback(
+    (
+      page: number,
+      pageParagraphs: string[],
+      from: number,
+      onFinish?: () => void,
+      trim?: number,
+    ) => {
+      const initial = makePdfUtterances(page, pageParagraphs);
+      updatePdfUtterances(initial);
+      const texts = initial.map((at) => at.text);
+      if (trim === undefined) playBook(texts, from, onFinish);
+      else playBook(texts, from, onFinish, trim);
+    },
+    [makePdfUtterances, updatePdfUtterances, playBook],
+  );
+
+  /**
+   * Adds the next page to the live queue. Called while the voice is still on
+   * an earlier page, so the Edge scheduler warms the boundary before the
+   * playhead gets there and never sees `index >= texts.length`.
+   *
+   * When the page ends mid-sentence (「这看起来像」 / 「汽车生产链…」), the new
+   * page's first sentence is stitched onto the last queued utterance instead of
+   * starting a second request — one request, one continuous cadence.
+   */
+  const appendPdfPage = useCallback(
+    (page: number, pageParagraphs: string[]) => {
+      if (aiReading || status === "idle" || engineOf(voiceUri) !== "edge") return;
+      const prev = pdfUtterancesRef.current;
+      const last = prev[prev.length - 1];
+      const lastPage = last?.parts[last.parts.length - 1]?.page;
+      // Only contiguous pages extend a live queue: a stale fetch for a page
+      // already passed must not splice into the middle of the voice's text.
+      if (!last || lastPage === undefined || page !== lastPage + 1) return;
+      const incoming = makePdfUtterances(page, pageParagraphs);
+      if (incoming.length === 0) return;
+
+      const first = incoming[0]!;
+      const firstUnit = first.parts[0]?.unit;
+      // Cap the join at the same per-request ceiling used by `speechUnits`.
+      if (
+        firstUnit &&
+        !endsSentence(last.text) &&
+        last.text.length + first.text.length <= SPEECH_UNIT_MAX_CHARS
+      ) {
+        const { text: joined, joiner } = joinSentenceHalves(last.text, first.text);
+        const stitched: PdfSpeechUtterance = {
+          text: joined,
+          parts: [
+            ...last.parts,
+            {
+              page,
+              paragraphs: pageParagraphs,
+              unit: firstUnit,
+              offset: last.text.length + joiner.length,
+            },
+          ],
+        };
+        const rest = incoming.slice(1);
+        if (
+          extendTail(
+            joiner + first.text,
+            rest.map((at) => at.text),
+          )
+        ) {
+          updatePdfUtterances([...prev.slice(0, -1), stitched, ...rest]);
+          return;
+        }
+      }
+      // The tail is already playing, so there is no way to join it any more;
+      // append the new page as separate utterances instead of dropping it.
+      updatePdfUtterances([...prev, ...incoming]);
+      append(incoming.map((at) => at.text));
+    },
+    [aiReading, status, voiceUri, makePdfUtterances, extendTail, updatePdfUtterances, append],
+  );
+
   // Read-aloud units for the prose path: the chapter split into sentences. The
   // foliate path builds its own from foliate's blocks, whose text lives in
   // another document. The reader's highlight level is not part of the cut (see
@@ -223,6 +369,105 @@ export function useReadAloud({
     () => (useFoliate ? [] : speechUnits(speechSources(paragraphs ?? []), SPEECH_UNIT_MAX_CHARS)),
     [useFoliate, paragraphs],
   );
+  // foliate units, exactly as foliate handed them out, so the follow effect can
+  // resolve a unit index back to a block and a range inside the section. State
+  // rather than a ref: the player renders their text as it comes in.
+  const [foliateUnits, setFoliateUnits] = useState<SpeechUnit[]>([]);
+  /** The page fragment the voice is inside, resolved from its position in the
+   *  utterance. For a stitched cross-page sentence this switches mid-utterance,
+   *  exactly at the word that crosses onto the next page. */
+  const pdfPartAt = useCallback(
+    (index: number | null, charIndex: number | null): PdfSpeechPart | undefined => {
+      if (index === null) return undefined;
+      const utterance = pdfUtterances[index];
+      const first = utterance?.parts[0];
+      if (!utterance || !first) return undefined;
+      const at = charIndex ?? 0;
+      for (let i = 0; i < utterance.parts.length; i += 1) {
+        const part = utterance.parts[i]!;
+        const next = utterance.parts[i + 1];
+        if (at >= part.offset && (next === undefined || at < next.offset)) return part;
+      }
+      return first;
+    },
+    [pdfUtterances],
+  );
+  /** Paragraphs of the page a unit was cut from — not the page on screen, once
+   *  a continuous PDF voice has walked ahead of the reader. */
+  const paragraphsOfPage = useCallback(
+    (page: number | null) =>
+      page === null
+        ? paragraphs
+        : (pdfUtterances.flatMap((entry) => entry.parts).find((part) => part.page === page)
+            ?.paragraphs ?? paragraphs),
+    [pdfUtterances, paragraphs],
+  );
+  /** One synthetic `SpeechUnit` per engine utterance, for the player's clock,
+   *  scrubber and current-sentence display. */
+  const pdfUnits = useMemo<SpeechUnit[]>(
+    () =>
+      pdfUtterances.map((utterance) => {
+        const first = utterance.parts[0]?.unit;
+        return {
+          text: utterance.text,
+          source: first?.source ?? 0,
+          start: first?.start ?? 0,
+          end: first?.end ?? utterance.text.length,
+        };
+      }),
+    [pdfUtterances],
+  );
+  const pdfQueueActive = pdfUtterances.length > 0;
+  /** The engine's word position, independent of the wash's granularity.
+   *
+   *  `TtsHost` only publishes `boundary` as React state when the reader chose
+   *  word-level highlighting, but a stitched cross-page sentence is ONE engine
+   *  unit spanning two pages: at sentence granularity `unit` never changes at
+   *  the seam, so the page turn and the wash have to follow the word listener
+   *  instead. Only a change of page fragment (or every word at word level)
+   *  moves state, so sentence-level reading is not re-rendered per word. */
+  const [pdfSpot, setPdfSpot] = useState<SpeechBoundary | null>(null);
+  useEffect(() => {
+    if (!isPdf) return;
+    let lastKey = "";
+    return tts.onBoundary((spot) => {
+      if (spot === null) {
+        lastKey = "";
+        setPdfSpot(null);
+        return;
+      }
+      const parts = pdfUtterancesRef.current[spot.unit]?.parts;
+      const partIndex =
+        parts?.findIndex(
+          (part, i) =>
+            spot.charIndex >= part.offset &&
+            (i === parts.length - 1 || spot.charIndex < parts[i + 1]!.offset),
+        ) ?? -1;
+      const key = `${spot.unit}:${partIndex}:${granularity === "word" ? spot.charIndex : ""}`;
+      if (key === lastKey) return;
+      lastKey = key;
+      setPdfSpot(spot);
+    });
+  }, [tts, isPdf, granularity]);
+  /** The queue the voice is walking: prose sentences, foliate blocks, or — for
+   *  a continuous PDF session — every utterance appended so far. */
+  const activeUnits = useFoliate ? foliateUnits : pdfQueueActive ? pdfUnits : speechQueue;
+  const currentBoundary = pdfQueueActive
+    ? pdfSpot?.unit === unit
+      ? pdfSpot
+      : null
+    : boundary?.unit === unit
+      ? boundary
+      : null;
+  const pdfVoicePage =
+    isPdf && !aiReading && status !== "idle" && unit !== null
+      ? (pdfPartAt(unit, currentBoundary?.charIndex ?? null)?.page ?? null)
+      : null;
+  const pdfTailPage =
+    pdfUtterances.length > 0
+      ? (pdfUtterances[pdfUtterances.length - 1]?.parts.at(-1)?.page ?? null)
+      : null;
+
   /**
    * The utterance `tts.unit` actually names.
    *
@@ -232,11 +477,17 @@ export function useReadAloud({
    * copy is the one whose index is meaningful. Reading the local queue here
    * washes and follows a different paragraph than the one being spoken — the
    * page lands correctly by the `para` hint but then never follows the voice.
+   * A continuous PDF queue has no local equivalent once the voice leaves the
+   * page the reader opened, so `pdfUnits` is authoritative there.
    */
   const spokenAt = useCallback(
     (index: number | null) =>
-      index === null ? undefined : (sessionUnits[index] ?? speechQueue[index]),
-    [sessionUnits, speechQueue],
+      index === null
+        ? undefined
+        : pdfQueueActive
+          ? pdfUnits[index]
+          : (sessionUnits[index] ?? speechQueue[index]),
+    [pdfQueueActive, pdfUnits, sessionUnits, speechQueue],
   );
   // 「朗读此处」 can start the voice inside a sentence: the first utterance is
   // spoken from the selected character on, so the wash has to begin where the
@@ -272,31 +523,94 @@ export function useReadAloud({
       const source = at?.source ?? landingPara;
       const block = paragraphs?.[source];
       if (block === undefined || block.trim() === "") return null;
-      const ownBoundary = at !== undefined && boundary?.unit === unit ? boundary : null;
-      const wash = ownBoundary
-        ? washSpan(unit, at!, ownBoundary, granularity, head, block.length)
-        : null;
+      const wash =
+        at !== undefined && currentBoundary !== null
+          ? washSpan(unit, at, currentBoundary, granularity, head, block.length)
+          : null;
       if (wash !== null) return { source, ...wash };
       return { source, start: 0, end: block.length };
     }
 
     if (!at) return null;
-    const wash = washSpan(unit, at, boundary, granularity, head, paragraphs?.[at.source]?.length);
+    if (pdfQueueActive) {
+      // A stitched cross-page sentence has one engine `unit` but two page
+      // fragments; the wash lives in the coordinates of the fragment the
+      // voice is currently inside.
+      const part = pdfPartAt(unit, currentBoundary?.charIndex ?? null);
+      if (!part) return null;
+      const local = currentBoundary
+        ? {
+            unit,
+            charIndex: Math.max(0, currentBoundary.charIndex - part.offset),
+            charLength: currentBoundary.charLength,
+          }
+        : null;
+      const wash = washSpan(
+        unit,
+        part.unit,
+        local,
+        granularity,
+        head,
+        part.paragraphs[part.unit.source]?.length,
+      );
+      return wash === null ? null : { source: part.unit.source, ...wash };
+    }
+    const ownParagraphs = paragraphsOfPage(chapterIdx);
+    const wash = washSpan(
+      unit,
+      at,
+      boundary,
+      granularity,
+      head,
+      ownParagraphs?.[at.source]?.length,
+    );
     return wash === null ? null : { source: at.source, ...wash };
-  }, [aiReading, unit, spokenAt, boundary, granularity, speechTrim, paragraphs, landingPara]);
+  }, [
+    aiReading,
+    unit,
+    spokenAt,
+    boundary,
+    currentBoundary,
+    granularity,
+    speechTrim,
+    paragraphs,
+    paragraphsOfPage,
+    pdfQueueActive,
+    pdfPartAt,
+    chapterIdx,
+    landingPara,
+  ]);
   // The PDF wash: the same span the prose path paints, expressed as a needle
   // inside the spoken text — the page anchors on the sentence (the two
   // extraction pipelines disagree on whitespace) and paints the span within it.
+  // `page` follows the voice's own unit, so a wash can land on the next page
+  // while the reader is still looking at the one before it.
   const pdfWash = useMemo(() => {
     if (aiReading || !isPdf || unit === null) return null;
-    const at = spokenAt(unit);
+    const part = pdfQueueActive ? pdfPartAt(unit, currentBoundary?.charIndex ?? null) : undefined;
+    const at = part?.unit ?? spokenAt(unit);
     if (!at) return null;
-    return pdfWashNeedle(span, at, paragraphs?.[at.source], granularity === "paragraph");
-  }, [aiReading, isPdf, unit, spokenAt, span, paragraphs, granularity]);
-  // foliate units, exactly as foliate handed them out, so the follow effect can
-  // resolve a unit index back to a block and a range inside the section. State
-  // rather than a ref: the player renders their text as it comes in.
-  const [foliateUnits, setFoliateUnits] = useState<SpeechUnit[]>([]);
+    const page = part?.page ?? chapterIdx;
+    const needle = pdfWashNeedle(
+      span,
+      at,
+      part ? part.paragraphs[part.unit.source] : paragraphsOfPage(page)?.[at.source],
+      granularity === "paragraph",
+    );
+    return needle === null ? null : { ...needle, page };
+  }, [
+    aiReading,
+    isPdf,
+    unit,
+    spokenAt,
+    span,
+    paragraphsOfPage,
+    pdfQueueActive,
+    pdfPartAt,
+    currentBoundary,
+    chapterIdx,
+    granularity,
+  ]);
 
   /**
    * The section block an engine unit points at.
@@ -577,9 +891,6 @@ export function useReadAloud({
     [readFoliateOnwards, stopFoliate, foliateRef],
   );
 
-  /** The queue the voice is walking: prose units, or the foliate section's. */
-  const activeUnits = useFoliate ? foliateUnits : speechQueue;
-
   /**
    * The words speed reading flashes, cut once per run rather than per frame.
    *
@@ -822,6 +1133,15 @@ export function useReadAloud({
       readFoliateOnwards(continueFoliate);
       return;
     }
+    if (isPdf) {
+      // PDF pages have their own extracted text; starting here anchors an
+      // open-ended queue that the reader extends with the following pages.
+      if (paragraphs) {
+        setSpeechTrim(null);
+        startPdfPage(chapterIdx, paragraphs, 0, onChapterEnd);
+      }
+      return;
+    }
     if (speechQueue.length > 0) {
       setSpeechTrim(null);
       playBook(
@@ -836,27 +1156,36 @@ export function useReadAloud({
    * 「朗读此处」: the voice picks up at the character the reader selected and
    * reads on from there, rather than restarting the chapter or restarting the
    * sentence the selection sits in.
+   *
+   * `page` / `pageParagraphs` are the selection's own PDF page (from
+   * `PendingSelection.chapterIdx`), which in a two-page spread can be the right
+   * sheet while `chapterIdx` is the left one, and in scroll layout can be any
+   * visible slot. Without them the selection is located against the displayed
+   * page's text, fails to match, and falls back to its first sentence.
    */
-  const speakFromSelection = (range: TextRange) => {
+  const speakFromSelection = (range: TextRange, page?: number, pageParagraphs?: string[]) => {
     if (useFoliate) {
       readFoliateOnwards(continueFoliate, true);
       return;
     }
-    const blocks = paragraphs ?? [];
+    const targetPage = isPdf ? (page ?? chapterIdx) : chapterIdx;
+    const blocks = pageParagraphs ?? (targetPage === chapterIdx ? paragraphs : null) ?? [];
+    const queue = isPdf ? speechUnits(speechSources(blocks), SPEECH_UNIT_MAX_CHARS) : speechQueue;
+    if (queue.length === 0) return;
     // A PDF selection is measured against pdf.js's text layer, not the prose
     // we speak; locate the quoted text in the extracted page instead.
-    const offset = isPdf ? Math.max(joinedText(blocks).indexOf(range.text), 0) : range.start;
-    if (speechQueue.length === 0) return;
+    const offset = isPdf ? locateSelectionOffset(joinedText(blocks), range.text) : range.start;
+    if (offset < 0) return;
     const paragraph = paragraphAt(blocks, offset);
-    const { index, trim } = cursorAt(
-      speechQueue,
-      paragraph,
-      offset - paragraphStart(blocks, paragraph),
-    );
+    const { index, trim } = cursorAt(queue, paragraph, offset - paragraphStart(blocks, paragraph));
     if (index < 0) return;
     setSpeechTrim(trim > 0 ? { unit: index, trim } : null);
+    if (isPdf) {
+      startPdfPage(targetPage, blocks, index, onChapterEnd, trim);
+      return;
+    }
     playBook(
-      speechQueue.map((at) => at.text),
+      queue.map((at) => at.text),
       index,
       onChapterEnd,
       trim,
@@ -873,12 +1202,19 @@ export function useReadAloud({
    * and `onChapterEnd` is only ever a continuation on the prose path.
    */
   const playFromStart = useCallback(() => {
+    if (isPdf) {
+      // Auto-advance on a PDF happens only when the continuous queue is not
+      // driving the voice (system voice, or append could not keep ahead), so
+      // the new page starts a fresh queue anchored here.
+      if (paragraphs) startPdfPage(chapterIdx, paragraphs, 0, onChapterEnd);
+      return;
+    }
     playBook(
       speechQueue.map((at) => at.text),
       0,
       onChapterEnd,
     );
-  }, [speechQueue, playBook, onChapterEnd]);
+  }, [isPdf, paragraphs, chapterIdx, startPdfPage, speechQueue, playBook, onChapterEnd]);
 
   /**
    * Lends this reader's transport to the shell's player.
@@ -943,12 +1279,15 @@ export function useReadAloud({
     units: activeUnits,
     span,
     pdfWash,
+    pdfVoicePage,
+    pdfTailPage,
+    appendPdfPage,
     rsvpOpen,
     toggleRsvp,
     closeRsvp,
     rsvpWords,
     toggle,
-    stop: useFoliate ? stopFoliate : stop,
+    stop: useFoliate ? stopFoliate : stopBook,
     step,
     skip,
     seek,

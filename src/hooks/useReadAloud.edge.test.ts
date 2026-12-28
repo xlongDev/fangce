@@ -140,4 +140,117 @@ describe("read-aloud with the Edge engine", () => {
     expect(speak.mock.calls.map((c) => c[0])).toContain("第二章句。");
     expect(handle.goToNextChapter).toHaveBeenCalledWith(0);
   });
+
+  it("carries a PDF voice across a page boundary in one Edge queue", async () => {
+    speak.mockReset();
+    // Hold each clip so the test can append the next page while page 1 is
+    // still speaking, then cross the boundary deliberately.
+    const gates = new Map<string, () => void>();
+    speak.mockImplementation(
+      (text: string) =>
+        new Promise<{ audio: string; words: [] }>((resolve) => {
+          gates.set(text, () => resolve({ audio: "x", words: [] }));
+        }),
+    );
+    const onChapterEnd = vi.fn();
+    const options: Omit<ReadAloudOptions, "tts"> = {
+      useFoliate: false,
+      isPdf: true,
+      chapterIdx: 0,
+      paragraphs: ["第一页句。"],
+      scrollRef: { current: null },
+      foliateRef: { current: null },
+      storedVoice: "edge:zh-CN-YunjianNeural",
+      rate: 1,
+      granularity: "sentence",
+      updateSettings: vi.fn(),
+      onChapterEnd,
+    };
+    const view = renderHook(
+      (props: Omit<ReadAloudOptions, "tts">) => useReadAloud({ ...props, tts: useTts() }),
+      { initialProps: options },
+    );
+    await act(async () => {
+      view.result.current.toggle();
+    });
+    // The reader appends the next page while the first page is still speaking.
+    // The appended opening is warmed before the boundary, not on arrival.
+    await act(async () => {
+      view.result.current.appendPdfPage(1, ["第二页甲。", "第二页乙。"]);
+    });
+    expect([...gates.keys()]).toEqual(["第一页句。", "第二页甲。", "第二页乙。"]);
+
+    await act(async () => {
+      gates.get("第一页句。")?.();
+      await new Promise((resolve) => setTimeout(resolve, 30));
+    });
+    // The old page's end is not the queue's end: no roll-over, no restart.
+    expect(onChapterEnd).not.toHaveBeenCalled();
+    expect(view.result.current.pdfTailPage).toBe(1);
+
+    await act(async () => {
+      gates.get("第二页甲。")?.();
+      await new Promise((resolve) => setTimeout(resolve, 30));
+    });
+    expect(onChapterEnd).not.toHaveBeenCalled();
+    expect(view.result.current.pdfVoicePage).toBe(1);
+
+    await act(async () => {
+      gates.get("第二页乙。")?.();
+      await new Promise((resolve) => setTimeout(resolve, 30));
+    });
+    expect(onChapterEnd).toHaveBeenCalledTimes(1);
+  });
+
+  it("synthesises a sentence split across a PDF page boundary as one request", async () => {
+    speak.mockReset();
+    const gates = new Map<string, () => void>();
+    speak.mockImplementation(
+      (text: string) =>
+        new Promise<{ audio: string; words: [] }>((resolve) => {
+          gates.set(text, () => resolve({ audio: "x", words: [] }));
+        }),
+    );
+    const onChapterEnd = vi.fn();
+    const options: Omit<ReadAloudOptions, "tts"> = {
+      useFoliate: false,
+      isPdf: true,
+      chapterIdx: 0,
+      paragraphs: ["上一句。", "这看起来像"],
+      scrollRef: { current: null },
+      foliateRef: { current: null },
+      storedVoice: "edge:zh-CN-YunjianNeural",
+      rate: 1,
+      granularity: "sentence",
+      updateSettings: vi.fn(),
+      onChapterEnd,
+    };
+    const view = renderHook(
+      (props: Omit<ReadAloudOptions, "tts">) => useReadAloud({ ...props, tts: useTts() }),
+      { initialProps: options },
+    );
+    await act(async () => {
+      view.result.current.toggle();
+    });
+    await act(async () => {
+      view.result.current.appendPdfPage(1, ["汽车生产链一样有美感。", "后面还有一句。"]);
+    });
+    // The joined sentence replaces the open tail as one synthesis request.
+    expect(speak.mock.calls.map((c) => c[0])).toContain("这看起来像汽车生产链一样有美感。");
+
+    await act(async () => {
+      gates.get("上一句。")?.();
+      await new Promise((resolve) => setTimeout(resolve, 30));
+    });
+    await act(async () => {
+      gates.get("这看起来像汽车生产链一样有美感。")?.();
+      await new Promise((resolve) => setTimeout(resolve, 30));
+    });
+    expect(onChapterEnd).not.toHaveBeenCalled();
+    // The word-level page switch inside the joined clip is covered by the
+    // `useReadAloud` unit test; this one proves the single Edge request.
+    expect(view.result.current.units.map((at) => at.text)).toContain(
+      "这看起来像汽车生产链一样有美感。",
+    );
+  });
 });

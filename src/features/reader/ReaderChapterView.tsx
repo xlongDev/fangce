@@ -108,8 +108,9 @@ export function ReaderChapterView({
     /** Recorded-raster policy inside that night axis. */
     imageNight: PdfImageNight;
     annotationsByPage: Map<number, Annotation[]>;
-    /** The read-aloud wash for the page the voice is on. */
-    wash: { text: string; from: number; to: number } | null;
+    /** The read-aloud wash for the page the voice is on, tagged with that
+     *  page's 0-based index so a continuous queue paints the right sheet. */
+    wash: { text: string; from: number; to: number; page: number } | null;
     /** This page's search hits as needles, plus the clicked one to bring into
      *  view. Empty unless the query has results on this page. */
     searchMarks: PdfSearchMark[];
@@ -251,7 +252,7 @@ export function ReaderChapterView({
               nightBg={pdf.night?.bg ?? null}
               imageNight={pdf.imageNight}
               annotations={pdf.annotationsByPage.get(spread.left)}
-              ttsWash={pdf.wash}
+              ttsWash={pdf.wash?.page === spread.left ? pdf.wash : null}
               searchMarks={pdf.searchMarks}
               searchFocusKey={pdf.searchFocusKey}
               searchInk={pdf.searchInk}
@@ -283,6 +284,7 @@ export function ReaderChapterView({
                 nightBg={pdf.night?.bg ?? null}
                 imageNight={pdf.imageNight}
                 annotations={pdf.annotationsByPage.get(spread.right)}
+                ttsWash={pdf.wash?.page === spread.right ? pdf.wash : null}
                 onSelection={(range, rect, bottom) =>
                   pdf.onSelection(range, rect, spread.right! + 1, bottom)
                 }
@@ -310,7 +312,7 @@ export function ReaderChapterView({
           nightBg={pdf.night?.bg ?? null}
           imageNight={pdf.imageNight}
           annotationsByPage={pdf.annotationsByPage}
-          ttsPage={chapterIdx}
+          ttsPage={pdf.wash?.page ?? null}
           ttsWash={pdf.wash}
           searchMarksByPage={pdf.searchMarksByPage}
           searchFocusKey={pdf.searchFocusKey}

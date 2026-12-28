@@ -200,6 +200,14 @@ test("with the reader gone the pill still drives the voice", async ({ page }) =>
   await pill.getByRole("button", { name: "暂停" }).click();
   await expect(pill.getByRole("button", { name: "继续" })).toBeVisible();
   await expect(pill).toContainText("已暂停");
+  // The title and the paused clock both fit whole — the chapter belongs to the
+  // card, and cutting off the remaining time would lose the only figure that
+  // says how much is left.
+  expect(
+    await pill
+      .locator("button.min-w-0 p")
+      .evaluateAll((els) => els.some((el) => el.scrollWidth > el.clientWidth)),
+  ).toBe(false);
 
   await pill.getByRole("button", { name: "继续" }).click();
   await expect(pill.getByRole("button", { name: "暂停" })).toBeVisible();
@@ -484,4 +492,56 @@ test("coming back from the player's cover keeps the wash on the page", async ({ 
 
   await expect.poll(async () => (await washOnPage(page)).index).toBeGreaterThan(0);
   await expect.poll(async () => (await washOnPage(page)).visible).toBe(true);
+});
+
+test("简约卡片把当前句完整换行，不截断也不裁切", async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 900 });
+  await page.addInitScript(() => {
+    localStorage.setItem(
+      "fangce.reader",
+      JSON.stringify({
+        state: { speechPlayerStyle: "minimal", speechGranularity: "sentence" },
+        version: 14,
+      }),
+    );
+    const proto = window.SpeechSynthesis?.prototype;
+    if (!proto) return;
+    proto.getVoices = () => [
+      {
+        name: "Test Voice",
+        lang: "zh-CN",
+        default: true,
+        localService: true,
+        voiceURI: "test",
+      } as SpeechSynthesisVoice,
+    ];
+    proto.speak = () => {};
+    proto.pause = () => {};
+    proto.resume = () => {};
+  });
+  await openBook(page, "/?demo=1", DEMO_BOOK);
+  await startSpeaking(page);
+  await page.getByRole("button", { name: "展开朗读播放器" }).first().click();
+  const card = page.locator("[data-tts-card]");
+  // Walk back until a long sentence is on screen: the starting index varies
+  // between engines as Chromium's real speech engine reports boundaries.
+  const sentence = card.locator("[data-tts-current-sentence]");
+  let text = "";
+  for (let step = 0; step < 24; step += 1) {
+    text = (await sentence.textContent()) ?? "";
+    if (text.length > 35) break;
+    await card.getByRole("button", { name: "上一句" }).click();
+    await page.waitForTimeout(60);
+  }
+  expect(text.length).toBeGreaterThan(35);
+  const box = await sentence.evaluate((el) => ({
+    clientWidth: el.clientWidth,
+    scrollWidth: el.scrollWidth,
+    clientHeight: el.clientHeight,
+    scrollHeight: el.scrollHeight,
+  }));
+  // A sentence past one line of the card wraps whole: no ellipsis, no clipping.
+  expect(box.clientHeight).toBeGreaterThan(24);
+  expect(box.scrollWidth).toBeLessThanOrEqual(box.clientWidth + 1);
+  expect(box.scrollHeight).toBeLessThanOrEqual(box.clientHeight + 1);
 });

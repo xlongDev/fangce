@@ -9,6 +9,7 @@ import {
   useState,
   type CSSProperties,
 } from "react";
+import { useQueryClient } from "@tanstack/react-query";
 import { createPortal } from "react-dom";
 import { useLocation, useSearchParams } from "react-router-dom";
 import { CaretLeft, CaretRight } from "@phosphor-icons/react";
@@ -110,7 +111,7 @@ import { useElementHeight } from "@/hooks/useElementHeight";
 import { usePageIsNight, useReadingSurface } from "@/hooks/useReadingSurface";
 import { useFonts } from "@/hooks/useFonts";
 import { useGamepadPager } from "@/hooks/useGamepadPager";
-import { useBookImages, useChapter, useSetProgress } from "@/hooks/useReader";
+import { chapterQueryOptions, useBookImages, useChapter, useSetProgress } from "@/hooks/useReader";
 import { useAutoScroll } from "@/hooks/useAutoScroll";
 import { useImageLightbox } from "@/hooks/useImageLightbox";
 import { useHitJumps } from "@/hooks/useHitJumps";
@@ -137,7 +138,14 @@ import { useChrome } from "@/stores/chrome";
 import { cn } from "@/lib/cn";
 import { isEditableTarget } from "@/lib/commands";
 import { isDesktopRuntime } from "@/lib/ipc";
-import type { Annotation, BookFormat, Bookmark, ChapterMeta, LocalFont } from "@/types/ipc";
+import type {
+  Annotation,
+  BookFormat,
+  Bookmark,
+  ChapterContent,
+  ChapterMeta,
+  LocalFont,
+} from "@/types/ipc";
 
 /** Notes export reaches for the native save dialog; kept out of the reader's
  *  own chunk so the reader still loads without it. */
@@ -200,6 +208,14 @@ const SCRUB_COMMIT = 0.35;
  * three seconds (`CURSOR_HIDE_MS` in view.js), so one stillness clears both.
  */
 const IDLE_MS = 3000;
+
+/**
+ * How many pages the continuous PDF read-aloud queue keeps ahead of the voice.
+ * Two pages is a comfortable runway (a page is tens of seconds of speech, a
+ * chapter read is one local IPC), while bounding the queue so a long PDF never
+ * carries thousands of units in session state.
+ */
+const PDF_QUEUE_AHEAD = 2;
 
 /**
  * Stand-in for the book's image list while the query is in flight. A fresh
@@ -899,6 +915,13 @@ export function ReaderView({
   // content: blank them once here so TTS, search, selection and highlighting
   // never see an asset path, while every paragraph index stays stable for
   // annotation anchoring. The path itself rides along for the page painter.
+  const blankParagraphs = useCallback(
+    (data: ChapterContent | null | undefined) =>
+      data?.paragraphs.map((paragraph) =>
+        paragraph.startsWith(WALLPAPER_PARAGRAPH_PREFIX) ? "" : paragraph,
+      ) ?? null,
+    [],
+  );
   const chapterData = useMemo(() => {
     const data = chapter.data;
     if (!data) return data;
@@ -908,11 +931,9 @@ export function ReaderView({
     return {
       ...data,
       wallpaper: marker ? marker.slice(WALLPAPER_PARAGRAPH_PREFIX.length) : null,
-      paragraphs: data.paragraphs.map((paragraph) =>
-        paragraph.startsWith(WALLPAPER_PARAGRAPH_PREFIX) ? "" : paragraph,
-      ),
+      paragraphs: blankParagraphs(data) ?? [],
     };
-  }, [chapter.data]);
+  }, [chapter.data, blankParagraphs]);
   const wallpaperPath = chapterData?.wallpaper ?? null;
 
   /**
@@ -931,17 +952,34 @@ export function ReaderView({
   // panel hides that whole typography group there.
   const typographyAvailable = !chapterIsPage;
   const zhConverter = useZhConverter(zhAvailable ? settings.zhConvert : "off");
+  /** The display layer for a chapter's paragraphs: wallpaper blanked, then
+   *  简繁 conversion if active. Shared by the page on screen and the PDF pages
+   *  appended to a running voice, so the voice and the canvas read the same
+   *  characters. */
+  const displayParagraphs = useCallback(
+    (raw: string[] | null): string[] | null => {
+      if (!raw || !zhConverter) return raw;
+      return raw.map((paragraph) =>
+        paragraph &&
+        !paragraph.startsWith(IMAGE_PARAGRAPH_PREFIX) &&
+        !paragraph.startsWith(LINK_PARAGRAPH_PREFIX)
+          ? zhConverter(paragraph)
+          : paragraph,
+      );
+    },
+    [zhConverter],
+  );
   const displayChapterData = useMemo(() => {
     if (!chapterData || !zhConverter) return chapterData;
-    const paragraphs = chapterData.paragraphs.map((paragraph) =>
-      paragraph &&
-      !paragraph.startsWith(IMAGE_PARAGRAPH_PREFIX) &&
-      !paragraph.startsWith(LINK_PARAGRAPH_PREFIX)
-        ? zhConverter(paragraph)
-        : paragraph,
-    );
-    return { ...chapterData, paragraphs };
-  }, [chapterData, zhConverter]);
+    const paragraphs = displayParagraphs(chapterData.paragraphs);
+    return paragraphs ? { ...chapterData, paragraphs } : chapterData;
+  }, [chapterData, zhConverter, displayParagraphs]);
+  /** The PDF page a selection pill belongs to. In a two-page spread the right
+   *  sheet is `chapterIdx + 1`, and in scroll layout it can be any visible
+   *  slot; 「朗读此处」 must cut its queue from that page's own text. */
+  const speakPage = isPdf && pending?.chapterIdx !== undefined ? pending.chapterIdx : null;
+  const speakChapter = useChapter(bookId, speakPage);
+  const queryClient = useQueryClient();
   /**
    * The page indicator, and the tally its whole-book unit is built from.
    *
@@ -1046,15 +1084,22 @@ export function ReaderView({
     }
   }
 
+  /**
+   * Navigates to a chapter/page. `keepSpeech` is set only when a continuous PDF
+   * voice has already crossed onto the target page: the queue the voice walks
+   * is still valid, so stopping it here would put a fresh round trip at every
+   * page turn. Every reader-initiated navigation leaves it false and still
+   * ends the voice.
+   */
   const goTo = useCallback(
-    (idx: number) => {
+    (idx: number, keepSpeech = false) => {
       const clamped = Math.max(0, Math.min(idx, chapters.length - 1));
       if (useFoliate) {
         // The panels count chapters the importer's way; a foliate book is
         // navigated by whole-book fraction, the only anchor such an entry
         // carries once the container's own sections are on screen.
         const at = globalProgress(chapters, clamped, 0);
-        stop();
+        if (!keepSpeech) stop();
         setChapterIdx(clamped);
         setFraction(0);
         setDisplayProgress(at);
@@ -1068,8 +1113,9 @@ export function ReaderView({
       const target =
         isPdf && layoutModeRef.current === "double" ? pdfSpreadStart(clamped) : clamped;
       if (target === chapterIdxRef.current) return;
-      // A chapter switch invalidates the paragraph queue the voice is walking.
-      stop();
+      // A chapter switch invalidates the paragraph queue the voice is walking —
+      // except the PDF page a continuous voice has already reached.
+      if (!keepSpeech) stop();
       setNav(target > chapterIdxRef.current ? 1 : -1);
       setChapterIdx(target);
       // A paged PDF has no scrollable overflow, so its fraction rides on the
@@ -1149,6 +1195,7 @@ export function ReaderView({
     tts,
     useFoliate,
     isPdf,
+    chapterIdx,
     paragraphs: displayChapterData?.paragraphs ?? null,
     scrollRef,
     foliateRef,
@@ -1163,7 +1210,44 @@ export function ReaderView({
   // not statically checkable, and depending on `readAloud` itself would rebuild
   // them on every render — which for the position effect means re-applying the
   // pending scroll, i.e. snapping the page back to the top of the chapter.
-  const { span: speechSpan, playFromStart, reveal } = readAloud;
+  const {
+    span: speechSpan,
+    playFromStart,
+    reveal,
+    appendPdfPage,
+    pdfVoicePage,
+    pdfTailPage,
+  } = readAloud;
+
+  const pdfAppendIdx =
+    isPdf &&
+    engineOf(readAloud.voiceUri) === "edge" &&
+    pdfVoicePage !== null &&
+    pdfTailPage !== null &&
+    pdfTailPage - pdfVoicePage < PDF_QUEUE_AHEAD &&
+    pdfTailPage + 1 < chapters.length
+      ? pdfTailPage + 1
+      : null;
+  const pdfAppendChapter = useChapter(bookId, pdfAppendIdx);
+  useEffect(() => {
+    if (pdfAppendIdx === null || !pdfAppendChapter.data) return;
+    const next = displayParagraphs(blankParagraphs(pdfAppendChapter.data));
+    if (next) appendPdfPage(pdfAppendIdx, next);
+  }, [pdfAppendIdx, pdfAppendChapter.data, displayParagraphs, blankParagraphs, appendPdfPage]);
+
+  // Keep the visible page in step with the voice once it walks onto a page
+  // that was appended ahead. `goTo(..., true)` moves the view without ending
+  // the session; every reader-initiated jump still calls `goTo` with the
+  // default and stops the voice.
+  useEffect(() => {
+    if (!isPdf || pdfVoicePage === null) return;
+    const target = layoutMode === "double" ? pdfSpreadStart(pdfVoicePage) : pdfVoicePage;
+    if (target === chapterIdx) return;
+    // The boundary came from the audio engine, not a click; one frame keeps
+    // React's state update off the effect's synchronous path.
+    const frame = requestAnimationFrame(() => goTo(target, true));
+    return () => cancelAnimationFrame(frame);
+  }, [isPdf, pdfVoicePage, layoutMode, chapterIdx, goTo]);
 
   // Warm the next chapter's opening sentences once the voice is near the end
   // of this one, so the roll-over's first request hits the disk cache instead
@@ -3190,7 +3274,22 @@ export function ReaderView({
                   onSearch: searchSelection,
                   onSpeak: () => {
                     if (!pending) return;
-                    readAloud.speakFromSelection(pending.range);
+                    const range = pending.range;
+                    const page = speakPage ?? undefined;
+                    // A quick click on the toolbar can beat the query that
+                    // started when the selection appeared; ensure the page's
+                    // text is in hand rather than falling back to the wrong one.
+                    void (async () => {
+                      const data =
+                        speakChapter.data ??
+                        (page !== undefined
+                          ? await queryClient.ensureQueryData(chapterQueryOptions(bookId, page))
+                          : null);
+                      const pageParagraphs = data
+                        ? (displayParagraphs(blankParagraphs(data)) ?? undefined)
+                        : undefined;
+                      readAloud.speakFromSelection(range, page, pageParagraphs);
+                    })();
                     window.getSelection()?.removeAllRanges();
                     setPending(null);
                   },

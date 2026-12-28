@@ -92,6 +92,25 @@ describe("SpeechCard", () => {
     expect(screen.queryByRole("button", { name: "1.5×" })).toBeNull();
   });
 
+  it("keeps sentence stepping and the whole current sentence in the minimal player", () => {
+    render(<SpeechCard {...card({ minimal: true })} />);
+
+    const sentence = screen.getByText("风筝终于飞起来了。");
+    expect(sentence).toHaveAttribute("data-tts-current-sentence");
+    expect(sentence.className).not.toContain("truncate");
+    expect(screen.getByText("第三章")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "上一句" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "下一句" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "上一段" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "下一段" })).toBeNull();
+  });
+
+  it("has no current sentence to show in the minimal player when no sentence is active", () => {
+    render(<SpeechCard {...card({ minimal: true, index: null })} />);
+    expect(screen.queryByText("风筝终于飞起来了。")).toBeNull();
+    expect(screen.getByText("第三章")).toBeInTheDocument();
+  });
+
   it("keeps the voice list above the transport, where the sentences are", () => {
     // The picker used to live below the transport, so opening it sent the play
     // button a panel's height up the card — and the transport is the one

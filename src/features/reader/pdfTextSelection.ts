@@ -221,17 +221,13 @@ export function clearPageHighlights(pageNumber: number): void {
  * read looks the same whichever format is speaking it.
  */
 const TTS_NAME = "pdf-tts";
-let ttsRange: Range | null = null;
-
 const TTS_STYLE_ID = "pdf-tts-wash";
 
 /**
- * The wash's shape and ink, as the one rule that paints it.
- *
- * It lives here rather than in the stylesheet because it is a setting the
- * reader can change at any moment, and `::highlight` has no element to hang an
- * inline style on. One element, rewritten in place: a rule per change would
- * leave the earlier ones matching alongside it.
+ * The wash's shape and ink, from `washCss` — one source for the reader's
+ * settings. It is published as a CSS variable for the canvas overlay (which
+ * paints at PDF glyph coordinates rather than on the fallback-font text layer)
+ * and kept as a `::highlight` rule for the settings assertions.
  */
 export function setTtsWashRule(body: string): void {
   let sheet = document.getElementById(TTS_STYLE_ID) as HTMLStyleElement | null;
@@ -242,15 +238,8 @@ export function setTtsWashRule(body: string): void {
   }
   const rule = `::highlight(${TTS_NAME}) { ${body} }`;
   if (sheet.textContent !== rule) sheet.textContent = rule;
-}
-
-function repaintTts() {
-  if (typeof CSS === "undefined" || !("highlights" in CSS)) return;
-  if (ttsRange === null) {
-    CSS.highlights.delete(TTS_NAME);
-  } else {
-    CSS.highlights.set(TTS_NAME, new Highlight(ttsRange));
-  }
+  const background = /background-color:\s*([^;]+);/.exec(body)?.[1] ?? "var(--accent-soft)";
+  document.documentElement.style.setProperty("--pdf-tts-wash-bg", background);
 }
 
 /** Non-whitespace characters before `raw`, i.e. the offset's position in the
@@ -375,8 +364,18 @@ export function locateLayerText(
   from: number,
   to: number,
 ): { start: number; end: number } | null {
+  return locateTextInString(walkLayer(container).text, needle, from, to);
+}
+
+/** Same anchoring over an already-joined string, so the canvas overlay can use
+ *  pdf.js's own glyph order without building a text layer first. */
+export function locateTextInString(
+  text: string,
+  needle: string,
+  from: number,
+  to: number,
+): { start: number; end: number } | null {
   if (needle.length === 0 || from < 0 || to > needle.length || to <= from) return null;
-  const { text } = walkLayer(container);
   const direct = text.indexOf(needle);
   if (direct >= 0) return { start: direct + from, end: direct + to };
   const layer = collapse(text);
@@ -406,30 +405,6 @@ export function locateLayerText(
   const lastChar = layer.map[last];
   if (start === undefined || lastChar === undefined) return null;
   return { start, end: lastChar + 1 };
-}
-
-/** Paints the read-aloud wash over real layer offsets and brings the line
- *  into view. `nearest` never yanks a visible line, matching the prose
- *  path's follow behaviour; word-level repaints therefore don't jitter. */
-export function paintTtsWash(container: HTMLElement, start: number, end: number): void {
-  if (typeof CSS === "undefined" || !("highlights" in CSS)) return;
-  const { nodes, text } = walkLayer(container);
-  const from = nodeAndOffset(nodes, Math.max(0, Math.min(start, text.length)));
-  const to = nodeAndOffset(nodes, Math.max(0, Math.min(end, text.length)));
-  if (!from || !to) return;
-  const range = new Range();
-  range.setStart(from.node, Math.min(from.at, from.node.length));
-  range.setEnd(to.node, Math.min(to.at, to.node.length));
-  ttsRange = range;
-  repaintTts();
-  range.startContainer.parentElement?.scrollIntoView({ block: "nearest", inline: "nearest" });
-}
-
-/** Drops the read-aloud wash — the voice stopped, or its page unmounted. */
-export function clearTtsWash(): void {
-  if (ttsRange === null) return;
-  ttsRange = null;
-  repaintTts();
 }
 
 /**

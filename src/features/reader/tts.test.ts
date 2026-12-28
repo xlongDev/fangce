@@ -11,13 +11,15 @@ import { beforeAll, describe, expect, it, vi } from "vitest";
  * the real one calls, because reaching `fail` through the real one would mean
  * reaching the service.
  */
-const { failRef, boundaryRef, edgePlay } = vi.hoisted(() => ({
+const { failRef, boundaryRef, edgePlay, edgeAppend, edgeExtendTail } = vi.hoisted(() => ({
   failRef: { current: null as ((message: string) => void) | null },
   boundaryRef: {
     current: null as
       ((spot: { unit: number; charIndex: number; charLength: number } | null) => void) | null,
   },
   edgePlay: vi.fn(),
+  edgeAppend: vi.fn(),
+  edgeExtendTail: vi.fn(() => true),
 }));
 
 vi.mock("./edge", () => ({
@@ -30,6 +32,8 @@ vi.mock("./edge", () => ({
     boundaryRef.current = events.boundary;
     return {
       play: edgePlay,
+      append: edgeAppend,
+      extendTail: edgeExtendTail,
       stop: vi.fn(),
       pause: vi.fn(),
       resume: vi.fn(),
@@ -77,6 +81,40 @@ describe("useTts", () => {
       0,
       expect.objectContaining({ onFinish: finish, voice: EDGE_VOICE }),
     );
+  });
+
+  it("forwards append to the Edge engine and not to the platform voice", () => {
+    const { result } = renderHook(() => useTts());
+    act(() => {
+      result.current.setVoice(EDGE_VOICE);
+      result.current.play(["第一页句。"], 0);
+      result.current.append(["第二页句。"]);
+    });
+    expect(edgeAppend).toHaveBeenCalledWith(["第二页句。"]);
+
+    edgeAppend.mockClear();
+    act(() => {
+      result.current.setVoice(null);
+      result.current.append(["第三页句。"]);
+    });
+    expect(edgeAppend).not.toHaveBeenCalled();
+  });
+
+  it("forwards extendTail to the Edge engine only", () => {
+    const { result } = renderHook(() => useTts());
+    act(() => {
+      result.current.setVoice(EDGE_VOICE);
+      result.current.play(["这看起来像"], 0);
+      expect(result.current.extendTail("汽车生产链。", ["下一段。"])).toBe(true);
+    });
+    expect(edgeExtendTail).toHaveBeenCalledWith("汽车生产链。", ["下一段。"]);
+
+    edgeExtendTail.mockClear();
+    act(() => {
+      result.current.setVoice(null);
+      expect(result.current.extendTail("后文。", [])).toBe(false);
+    });
+    expect(edgeExtendTail).not.toHaveBeenCalled();
   });
 
   it("announces every word to a watcher, even without the word-level wash", () => {

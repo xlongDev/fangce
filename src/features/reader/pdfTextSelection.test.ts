@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { locateLayerText } from "./pdfTextSelection";
+import { locateLayerText, setTtsWashRule } from "./pdfTextSelection";
 
 /**
  * `locateLayerText` anchors the read-aloud wash in a page's text layer. The
@@ -62,6 +62,17 @@ describe("locateLayerText", () => {
     expect(locateLayerText(page, needle, 29, 31)).toEqual({ start: 30, end: 32 });
     expect(locateLayerText(page, needle, 33, 36)).toEqual({ start: 34, end: 37 });
     expect(locateLayerText(page, needle, 39, 41)).toEqual({ start: 41, end: 43 });
+  });
+
+  it("publishes the wash background for the canvas overlay on theme changes", () => {
+    setTtsWashRule("background-color: rgba(201, 138, 46, 0.36); border-radius: 2px;");
+    expect(
+      getComputedStyle(document.documentElement).getPropertyValue("--pdf-tts-wash-bg").trim(),
+    ).toBe("rgba(201, 138, 46, 0.36)");
+    setTtsWashRule("background-color: rgba(233, 161, 59, 0.36); border-radius: 2px;");
+    expect(
+      getComputedStyle(document.documentElement).getPropertyValue("--pdf-tts-wash-bg").trim(),
+    ).toBe("rgba(233, 161, 59, 0.36)");
   });
 
   it("returns null when the text is not on the page", () => {

@@ -107,7 +107,7 @@ test("the wash's shape and ink are the reader's, and they outlive the session", 
   await expect(page.getByRole("button", { name: "高亮颜色 #ff69b4" })).toBeVisible();
   await expect(page.getByRole("button", { name: "精简" })).toHaveAttribute("aria-pressed", "true");
 
-  // Back to the theme tint: the disc wears the token, not a hex copied from it.
+  // Back to the theme tint: the band returns to the 0.36 wash on the live accent.
   await page.getByRole("button", { name: "恢复主题色" }).click();
   await expect(page.getByRole("button", { name: "恢复主题色" })).toHaveCount(0);
 });
@@ -116,9 +116,11 @@ test("the PDF wash is installed as a rule, and it follows the setting", async ({
   await page.setViewportSize({ width: 1280, height: 900 });
   await openBook(page, "/?demo=1&pdf=1", /PDF 样书/);
 
-  // Installed on open, before anything is spoken: the rule is the wash's
-  // appearance, and the ranges are painted onto it separately.
-  await expect.poll(() => ruleText(page)).toContain("background-color: var(--accent-soft)");
+  // Installed on open, before anything is spoken: the theme band is a 0.36
+  // wash on the live accent, strong enough to see on both papers.
+  const theme = await page.evaluate(() => document.documentElement.dataset.theme);
+  const accent = theme === "light" ? "201, 138, 46" : "233, 161, 59";
+  await expect.poll(() => ruleText(page)).toContain(`background-color: rgba(${accent}, 0.36);`);
 
   await openSpeech(page);
   await page.getByRole("combobox", { name: "高亮样式" }).selectOption("strikethrough");

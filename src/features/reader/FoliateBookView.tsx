@@ -1400,8 +1400,8 @@ const FoliateBookView = forwardRef<FoliateHandle, Props>(function FoliateBookVie
   const searchMarkPainter = useCallback<FoliateOverlayerDraw>((rects, options) => {
     const markStyle = searchMarkStyleRef.current;
     const color = searchMarkColorRef.current;
-    // 跟随主题色的搜索命中：荧光笔是更实的色带，四种线形是固定命中色实线。
-    // 两条都绕开朗读高亮的淡色带和 legibleOn 适配；读者挑的自定义色照旧。
+    // 跟随主题色的搜索命中：荧光笔是比朗读色带更实的 0.45 色带，四种线形是固定命中色实线。
+    // 两条都绕开 legibleOn 适配；读者挑的自定义色照旧。
     // vendor 的 highlight 组固定乘 0.3，这里覆盖为 1 让 0.45 真正落地。
     if (markStyle === "highlight" && color === null) {
       const group = SEARCH_PAINTERS.highlight(rects, {
@@ -2055,13 +2055,19 @@ const FoliateBookView = forwardRef<FoliateHandle, Props>(function FoliateBookVie
     ttsRef.current = entry.overlayer;
     ttsRangeRef.current = range;
     const paint = ttsPaintRef.current;
-    const draw = {
-      highlight: Overlayer.highlight,
+    const painters: Record<TtsWashStyle, FoliateOverlayerDraw> = {
+      highlight: (rects, options) => {
+        const group = Overlayer.highlight(rects, options);
+        // The theme band wants 0.36, more than the vendor's 0.3 group opacity.
+        if (paint.opacity !== undefined) group.style.opacity = String(paint.opacity);
+        return group;
+      },
       underline: Overlayer.underline,
       strikethrough: Overlayer.strikethrough,
       squiggly: Overlayer.squiggly,
       outline: Overlayer.outline,
-    }[paint.draw];
+    };
+    const draw = painters[paint.draw];
     entry.overlayer.add(TTS_KEY, range, draw, {
       color: paint.color,
       // Match the prose path's `<mark>` corners, so the wash reads the same

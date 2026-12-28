@@ -177,7 +177,9 @@ describe("MiniBar", () => {
     show();
 
     expect(screen.getByText(/追风筝的人/)).toBeInTheDocument();
-    expect(screen.getByText(/第三章/)).toBeInTheDocument();
+    // The chapter lives in the expanded card, not the narrow capsule where it
+    // used to cut the book title down to nine characters.
+    expect(screen.queryByText(/第三章/)).toBeNull();
     expect(screen.getByText("1:05 · -3:07")).toBeInTheDocument();
     // The capsule is the same object the in-app pill is, so the anchor the
     // pill's own spec walks is here too.

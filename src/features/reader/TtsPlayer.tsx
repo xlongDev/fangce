@@ -414,7 +414,6 @@ export function TtsPlayer({
             <Pill
               coverUrl={session.coverUrl}
               title={session.title}
-              chapter={session.chapter}
               line={
                 error ??
                 (loading ? (

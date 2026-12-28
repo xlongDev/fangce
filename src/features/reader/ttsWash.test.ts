@@ -19,6 +19,14 @@ const JADE_LIGHT = "#267a55";
 /** `rgba(r, g, b, a)` — the alpha is the fourth component. */
 const alphaOf = (rgba: string) => Number(rgba.slice(0, -1).split(", ")[3]);
 
+const lum = (bytes: readonly number[]) => {
+  const [r, g, b] = bytes.map((v) => {
+    const c = v / 255;
+    return c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4;
+  });
+  return 0.2126 * r! + 0.7152 * g! + 0.0722 * b!;
+};
+
 describe("the read-aloud wash", () => {
   it("falls back to the theme ink per surface, and lends it to a line", () => {
     expect(washInk(null, true)).toBe("#e9a13b");
@@ -33,12 +41,33 @@ describe("the read-aloud wash", () => {
     expect(washInk(null, true, JADE_DARK)).toBe(JADE_DARK);
     expect(washInk(null, false, JADE_LIGHT)).toBe(JADE_LIGHT);
     expect(washCss("underline", null, true, JADE_DARK).textDecorationColor).toBe(JADE_DARK);
-    expect(foliateWash("highlight", null, false, JADE_LIGHT).color).toBe("rgba(38, 122, 85, 0.4)");
+    expect(washCss("highlight", null, false, JADE_LIGHT).backgroundColor).toBe(
+      "rgba(38, 122, 85, 0.36)",
+    );
+    expect(foliateWash("highlight", null, false, JADE_LIGHT)).toEqual({
+      draw: "highlight",
+      color: "rgba(38, 122, 85, 0.36)",
+      opacity: 1,
+    });
   });
 
-  it("leaves the theme colour on the token instead of copying its two values", () => {
-    expect(washCss("highlight", null, true).backgroundColor).toBe("var(--accent-soft)");
-    expect(washCss("highlight", null, false).backgroundColor).toBe("var(--accent-soft)");
+  it("lays the theme band strong enough to see on both papers, without burying the text", () => {
+    expect(washCss("highlight", null, true).backgroundColor).toBe("rgba(233, 161, 59, 0.36)");
+    expect(washCss("highlight", null, false).backgroundColor).toBe("rgba(201, 138, 46, 0.36)");
+    expect(washRule("highlight", null, true)).toBe(
+      "background-color: rgba(233, 161, 59, 0.36); border-radius: 2px;",
+    );
+    // The band is a wash over the reading surface: composite it, then check the
+    // reader's text against what actually lands on the page.
+    for (const [dark, surface, text, ink] of [
+      [true, [21, 24, 29], [201, 206, 216], [233, 161, 59]],
+      [false, [251, 251, 253], [27, 29, 34], [201, 138, 46]],
+    ] as const) {
+      const band = ink.map((v, i) => v * 0.36 + surface[i]! * 0.64);
+      const ratio =
+        (Math.max(lum(text), lum(band)) + 0.05) / (Math.min(lum(text), lum(band)) + 0.05);
+      expect(ratio, dark ? "dark" : "light").toBeGreaterThanOrEqual(4.5);
+    }
   });
 
   it("lays a marker on at the annotation highlights' own strength", () => {
@@ -108,23 +137,13 @@ describe("the read-aloud wash", () => {
     }
   });
 
-  it("divides the colour back up for foliate's own opacity", () => {
+  it("divides the custom colour back up for foliate's own opacity", () => {
     // foliate paints the group at 0.3, so the colour has to carry the rest.
     expect(alphaOf(foliateWash("highlight", MARKER, true, JADE_DARK).color) * 0.3).toBeCloseTo(
       0.26,
       6,
     );
-    // The default band follows `--accent-soft`, not a copied amber constant.
-    expect(alphaOf(foliateWash("highlight", null, true, JADE_DARK).color) * 0.3).toBeCloseTo(
-      0.16,
-      6,
-    );
-    expect(alphaOf(foliateWash("highlight", null, false, JADE_LIGHT).color) * 0.3).toBeCloseTo(
-      0.12,
-      6,
-    );
-    // White paper asks for 0.36, more than a colour can carry — it tops out, and
-    // that band is the one place the two paths disagree.
+    // White paper asks for 0.36, more than a colour can carry — it tops out.
     expect(foliateWash("highlight", MARKER, false, JADE_LIGHT).color).toBe("rgba(255, 209, 46, 1)");
   });
 

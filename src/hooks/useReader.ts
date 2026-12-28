@@ -59,17 +59,25 @@ export function useReaderReindex(bookId: string, onReindexed?: (count: number) =
   });
 }
 
-/** The body of one chapter. */
-export function useChapter(bookId: string | null, idx: number | null) {
-  return useQuery({
+/** The body of one chapter, shared with callers that need to ensure a page's
+ *  text is cached before acting on it (PDF 「朗读此处」 on another sheet). */
+export function chapterQueryOptions(bookId: string | null, idx: number | null) {
+  return {
     queryKey: ["reader", "chapter", bookId, idx],
     queryFn: () => {
       if (!bookId || idx === null) return Promise.resolve(null);
       if (demoEnabled()) return Promise.resolve(demoChapter(idx));
       return ipc.readerChapter(bookId, idx);
     },
-    enabled: bookId !== null && idx !== null,
     staleTime: 60_000,
+  };
+}
+
+/** The body of one chapter. */
+export function useChapter(bookId: string | null, idx: number | null) {
+  return useQuery({
+    ...chapterQueryOptions(bookId, idx),
+    enabled: bookId !== null && idx !== null,
   });
 }
 

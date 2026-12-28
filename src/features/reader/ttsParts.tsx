@@ -123,7 +123,6 @@ export function Cover({ url, className }: { url: string | null; className?: stri
 export function Pill({
   coverUrl,
   title,
-  chapter,
   line,
   percent,
   status,
@@ -139,7 +138,6 @@ export function Pill({
 }: {
   coverUrl: string | null;
   title: string;
-  chapter: string;
   line: ReactNode;
   /** 0–100. Drawn on the capsule's own bottom edge, and only mid-way: a bar
    *  flush against either end is a fact the clock already states. */
@@ -161,12 +159,11 @@ export function Pill({
 }) {
   const scrolled = percent > 0 && percent < 100;
 
+  // Only ~144px of the capsule is text: the chapter belongs to the card, and
+  // appending it here used to cut the book title down to nine characters.
   const heading = (
     <>
-      <p className="text-text-1 truncate text-[12px] font-medium">
-        {title}
-        {chapter !== "" && <span className="text-text-3"> · {chapter}</span>}
-      </p>
+      <p className="text-text-1 truncate text-[12px] font-medium">{title}</p>
       <p className="text-text-3 truncate text-[11px] tabular-nums">{line}</p>
     </>
   );
@@ -176,7 +173,9 @@ export function Pill({
       data-tts-pill
       onPointerDown={dragHandle ? dragWindow : undefined}
       className={cn(
-        "glass-liquid pointer-events-auto relative flex w-[min(92vw,380px)] items-center gap-2.5 overflow-hidden rounded-full py-1.5 pr-2 pl-1.5",
+        // 416px leaves the text box ~144px: a 13-character title and the paused
+        // clock (`已暂停 · 0:19 · -2:28:11` ≈ 127px in WebKit) both fit whole.
+        "glass-liquid pointer-events-auto relative flex w-[min(92vw,416px)] items-center gap-2.5 overflow-hidden rounded-full py-1.5 pr-2 pl-1.5",
         dragHandle && "select-none",
         className,
       )}

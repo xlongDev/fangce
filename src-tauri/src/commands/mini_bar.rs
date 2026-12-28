@@ -52,11 +52,13 @@ const BAR_SIZE: (f64, f64) = (476.0, 56.0);
 const CARD_HEIGHT: f64 = 528.0;
 
 /// The same, for 设置 → 朗读 → 播放器样式 = 简约: no sentence list and no settings
-/// row, so the card is a header, a clock and a transport.
-const CARD_MINIMAL_HEIGHT: f64 = 176.0;
+/// row, so the card is a header, the current sentence wrapped whole, a clock and
+/// a transport. 240px fits roughly four lines of prose before the sentence itself
+/// scrolls; the transport stays put.
+const CARD_MINIMAL_HEIGHT: f64 = 240.0;
 
 /// The same, for 语速: the transport plus a single row of rate chips.
-const CARD_SPEED_HEIGHT: f64 = 188.0;
+const CARD_SPEED_HEIGHT: f64 = 248.0;
 
 /// The same, for 定时关闭: two rows of choices and the sentence under them.
 const CARD_TIMER_HEIGHT: f64 = 312.0;

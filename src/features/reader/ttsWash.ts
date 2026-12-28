@@ -9,8 +9,8 @@
  *
  * The colour arithmetic is deliberately `selection.ts::inkWash` — the same one
  * the reader's own annotations go through, so a wash and a highlight of the
- * same hex are the same ink. `null` follows the live accent: the DOM paths use
- * its CSS token, the book iframe gets the resolved hex from the caller.
+ * same hex are the same ink. `null` follows the live accent: the caller passes
+ * the resolved hex so every path paints the same colour on the reading surface.
  */
 import type { CSSProperties } from "react";
 
@@ -104,31 +104,28 @@ export function legibleOn(hex: string, dark: boolean): string {
   return dark ? "#ffffff" : "#000000";
 }
 
-/**
- * `--accent-soft`'s own strength. A wash inside a book cannot inherit that
- * token, so foliate gets the same alpha pre-divided by its overlay opacity.
- */
-const SOFT_ALPHA = { dark: 0.16, light: 0.12 } as const;
-
 /** foliate's `Overlayer.highlight` bakes this into its group. */
 const OVERLAYER_OPACITY = 0.3;
 
-/**
- * Markers are laid on at the strength the annotation highlights use. The theme
- * tint is not, and never has been: it sits under a voice that never stops
- * moving, so it stays the faint one — `--accent-soft`'s own 0.16 / 0.12 on the
- * page, and their pre-divided twins inside a book. Two regimes, each with a
- * reason.
- */
+/** Custom inks are laid on at the strength the annotation highlights use. */
 const MARKER_ALPHA = { dark: 0.26, light: 0.36 } as const;
+
+/**
+ * The theme-following band at 0.36: `--accent-soft` (0.16 dark / 0.12 light)
+ * was nearly invisible on white paper and a muddy brown on night paper. At
+ * 0.36 the band reads on both surfaces while the text over it still clears
+ * 4.5:1, and it stays lighter than a search hit so a found word stands out.
+ * Shared so the prose, foliate and PDF paths land on the same colour.
+ */
+const TTS_THEME_BAND_ALPHA = 0.36;
 
 /**
  * Search hits on the theme ink, in 荧光笔 shape, carry more ink than the
  * read-aloud wash — a word being looked for has to be found on the page. Only
- * this one combination (highlight + `null`) is strengthened; every custom ink,
- * every line shape, and the spoken wash keep their own strength. Shared so the
- * foliate painter, the prose class and the PDF rule stay in step; the two CSS
- * paths carry the same literal in `globals.css`.
+ * this one combination (highlight + `null`) is strengthened; every custom ink
+ * and every line shape keeps its own strength. Shared so the foliate painter,
+ * the prose class and the PDF rule stay in step; the two CSS paths carry the
+ * same literal in `globals.css`.
  */
 export const SEARCH_THEME_BAND_ALPHA = 0.45;
 
@@ -151,10 +148,11 @@ export function washInk(
   return legibleOn(color ?? accent, dark);
 }
 
-/** The band's fill. The theme case stays the token itself rather than a copy of
- *  its two values, so the wash and `--accent-soft` cannot drift apart. */
-function washBand(color: TtsWashColor, dark: boolean): string {
-  if (color === null) return "var(--accent-soft)";
+/** The band's fill: the exact ink shown in the picker, at its own strength. */
+function washBand(color: TtsWashColor, dark: boolean, accent?: string): string {
+  if (color === null) {
+    return inkWash(accent ?? FALLBACK_ACCENT[dark ? "dark" : "light"], TTS_THEME_BAND_ALPHA);
+  }
   const alpha = dark ? MARKER_ALPHA.dark : MARKER_ALPHA.light;
   return inkWash(color, alpha);
 }
@@ -210,7 +208,7 @@ export function washCss(
         textShadow: `${outlineWidth} 0 0 ${ink}, -${outlineWidth} 0 0 ${ink}, 0 ${outlineWidth} 0 ${ink}, 0 -${outlineWidth} 0 ${ink}`,
       };
     default:
-      return { backgroundColor: washBand(color, dark), borderRadius: "2px" };
+      return { backgroundColor: washBand(color, dark, accent), borderRadius: "2px" };
   }
 }
 
@@ -229,14 +227,12 @@ export function washRule(
 }
 
 /**
- * What foliate's overlayer needs: which painter, and the colour to hand it.
+ * What foliate's overlayer needs: which painter, the colour to hand it, and
+ * whether to lift `Overlayer.highlight`'s 0.3 group opacity to 1.
  *
- * `Overlayer.highlight` paints its group at `--overlayer-highlight-opacity`, so
- * the colour is divided back up to land where the prose path lands. The four
- * line painters take a colour as-is, which is what the annotation highlights
- * pass them too. On white paper the divided marker alpha tops out at 1 — one
- * notch lighter than the prose path's band, and the only place the two paths
- * disagree.
+ * The theme band asks for 0.36, past what 0.3 group opacity can carry, so the
+ * painter sets `opacity: 1` and hands over the same rgba the prose path uses.
+ * Custom markers stay below 0.3 and keep the pre-divided colour.
  */
 export function foliateWash(
   style: TtsWashStyle,
@@ -244,19 +240,19 @@ export function foliateWash(
   dark: boolean,
   accent: string,
   inkOverride?: string,
-): { draw: TtsWashStyle; color: string } {
+): { draw: TtsWashStyle; color: string; opacity?: number } {
   if (style !== "highlight")
     return { draw: style, color: inkOverride ?? washInk(color, dark, accent) };
-  const alpha =
-    color === null
-      ? dark
-        ? SOFT_ALPHA.dark
-        : SOFT_ALPHA.light
-      : dark
-        ? MARKER_ALPHA.dark
-        : MARKER_ALPHA.light;
+  if (color === null) {
+    return {
+      draw: "highlight",
+      color: inkWash(accent, TTS_THEME_BAND_ALPHA),
+      opacity: 1,
+    };
+  }
+  const alpha = dark ? MARKER_ALPHA.dark : MARKER_ALPHA.light;
   return {
     draw: "highlight",
-    color: inkWash(color ?? accent, Math.min(1, alpha / OVERLAYER_OPACITY)),
+    color: inkWash(color, Math.min(1, alpha / OVERLAYER_OPACITY)),
   };
 }

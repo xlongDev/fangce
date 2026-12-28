@@ -4,7 +4,10 @@ import { segmentText } from "./selection";
 import {
   backToReadingUrl,
   cursorAt,
+  endsSentence,
   formatClock,
+  joinSentenceHalves,
+  locateSelectionOffset,
   paragraphIndex,
   pdfWashNeedle,
   queuePosition,
@@ -423,5 +426,33 @@ describe("backToReadingUrl", () => {
 
   it("encodes a book id that came from a file path", () => {
     expect(backToReadingUrl("/books/血疫 #1.epub", 0, 2)).toContain("book=%2Fbooks%2F");
+  });
+});
+
+describe("cross-page sentence stitching", () => {
+  it("recognises an open tail against a finished sentence", () => {
+    expect(endsSentence("这话听着像这看起来像")).toBe(false);
+    expect(endsSentence("这看起来像汽车生产链。")).toBe(true);
+    expect(endsSentence("他说：「还没说完”")).toBe(false);
+    expect(endsSentence('He said "hello."')).toBe(true);
+  });
+
+  it("joins Chinese halves directly and Latin words with a space", () => {
+    expect(joinSentenceHalves("这看起来像", "汽车生产链一样有美感")).toEqual({
+      text: "这看起来像汽车生产链一样有美感",
+      joiner: "",
+    });
+    expect(joinSentenceHalves("the", "car")).toEqual({ text: "the car", joiner: " " });
+  });
+
+  it("locates a PDF selection across whitespace differences", () => {
+    const page = "第一段开头。\n第二段我有什么要求，他说：「确定演示范围和使用限制。」\n第三段。";
+    expect(locateSelectionOffset(page, "我有什么要求，他说：「确定演示范围和使用限制。」")).toBe(
+      page.indexOf("我有什么要求"),
+    );
+    expect(
+      locateSelectionOffset(page, "第二段 我有什么要求，他说：\n「确定演示范围和使用限制。」"),
+    ).toBe(page.indexOf("第二段"));
+    expect(locateSelectionOffset(page, "书中没有这句话")).toBe(-1);
   });
 });

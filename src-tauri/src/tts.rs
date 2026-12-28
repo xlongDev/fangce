@@ -109,12 +109,22 @@ const MAX_TEXT_CHARS: usize = 1_000;
 /// [`connect`] without holding a sentence hostage to a dead route.
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
 
-/// How long one utterance may take *after* the socket is up. The service's
-/// free endpoint occasionally answers a sentence in well over 30s; cutting it
-/// off there and retrying lands all three attempts in the same slow window,
-/// which is why a single hard 30s budget lost whole books. The export layer
-/// still retries three times and the reader can always stop a run.
+/// How long one export utterance may take *after* the socket is up. The
+/// service's free endpoint occasionally answers a sentence in well over 30s;
+/// cutting it off there and retrying lands all three attempts in the same slow
+/// window, which is why a single hard 30s budget lost whole books.
 const SYNTH_TIMEOUT: Duration = Duration::from_secs(120);
+
+/// The reader's budget for one sentence. A person is waiting at the end of the
+/// current clip: 120s (times three attempts) turned a stalled turn into minutes
+/// of silence. Export keeps the long budget above; reading fails fast enough
+/// for the frontend to skip the sentence or report a dead service.
+const READER_SYNTH_TIMEOUT: Duration = Duration::from_secs(20);
+
+/// No frame at all for this long means the socket is dead, even if it has not
+/// closed. Checked per frame so a slow turn that keeps streaming is never cut
+/// off while a silent one is abandoned well before the overall budget.
+const FRAME_IDLE_TIMEOUT: Duration = Duration::from_secs(10);
 
 /// One voice synthesis, whether it answers over the Edge socket or an HTTP
 /// `/audio/speech`, may not take longer than this.
@@ -590,7 +600,7 @@ fn display_name(short_name: &str, locale: &str) -> String {
 /// reads.
 pub async fn speak(text: &str, voice: &str) -> AppResult<EdgeClip> {
     let text = validate(text, voice)?;
-    speak_with(|| turn(text, voice)).await
+    speak_with(|| turn(text, voice, READER_SYNTH_TIMEOUT)).await
 }
 
 /// One synthesis without the reader's retry policy.
@@ -601,7 +611,7 @@ pub async fn speak(text: &str, voice: &str) -> AppResult<EdgeClip> {
 /// the endpoint's quota, so the export closure calls this instead.
 pub async fn speak_once(text: &str, voice: &str) -> AppResult<EdgeClip> {
     let text = validate(text, voice)?;
-    speak_once_with(|| turn(text, voice)).await
+    speak_once_with(|| turn(text, voice, SYNTH_TIMEOUT)).await
 }
 
 fn validate<'a>(text: &'a str, voice: &str) -> AppResult<&'a str> {
@@ -623,7 +633,9 @@ fn validate<'a>(text: &'a str, voice: &str) -> AppResult<&'a str> {
 /// The old policy spent its single retry on whichever failure came first, so a
 /// clock correction left a reset connection with no retry at all — and an
 /// immediate retry often landed in the same reset window. Backing off briefly
-/// is what turns `os error 54` into a pause the reader rarely notices.
+/// is what turns `os error 54` into a pause the reader rarely notices. A
+/// [`AppError::Timeout`] is not transient: retrying a silent socket would put
+/// another 20s of silence in front of the reader for no gain.
 const READER_RETRY_BACKOFF: [Duration; 2] =
     [Duration::from_millis(200), Duration::from_millis(400)];
 
@@ -644,7 +656,9 @@ where
             }
             Err(Attempt::Clock(_)) => return Err(refused_error()),
             Err(Attempt::Failed(err))
-                if err.is_transient() && retried < READER_RETRY_BACKOFF.len() =>
+                if err.is_transient()
+                    && !err.is_timeout()
+                    && retried < READER_RETRY_BACKOFF.len() =>
             {
                 let wait = READER_RETRY_BACKOFF[retried];
                 retried += 1;
@@ -683,7 +697,7 @@ where
 }
 
 fn timeout_error() -> AppError {
-    AppError::Transient("Edge 语音请求超时，请检查网络后重试".into())
+    AppError::Timeout("Edge 语音请求超时，请检查网络后重试".into())
 }
 
 fn connect_timeout_error() -> AppError {
@@ -1091,31 +1105,44 @@ fn handshake_request() -> Result<WsRequest, Attempt> {
 /// without a close frame. The next turn then reads nothing until its timeout,
 /// and a retry on that same socket waits just as long. Every request therefore
 /// opens a fresh connection with a fresh `ConnectionId` and `muid` cookie (see
-/// [`handshake_request`]), timed in two phases: [`CONNECT_TIMEOUT`] for the
-/// handshake and [`SYNTH_TIMEOUT`] for the audio. No frames are shared between
-/// utterances, so a cancelled turn leaves nothing for the next one to misread
-/// as its own audio.
-async fn turn(text: &str, voice: &str) -> Result<EdgeClip, Attempt> {
+/// [`handshake_request`]), timed in three layers: [`CONNECT_TIMEOUT`] for the
+/// handshake, the caller's `synth_timeout` for the turn, and
+/// [`FRAME_IDLE_TIMEOUT`] for silence between frames. No frames are shared
+/// between utterances, so a cancelled turn leaves nothing for the next one to
+/// misread as its own audio.
+async fn turn(text: &str, voice: &str, synth_timeout: Duration) -> Result<EdgeClip, Attempt> {
     // The two phases have their own budgets: a dead route fails in ten seconds
-    // instead of masquerading as a slow synthesis, and a service that answers
-    // slowly still gets long enough to finish before the reader gives up.
+    // instead of masquerading as a slow synthesis, and the caller chooses how
+    // long a slow synthesis gets (20s for a reader, 120s for an export).
     let mut socket = match tokio::time::timeout(CONNECT_TIMEOUT, connect()).await {
         Ok(result) => result?,
         Err(_) => return Err(Attempt::Failed(connect_timeout_error())),
     };
-    match tokio::time::timeout(SYNTH_TIMEOUT, exchange(&mut socket, text, voice)).await {
+    match tokio::time::timeout(
+        synth_timeout,
+        exchange(&mut socket, text, voice, FRAME_IDLE_TIMEOUT),
+    )
+    .await
+    {
         Ok(result) => result,
         Err(_) => Err(Attempt::Failed(timeout_error())),
     }
 }
 
-/// One `speech.config`, one `ssml`, then read the turn to its end.
+/// One `speech.config`, one `ssml`, then read the turn to its end. A silent
+/// socket is abandoned after [`FRAME_IDLE_TIMEOUT`] even when the overall
+/// budget has not elapsed — a half-open connection used to sit until the end.
 ///
 /// The turn must end on `turn.end`. A socket that closes first — the service
 /// dropping an idle connection, a route that gave up — has a partial clip
 /// inside it, and returning that would play half a sentence; the caller drops
 /// the socket instead.
-async fn exchange(socket: &mut WsStream, text: &str, voice: &str) -> Result<EdgeClip, Attempt> {
+async fn exchange(
+    socket: &mut WsStream,
+    text: &str,
+    voice: &str,
+    idle_timeout: Duration,
+) -> Result<EdgeClip, Attempt> {
     socket
         .send(Message::text(speech_config()))
         .await
@@ -1128,7 +1155,10 @@ async fn exchange(socket: &mut WsStream, text: &str, voice: &str) -> Result<Edge
     let mut audio: Vec<u8> = Vec::new();
     let mut words: Vec<EdgeWord> = Vec::new();
     let mut ended = false;
-    while let Some(message) = socket.next().await {
+    while let Some(message) = tokio::time::timeout(idle_timeout, socket.next())
+        .await
+        .map_err(|_| Attempt::Failed(timeout_error()))?
+    {
         match message.map_err(|err| Attempt::Failed(socket_error(err)))? {
             Message::Text(raw) => {
                 let (head, body) = split_frame(raw.as_bytes());
@@ -1322,6 +1352,25 @@ mod tests {
         .expect("时钟纠正后仍应有两次网络重试");
         assert_eq!(calls.load(Ordering::Relaxed), 4);
         assert_eq!(clip.audio, "QUJD");
+    }
+
+    #[test]
+    fn a_stalled_sentence_is_not_retried_by_the_reader() {
+        let calls = AtomicUsize::new(0);
+        let result = tauri::async_runtime::block_on(speak_with(|| {
+            calls.fetch_add(1, Ordering::Relaxed);
+            async { Err(Attempt::Failed(timeout_error())) }
+        }));
+        assert_eq!(calls.load(Ordering::Relaxed), 1);
+        assert!(matches!(result, Err(AppError::Timeout(_))));
+    }
+
+    #[test]
+    fn reading_has_a_shorter_budget_than_export_and_a_frame_idle_floor() {
+        assert!(FRAME_IDLE_TIMEOUT < READER_SYNTH_TIMEOUT);
+        assert!(READER_SYNTH_TIMEOUT < SYNTH_TIMEOUT);
+        assert!(timeout_error().is_timeout());
+        assert!(!timeout_error().is_transient());
     }
 
     #[test]

@@ -152,8 +152,8 @@ export interface SpeechCardProps {
   /** The service the online voices come from is unreachable. */
   edgeError: string | null;
   sleep: SleepTimer;
-  /** 设置 → 朗读 → 播放器样式. 简约 drops the sentence list and the three tiles
-   *  and keeps the transport, for a reader who set the voice once. */
+  /** 设置 → 朗读 → 播放器样式. 简约 drops the sentence list, paragraph skips and
+   *  the three tiles, keeping the whole current sentence and sentence transport. */
   minimal: boolean;
   /** Whether the card's header is the floating window's drag handle. Only that
    *  window has one to move; over the page the card does not move at all. */
@@ -249,6 +249,7 @@ export function SpeechCard({
   }, [shown, onView]);
 
   const active = defaultVoice(voices, voice);
+  const activeSentence = index === null ? null : (units[index]?.text ?? null);
 
   // The scrollable sentence list: the active sentence glides to the middle of
   // the stack, and any sentence clicked becomes the one being read. Reduced
@@ -404,6 +405,16 @@ export function SpeechCard({
               {error !== null && (
                 <p className="text-text-2 mt-3 text-[12px] leading-relaxed">{error}</p>
               )}
+              {/* 简约没有句子栈，当前句完整换行显示，长句不截断；超出可视高度时
+                  只滚这一段，时钟和传输条始终留在原位。 */}
+              {minimal && activeSentence !== null && (
+                <p
+                  data-tts-current-sentence
+                  className="text-text-2 mt-3 min-h-0 flex-1 overflow-y-auto text-[12px] leading-relaxed"
+                >
+                  {activeSentence}
+                </p>
+              )}
               {/* The sentence stack is what makes the card worth the space; a
                 reader who asked for the minimal player gets the clock and the
                 scrubber and nothing else. */}
@@ -510,15 +521,14 @@ export function SpeechCard({
           took play/pause away with the text. */}
       <div className="mt-2.5 flex items-center justify-center gap-2.5">
         {!minimal && (
-          <>
-            <Transport label="上一段" onClick={() => onSkip(-1)}>
-              <CaretDoubleLeft size={15} weight="bold" />
-            </Transport>
-            <Transport label="上一句" onClick={() => onStep(-1)}>
-              <SkipBack size={15} weight="fill" />
-            </Transport>
-          </>
+          <Transport label="上一段" onClick={() => onSkip(-1)}>
+            <CaretDoubleLeft size={15} weight="bold" />
+          </Transport>
         )}
+        {/* 精简也保留逐句跳转，和悬浮胶囊一致；少的是段级跳转。 */}
+        <Transport label="上一句" onClick={() => onStep(-1)}>
+          <SkipBack size={15} weight="fill" />
+        </Transport>
         <button
           type="button"
           aria-label={status === "playing" ? "暂停" : "播放"}
@@ -533,15 +543,13 @@ export function SpeechCard({
             )}
           </IconSwap>
         </button>
+        <Transport label="下一句" onClick={() => onStep(1)}>
+          <SkipForward size={15} weight="fill" />
+        </Transport>
         {!minimal && (
-          <>
-            <Transport label="下一句" onClick={() => onStep(1)}>
-              <SkipForward size={15} weight="fill" />
-            </Transport>
-            <Transport label="下一段" onClick={() => onSkip(1)}>
-              <CaretDoubleRight size={15} weight="bold" />
-            </Transport>
-          </>
+          <Transport label="下一段" onClick={() => onSkip(1)}>
+            <CaretDoubleRight size={15} weight="bold" />
+          </Transport>
         )}
       </div>
 

@@ -31,6 +31,8 @@ function fakeTts(overrides: Partial<Tts> = {}): Tts {
     error: null,
     loading: false,
     play: vi.fn(),
+    append: vi.fn(),
+    extendTail: vi.fn(() => false),
     stop: vi.fn(),
     pause: vi.fn(),
     resume: vi.fn(),
@@ -561,7 +563,266 @@ describe("useReadAloud", () => {
     });
 
     // The page anchors on the sentence, so the offsets restart at its own zero.
-    expect(result.current.pdfWash).toEqual({ text: "第二句。", from: 0, to: 4 });
+    expect(result.current.pdfWash).toEqual({ text: "第二句。", from: 0, to: 4, page: 0 });
+  });
+
+  it("anchors a PDF voice on the current page and extends it with contiguous pages", () => {
+    const play = vi.fn();
+    const append = vi.fn();
+    const options = {
+      isPdf: true,
+      chapterIdx: 4,
+      paragraphs: ["第一页句。"],
+      storedVoice: "edge:zh-CN-YunjianNeural",
+      tts: fakeTts({ status: "idle", play, append }),
+    };
+    const { result, rerender, options: base } = setup(options);
+
+    act(() => result.current.toggle());
+    expect(play).toHaveBeenCalledWith(["第一页句。"], 0, expect.any(Function));
+    rerender({ ...base, tts: fakeTts({ status: "playing", unit: 0, play, append }) });
+    expect(result.current.pdfVoicePage).toBe(4);
+    expect(result.current.pdfTailPage).toBe(4);
+
+    act(() => result.current.appendPdfPage(5, ["第二页句。"]));
+    expect(append).toHaveBeenCalledWith(["第二页句。"]);
+    expect(result.current.pdfTailPage).toBe(5);
+    expect(result.current.units.map((at) => at.text)).toEqual(["第一页句。", "第二页句。"]);
+
+    // A stale or non-contiguous fetch cannot splice into the middle of the queue.
+    act(() => result.current.appendPdfPage(7, ["第四页句。"]));
+    expect(append).toHaveBeenCalledTimes(1);
+    expect(result.current.pdfTailPage).toBe(5);
+
+    act(() => result.current.stop());
+    expect(result.current.pdfTailPage).toBeNull();
+    expect(result.current.pdfVoicePage).toBeNull();
+  });
+
+  it("tags the PDF wash with the page owning the voice's unit, not the page on screen", () => {
+    const options = {
+      isPdf: true,
+      chapterIdx: 4,
+      paragraphs: ["第一页句。"],
+      storedVoice: "edge:zh-CN-YunjianNeural",
+      tts: fakeTts({ status: "idle" }),
+    };
+    const { result, rerender, options: base } = setup(options);
+    act(() => result.current.toggle());
+    rerender({
+      ...base,
+      tts: fakeTts({
+        status: "playing",
+        unit: 0,
+        boundary: { unit: 0, charIndex: 0, charLength: 0 },
+      }),
+    });
+    act(() => result.current.appendPdfPage(5, ["第二页更长的句子。"]));
+
+    // The displayed page is still 4; the voice has reached unit 1 on page 5.
+    rerender({
+      ...base,
+      tts: fakeTts({
+        status: "playing",
+        unit: 1,
+        boundary: { unit: 1, charIndex: 0, charLength: 0 },
+      }),
+    });
+    expect(result.current.pdfVoicePage).toBe(5);
+    expect(result.current.pdfWash).toEqual({
+      text: "第二页更长的句子。",
+      from: 0,
+      to: 9,
+      page: 5,
+    });
+  });
+
+  it("stitches an unfinished page tail onto the next page's first sentence", () => {
+    const extendTail = vi.fn(() => true);
+    const options = {
+      isPdf: true,
+      chapterIdx: 31,
+      paragraphs: ["这话听着像。", "这看起来像"],
+      storedVoice: "edge:zh-CN-YunjianNeural",
+      tts: fakeTts({ status: "idle", extendTail }),
+    };
+    const { result, rerender, options: base } = setup(options);
+    act(() => result.current.toggle());
+    rerender({ ...base, tts: fakeTts({ status: "playing", unit: 1, extendTail }) });
+    expect(result.current.pdfVoicePage).toBe(31);
+
+    act(() => result.current.appendPdfPage(32, ["汽车生产链一样有美感。", "下一段。"]));
+    // One Edge request covers both halves — no sentence-final pause at the seam.
+    expect(extendTail).toHaveBeenCalledWith("汽车生产链一样有美感。", ["下一段。"]);
+    expect(result.current.units.map((at) => at.text)).toEqual([
+      "这话听着像。",
+      "这看起来像汽车生产链一样有美感。",
+      "下一段。",
+    ]);
+    expect(result.current.pdfTailPage).toBe(32);
+  });
+
+  it("switches the wash and page at the boundary inside a stitched sentence", () => {
+    const extendTail = vi.fn(() => true);
+    const watch = { current: null as null | ((spot: SpeechBoundary) => void) };
+    const onBoundary = (listener: (spot: SpeechBoundary | null) => void) => {
+      watch.current = listener as (spot: SpeechBoundary) => void;
+      return () => {};
+    };
+    const options = {
+      isPdf: true,
+      chapterIdx: 31,
+      granularity: "word" as const,
+      paragraphs: ["这话听着像。", "这看起来像"],
+      storedVoice: "edge:zh-CN-YunjianNeural",
+      tts: fakeTts({ status: "idle", extendTail, onBoundary }),
+    };
+    const { result, rerender, options: base } = setup(options);
+    act(() => result.current.toggle());
+    rerender({
+      ...base,
+      tts: fakeTts({ status: "playing", unit: 1, extendTail, onBoundary }),
+    });
+    act(() => result.current.appendPdfPage(32, ["汽车生产链一样有美感。", "下一段。"]));
+
+    // Still on page 31's half of the joined utterance.
+    act(() => watch.current?.({ unit: 1, charIndex: 0, charLength: 5 }));
+    expect(result.current.pdfVoicePage).toBe(31);
+    expect(result.current.pdfWash).toEqual({ text: "这看起来像", from: 0, to: 5, page: 31 });
+
+    // The first word of page 32: wash and page turn move together.
+    act(() => watch.current?.({ unit: 1, charIndex: 5, charLength: 2 }));
+    expect(result.current.pdfVoicePage).toBe(32);
+    expect(result.current.pdfWash).toEqual({
+      text: "汽车生产链一样有美感。",
+      from: 0,
+      to: 2,
+      page: 32,
+    });
+  });
+
+  it("joins the real 不被替代的人 page 32/33 split sentence into one request", () => {
+    const extendTail = vi.fn(() => true);
+    const page32 = [
+      "这话听着像常识。过去，我们把研发流程做成了一条分工细细的流水线：先进行产品讨论、用户分析和头脑风暴，达成共识后写需求文档，再由设计师做设计，前端开发人员、后端开发人员和测试人员在不同环节参与进来。这看起来像",
+    ];
+    const page33First =
+      "汽车生产线一样有美感，但这种美感的背后，往往意味着每个人只关心自己负责的那一环，若中间缺了任何一环，整个流程就会出问题。";
+    const options = {
+      isPdf: true,
+      chapterIdx: 31,
+      paragraphs: page32,
+      storedVoice: "edge:zh-CN-YunjianNeural",
+      tts: fakeTts({ status: "idle", extendTail }),
+    };
+    const { result, rerender, options: base } = setup(options);
+    act(() => result.current.toggle());
+    rerender({ ...base, tts: fakeTts({ status: "playing", unit: 0, extendTail }) });
+    act(() =>
+      result.current.appendPdfPage(32, [page33First, "现在有了AI，一个人就能完成很多事情。"]),
+    );
+
+    expect(extendTail).toHaveBeenCalledWith(page33First, ["现在有了AI，一个人就能完成很多事情。"]);
+    expect(result.current.units.map((at) => at.text)).toContain(`这看起来像${page33First}`);
+  });
+
+  it("turns the page at the first word of the next page even at sentence granularity", () => {
+    const extendTail = vi.fn(() => true);
+    const watch = { current: null as null | ((spot: SpeechBoundary) => void) };
+    const onBoundary = (listener: (spot: SpeechBoundary | null) => void) => {
+      // `TtsHost` does not publish `boundary` state at sentence level; only
+      // the word listener carries the position inside a stitched sentence.
+      watch.current = listener as (spot: SpeechBoundary) => void;
+      return () => {};
+    };
+    const options = {
+      isPdf: true,
+      chapterIdx: 31,
+      granularity: "sentence" as const,
+      paragraphs: ["这话听着像。", "这看起来像"],
+      storedVoice: "edge:zh-CN-YunjianNeural",
+      tts: fakeTts({ status: "idle", extendTail, onBoundary }),
+    };
+    const { result, rerender, options: base } = setup(options);
+    act(() => result.current.toggle());
+    rerender({
+      ...base,
+      tts: fakeTts({ status: "playing", unit: 1, extendTail, onBoundary }),
+    });
+    act(() => result.current.appendPdfPage(32, ["汽车生产线一样有美感。"]));
+
+    // The joined utterance is index 1; page 32 starts at character 5.
+    act(() => watch.current?.({ unit: 1, charIndex: 0, charLength: 5 }));
+    expect(result.current.pdfVoicePage).toBe(31);
+    act(() => watch.current?.({ unit: 1, charIndex: 5, charLength: 2 }));
+    expect(result.current.pdfVoicePage).toBe(32);
+    expect(result.current.pdfWash).toEqual({
+      text: "汽车生产线一样有美感。",
+      from: 0,
+      to: 11,
+      page: 32,
+    });
+  });
+
+  it("starts at the selected character on the right sheet of a PDF spread", () => {
+    const play = vi.fn();
+    const leftPage = ["左边第一句。左边第二句。"];
+    const rightPage = ["右边开头。我有什么要求，他说：「确定演示范围和使用限制。」"];
+    const options = {
+      isPdf: true,
+      chapterIdx: 31,
+      paragraphs: leftPage,
+      storedVoice: "edge:zh-CN-YunjianNeural",
+      tts: fakeTts({ status: "idle", play }),
+    };
+    const { result, rerender, options: base } = setup(options);
+    const needle = "我有什么要求，他说：「确定演示范围和使用限制。」";
+
+    act(() =>
+      result.current.speakFromSelection(
+        { start: 0, end: needle.length, text: needle },
+        32,
+        rightPage,
+      ),
+    );
+
+    // The selection lives on page 32, so the queue starts there, trimmed to the
+    // selected sentence's first character — never on the left page's opening.
+    expect(play).toHaveBeenCalledWith(
+      ["右边开头。", "我有什么要求，他说：「确定演示范围和使用限制。」"],
+      1,
+      expect.any(Function),
+      0,
+    );
+    rerender({ ...base, tts: fakeTts({ status: "playing", unit: 1, play }) });
+    expect(result.current.pdfVoicePage).toBe(32);
+  });
+
+  it("starts at the selected character on a different PDF scroll slot", () => {
+    const play = vi.fn();
+    const options = {
+      isPdf: true,
+      chapterIdx: 4,
+      paragraphs: ["当前页第一句。"],
+      storedVoice: "edge:zh-CN-YunjianNeural",
+      tts: fakeTts({ status: "idle", play }),
+    };
+    const { result, rerender, options: base } = setup(options);
+    const page9 = ["第九页第一句。", "第九页第二句。开始读这里。后面还有。"];
+    const needle = "读这里。后面还有。";
+
+    act(() =>
+      result.current.speakFromSelection({ start: 0, end: needle.length, text: needle }, 8, page9),
+    );
+
+    expect(play).toHaveBeenCalledWith(
+      ["第九页第一句。", "第九页第二句。", "开始读这里。", "后面还有。"],
+      2,
+      expect.any(Function),
+      2,
+    );
+    rerender({ ...base, tts: fakeTts({ status: "playing", unit: 2, play }) });
+    expect(result.current.pdfVoicePage).toBe(8);
   });
 
   it("keeps the engine in step with the stored rate and the resolved voice", () => {

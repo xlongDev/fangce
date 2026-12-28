@@ -265,6 +265,56 @@ export function pdfWashNeedle(
   return { text, from, to };
 }
 
+/**
+ * Whether a spoken run ends a sentence — i.e. whether the next page's opening
+ * words continue it instead of starting a new utterance. Chinese prose is cut
+ * on 。！？… and Latin on .!?, with optional closing quotes or brackets.
+ */
+export function endsSentence(text: string): boolean {
+  return /[。！？.!?…]["'”’』」）)]*$/.test(text.trimEnd());
+}
+
+/** Joins two halves of one sentence split across a PDF page boundary, adding
+ *  a space only where two Latin words would otherwise run together. */
+export function joinSentenceHalves(left: string, right: string): { text: string; joiner: string } {
+  const joiner = /[A-Za-z0-9]$/.test(left) && /^[A-Za-z0-9]/.test(right) ? " " : "";
+  return { text: left + joiner + right, joiner };
+}
+
+/**
+ * Locates a PDF text-layer selection inside the extracted chapter text.
+ *
+ * The two pipelines disagree about whitespace and line wrapping, so an exact
+ * `indexOf` often misses a multi-line selection. Falling back to a
+ * whitespace-compacted match (and, failing that, to a run of leading
+ * characters) maps the offset back into the original string, where
+ * `paragraphAt` / `cursorAt` expect it. Returns -1 when nothing matches, so
+ * callers never silently start from the top of the page.
+ */
+const compactWhitespace = (text: string) => text.replace(/\s+/g, "");
+
+export function locateSelectionOffset(haystack: string, needle: string): number {
+  const direct = haystack.indexOf(needle);
+  if (direct >= 0) return direct;
+  const flat = compactWhitespace(haystack);
+  const flatNeedle = compactWhitespace(needle);
+  if (flatNeedle === "") return -1;
+  const mapFlatIndex = (at: number): number => {
+    let seen = 0;
+    for (let i = 0; i < haystack.length; i += 1) {
+      if (!/\s/.test(haystack[i] ?? "")) {
+        if (seen === at) return i;
+        seen += 1;
+      }
+    }
+    return -1;
+  };
+  const exact = flat.indexOf(flatNeedle);
+  if (exact >= 0) return mapFlatIndex(exact);
+  const head = flat.indexOf(flatNeedle.slice(0, 12));
+  return head >= 0 ? mapFlatIndex(head) : -1;
+}
+
 /** One word of an utterance, and where it starts. */
 export interface WordCue extends Span {
   /** Seconds from the start of the clip. */

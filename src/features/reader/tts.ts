@@ -304,6 +304,27 @@ export function useTts({ trackBoundary = false }: Options = {}) {
     [edgeEngine, publishBoundary],
   );
 
+  /**
+   * Extends the live queue without stopping the voice (PDF cross-page reading).
+   *
+   * Only the Edge scheduler can do this: its `texts` is a plain array the
+   * playhead walks, so appending past the end keeps `ready` / `inflight` and
+   * lets the prefetch cross the page boundary. `speechSynthesis` owns its own
+   * closed queue, and a system voice rolls over through `onFinish` instead —
+   * passing units here is a no-op for it, which is why `append` takes no
+   * callback and callers know a system voice is not continuous.
+   */
+  const append = useCallback((units: string[]) => {
+    if (engineOf(voiceUri.current) === "edge") edgeRef.current?.append(units);
+  }, []);
+
+  /** Extends the last queued Edge utterance with the opening of the next PDF
+   *  page, so a sentence split across the boundary is synthesised once. */
+  const extendTail = useCallback((suffix: string, more: string[]) => {
+    if (engineOf(voiceUri.current) !== "edge") return false;
+    return edgeRef.current?.extendTail(suffix, more) ?? false;
+  }, []);
+
   /** Applies a new rate; a session in progress is restarted from where the
    *  voice is, since the utterance being spoken was already synthesised. */
   const setRate = useCallback((value: number) => {
@@ -371,6 +392,8 @@ export function useTts({ trackBoundary = false }: Options = {}) {
       error,
       loading,
       play,
+      append,
+      extendTail,
       stop,
       pause,
       resume,
@@ -392,6 +415,8 @@ export function useTts({ trackBoundary = false }: Options = {}) {
       error,
       loading,
       play,
+      append,
+      extendTail,
       stop,
       pause,
       resume,

@@ -67,6 +67,12 @@ pub enum AppError {
     /// export) to cool down instead of hammering a service that just refused it.
     #[error("{0}")]
     Transient(String),
+
+    /// A synthesis stalled without producing a frame. Distinct from `Transient`
+    /// because a reader waiting at a sentence boundary must not retry a dead
+    /// turn three times; audio export still retries every error.
+    #[error("{0}")]
+    Timeout(String),
 }
 
 impl AppError {
@@ -75,6 +81,12 @@ impl AppError {
     /// a bad request that deserves another try immediately.
     pub fn is_transient(&self) -> bool {
         matches!(self, AppError::Transient(_) | AppError::Throttled { .. })
+    }
+
+    /// Whether the turn died of silence rather than a refusal. Retried by a
+    /// long export, but never by a reader who is waiting for the next sentence.
+    pub fn is_timeout(&self) -> bool {
+        matches!(self, AppError::Timeout(_))
     }
 
     /// Lock poisoning and other unrecoverable process-state failures.

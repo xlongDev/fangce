@@ -27,6 +27,7 @@ const layers = vi.hoisted(() => ({
 }));
 
 vi.mock("pdfjs-dist", () => ({
+  OPS: { showText: 1 },
   TextLayer: class {
     private readonly container: HTMLElement;
     constructor({ container }: { container: HTMLElement }) {
@@ -67,9 +68,12 @@ function fakeDoc() {
         height: 842 * scale,
         scale,
         rotation: 0,
+        convertToViewportPoint: (x: number, y: number) => [x * scale, (842 - y) * scale],
       }),
       render: () => ({ promise: Promise.resolve(), cancel: () => {} }),
       streamTextContent: () => ({}),
+      getOperatorList: async () => ({ fnArray: [], argsArray: [] }),
+      getTextContent: async () => ({ items: [] }),
     }),
   };
 }

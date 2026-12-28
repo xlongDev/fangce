@@ -257,7 +257,6 @@ export function MiniBar() {
               dragHandle
               coverUrl={state.coverUrl}
               title={state.title}
-              chapter={state.chapter}
               line={
                 state.error ??
                 (state.loading ? (

@@ -121,10 +121,15 @@ interface Ready {
   stretched: Map<number, AudioBuffer>;
 }
 
-/** How far ahead to synthesise. Three clips keeps the pipeline ahead even for
- *  short dialogue sentences; reading keeps at most four requests in flight
- *  (current + 3), well below the export window that drew Edge resets. */
-const AHEAD = 3;
+/** How far ahead to synthesise. Two clips keeps short dialogue sentences ahead
+ *  while capping the reader at three requests in flight (current + 2): the free
+ *  endpoint answers a burst of fresh handshakes with resets and 429s, which
+ *  showed up as a long pause between sentences. */
+const AHEAD = 2;
+
+/** One stalled sentence must not end the book, but a service that is down for
+ *  every sentence should still say so instead of silently skipping the chapter. */
+const MAX_CONSECUTIVE_FAILURES = 2;
 
 /** What the engine reports as the voice moves. */
 export interface EdgeEvents {
@@ -150,6 +155,13 @@ export interface PlayOptions {
 
 export interface EdgeEngine {
   play: (units: readonly string[], from: number, options: PlayOptions) => void;
+  /** Extends the live queue without stopping playback or dropping prefetched clips. */
+  append: (units: readonly string[]) => void;
+  /** Merges `suffix` into the last queued utterance and appends `more`. Used
+   *  when a PDF page boundary splits one sentence: two separate requests would
+   *  each carry the service's sentence-final pause and falling intonation.
+   *  Returns false once that tail is already playing (too late to join). */
+  extendTail: (suffix: string, more: readonly string[]) => boolean;
   stop: () => void;
   pause: () => void;
   resume: () => void;
@@ -177,13 +189,17 @@ export function createEdgeEngine(events: EdgeEvents): EdgeEngine {
   let source: AudioBufferSourceNode | null = null;
   let frame = 0;
   let generation = 0;
+  /** Index of the clip actually scheduled on the speaker; -1 before the first
+   *  clip. A tail that is still being synthesised (even if `start` is already
+   *  awaiting it) has not committed any audio yet, so it can still be joined. */
+  let playingIndex = -1;
   /** Bumped when the voice changes, so clips synthesised under the old one are
    *  discarded instead of played back wrong. The rate is deliberately not in
    *  this: nothing is synthesised with a rate, so a speed change has nothing to
    *  invalidate. */
   let settings = 0;
 
-  let texts: readonly string[] = [];
+  let texts: string[] = [];
   let origin = 0;
   let trim = 0;
   let voice = "";
@@ -192,6 +208,10 @@ export function createEdgeEngine(events: EdgeEvents): EdgeEngine {
 
   const ready = new Map<number, Ready>();
   const inflight = new Map<number, Promise<void>>();
+  /** Waiters inside `ensure` for a clip that `extendTail` may replace. */
+  const replaced = new Map<number, Set<() => void>>();
+  let failures = 0;
+  let lastError = "";
   let startedAt = 0;
   /** The suspend a `stop()` started, if it has not landed yet. */
   let pendingSuspend: Promise<void> | null = null;
@@ -230,6 +250,7 @@ export function createEdgeEngine(events: EdgeEvents): EdgeEngine {
 
   function stop(): void {
     generation += 1;
+    playingIndex = -1;
     cancelAnimationFrame(frame);
     if (source) {
       // The `ended` listener is left attached: the counter was already bumped,
@@ -244,6 +265,9 @@ export function createEdgeEngine(events: EdgeEvents): EdgeEngine {
     }
     ready.clear();
     inflight.clear();
+    replaced.clear();
+    failures = 0;
+    lastError = "";
     texts = [];
     onFinish = undefined;
     suspend();
@@ -258,9 +282,9 @@ export function createEdgeEngine(events: EdgeEvents): EdgeEngine {
     try {
       // No rate: one clip, every speed. See the module note and `timeStretch`.
       const clip = await ipc.ttsEdgeSpeak(text, voice);
-      if (generation !== current || mine !== settings) return;
+      if (generation !== current || mine !== settings || texts[index] !== base) return;
       const buffer = await audio().decodeAudioData(bytesOf(clip.audio));
-      if (generation !== current || mine !== settings) return;
+      if (generation !== current || mine !== settings || texts[index] !== base) return;
       // Specta types `f64` as `number | null` (JSON cannot carry NaN/Infinity);
       // the service always reports a finite offset, so a missing one is zero.
       const words = clip.words.map((word) => ({ at: word.at ?? 0, text: word.text }));
@@ -276,15 +300,22 @@ export function createEdgeEngine(events: EdgeEvents): EdgeEngine {
       if (rate !== 1) stretched(entry, rate);
       ready.set(index, entry);
     } catch (error) {
-      // A stale generation or voice must not report into the live session;
-      // the caller decides whether this failure is critical.
-      if (generation !== current || mine !== settings) return;
+      // A stale generation, voice, or extended tail must not report into the
+      // live session; the caller decides whether this failure is critical.
+      if (generation !== current || mine !== settings || texts[index] !== base) return;
       throw error;
     }
   }
 
+  function invalidate(index: number): void {
+    const waiters = replaced.get(index);
+    replaced.delete(index);
+    waiters?.forEach((resolve) => resolve());
+  }
+
   async function ensure(index: number, current: number, critical = false): Promise<Ready | null> {
     if (index >= texts.length) return null;
+    const base = texts[index];
     const cached = ready.get(index);
     if (cached) return cached;
     const mine = settings;
@@ -295,20 +326,45 @@ export function createEdgeEngine(events: EdgeEvents): EdgeEngine {
       task = synthesize(index, current);
       inflight.set(index, task);
     }
+    // `extendTail` can discard a tail while its synthesis is still on the wire.
+    // Racing against that signal lets a waiter switch to the replacement at
+    // once instead of sitting on the abandoned request until its 20s timeout.
+    let notify: (() => void) | undefined;
+    const signal = new Promise<void>((resolve) => {
+      notify = resolve;
+      const waiters = replaced.get(index) ?? new Set<() => void>();
+      waiters.add(resolve);
+      replaced.set(index, waiters);
+    });
+    let failure: unknown;
+    let failed = false;
+    const tracked = task.then(
+      () => undefined,
+      (error: unknown) => {
+        failure = error;
+        failed = true;
+      },
+    );
     try {
-      await task;
-    } catch (error) {
+      await Promise.race([tracked, signal]);
+    } finally {
+      if (notify !== undefined) {
+        const waiters = replaced.get(index);
+        waiters?.delete(notify);
+        if (waiters?.size === 0) replaced.delete(index);
+      }
+      // Only if the entry is still ours: a settings change or an extension may
+      // have replaced it.
+      if (inflight.get(index) === task) inflight.delete(index);
+    }
+    if (generation !== current || mine !== settings) return null;
+    if (texts[index] !== base) return ensure(index, current, critical);
+    if (failed) {
       // A failed prefetch must not tear down the session while the current
       // clip is still fine; only the clip the voice is actually waiting for
-      // reports the failure. The next attempt is made when playout reaches it.
-      if (generation === current && mine === settings && critical) {
-        events.fail(messageOf(error));
-        stop();
-      }
+      // records the error. `start` decides whether to skip it or give up.
+      if (critical) lastError = messageOf(failure);
       return null;
-    } finally {
-      // Only if the entry is still ours: a settings change may have replaced it.
-      if (inflight.get(index) === task) inflight.delete(index);
     }
     return ready.get(index) ?? null;
   }
@@ -359,15 +415,6 @@ export function createEdgeEngine(events: EdgeEvents): EdgeEngine {
     frame = requestAnimationFrame(step);
   }
 
-  function settle(): void {
-    events.boundary(null);
-    events.status("idle");
-    source = null;
-    const finish = onFinish;
-    onFinish = undefined;
-    finish?.();
-  }
-
   /** The clip's channels, time-stretched to the rate in force.
    *
    *  One buffer per playout rather than one per clip: the same rate-1.0 decode
@@ -392,10 +439,59 @@ export function createEdgeEngine(events: EdgeEvents): EdgeEngine {
     return out;
   }
 
+  /** Schedules an already-decoded clip synchronously. Called both from `start`
+   *  and straight out of the previous clip's `ended` event: awaiting even two
+   *  resolved promises between two clips put a few milliseconds of silence at
+   *  every sentence boundary, which is audible as a small pause. */
+  function schedule(index: number, clip: Ready, current: number, ctx: AudioContext): void {
+    warm(index, current);
+    // Read once and carried through the rest of this clip: a rate changed while
+    // it is speaking must not rescale the words already scheduled at the old
+    // one. It lands on the next utterance instead.
+    const tempo = rate;
+    source = ctx.createBufferSource();
+    source.buffer = stretched(clip, tempo);
+    source.connect(ctx.destination);
+    source.addEventListener("ended", () => {
+      if (generation !== current) return;
+      cancelAnimationFrame(frame);
+      const next = index + 1;
+      const cached = ready.get(next);
+      if (cached && context !== null && context.state === "running" && pendingSuspend === null) {
+        schedule(next, cached, current, context);
+      } else {
+        void start(next, current);
+      }
+    });
+    events.unit(index);
+    // No word timings from the service: the whole utterance is the position,
+    // handed over as playback starts. Waiting for cues that will never arrive
+    // would leave the wash blank, and painting the sentence first only to
+    // shrink onto a word a moment later is the flash this avoids.
+    events.boundary(
+      clip.cues.length === 0 ? { unit: index, charIndex: 0, charLength: clip.chars } : null,
+    );
+    startedAt = ctx.currentTime;
+    playingIndex = index;
+    source.start();
+    follow(index, clip.cues, current, tempo);
+  }
+
   async function start(index: number, current: number): Promise<void> {
+    if (index >= texts.length) {
+      events.boundary(null);
+      events.status("idle");
+      source = null;
+      const finish = onFinish;
+      onFinish = undefined;
+      finish?.();
+      return;
+    }
     // Kick the next clips off before awaiting this one: on play/seek the first
     // request and its followers then share the same round trip instead of
     // waiting for the first clip to start playing before warming the rest.
+    // `schedule` calls `warm` again on the fast path, where `ready`/`inflight`
+    // make it a no-op for clips already requested.
     warm(index, current);
     // A prefetched clip is already decoded, so there is nothing to wait for.
     // Setting `loading` on every utterance made the player's bars flash once
@@ -408,35 +504,23 @@ export function createEdgeEngine(events: EdgeEvents): EdgeEngine {
     events.loading(false);
     if (generation !== current) return;
     if (!clip) {
-      settle();
+      // A single stalled sentence should cost that sentence, not the whole book:
+      // try the next one, and only report a dead service on consecutive failures
+      // (or when there is no next sentence to skip to).
+      failures += 1;
+      if (failures >= MAX_CONSECUTIVE_FAILURES || index + 1 >= texts.length) {
+        events.fail(lastError || "Edge 语音不可用，请检查网络");
+        stop();
+        return;
+      }
+      void start(index + 1, current);
       return;
     }
+    failures = 0;
     const ctx = audio();
     await live(ctx);
     if (generation !== current) return;
-    // Read once and carried through the rest of this clip: a rate changed while
-    // it is speaking must not rescale the words already scheduled at the old
-    // one. It lands on the next utterance instead.
-    const tempo = rate;
-    source = ctx.createBufferSource();
-    source.buffer = stretched(clip, tempo);
-    source.connect(ctx.destination);
-    source.addEventListener("ended", () => {
-      if (generation !== current) return;
-      cancelAnimationFrame(frame);
-      void start(index + 1, current);
-    });
-    events.unit(index);
-    // No word timings from the service: the whole utterance is the position,
-    // handed over as playback starts. Waiting for cues that will never arrive
-    // would leave the wash blank, and painting the sentence first only to
-    // shrink onto a word a moment later is the flash this avoids.
-    events.boundary(
-      clip.cues.length === 0 ? { unit: index, charIndex: 0, charLength: clip.chars } : null,
-    );
-    startedAt = ctx.currentTime;
-    source.start();
-    follow(index, clip.cues, current, tempo);
+    schedule(index, clip, current, ctx);
   }
 
   function play(units: readonly string[], from: number, options: PlayOptions): void {
@@ -456,6 +540,43 @@ export function createEdgeEngine(events: EdgeEvents): EdgeEngine {
     onFinish = options.onFinish;
     events.status("playing");
     void start(from, current);
+  }
+
+  function append(units: readonly string[]): void {
+    // `texts` is empty only before `play` or after `stop`; a live session may
+    // legitimately have no `onFinish` (the shell's detached player), so that is
+    // not the test for whether there is a queue to extend.
+    if (units.length === 0 || texts.length === 0) return;
+    const from = texts.length;
+    texts.push(...units);
+    // Warm the new opening while the voice is still on earlier units, so the
+    // page boundary is crossed with decoded clips already in hand. Any index
+    // already warming is joined through `inflight` rather than requested twice.
+    const current = generation;
+    for (let index = from; index < Math.min(from + AHEAD, texts.length); index += 1) {
+      void ensure(index, current);
+    }
+  }
+
+  function extendTail(suffix: string, more: readonly string[]): boolean {
+    if (suffix === "" || texts.length === 0) return false;
+    const tail = texts.length - 1;
+    // Once the tail has been scheduled on the speaker, joining would cut off
+    // audio already on its way out. While `start` is only awaiting synthesis,
+    // `ensure` re-waits the replacement and the joined clip plays seamlessly.
+    if (playingIndex >= tail) return false;
+    texts[tail] += suffix;
+    texts.push(...more);
+    // Drop the tail's old clip whether it was already decoded or still in
+    // flight: `synthesize` / `ensure` check `texts[index] === base` and ignore
+    // the stale result, while a fresh request covers the joined sentence.
+    invalidate(tail);
+    ready.delete(tail);
+    inflight.delete(tail);
+    const current = generation;
+    void ensure(tail, current);
+    warm(tail, current);
+    return true;
   }
 
   function pause(): void {
@@ -486,6 +607,8 @@ export function createEdgeEngine(events: EdgeEvents): EdgeEngine {
 
   return {
     play,
+    append,
+    extendTail,
     stop,
     pause,
     resume,
