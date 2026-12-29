@@ -104,7 +104,8 @@ pub struct MiniBar {
     /// and never call `sync_tray_visible`.
     tray: Mutex<Option<TrayIcon>>,
     /// Last visibility written to the tray, so the ticker does not recreate the
-    /// NSStatusItem every 400ms.
+    /// NSStatusItem every 400ms. Only the macOS menu-bar branch reads it.
+    #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
     tray_shown: AtomicBool,
 }
 

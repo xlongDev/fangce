@@ -122,7 +122,13 @@ export function useRunPillMotion() {
         : properties.map((property) => `${property} ${DURATION.base}s ${ease}`).join(", ");
     return {
       /** 横向收放与 hover 探头：列宽、行高、负边距、透明度。 */
-      fold: transition(["grid-template-columns", "grid-template-rows", "margin-left", "opacity"]),
+      fold: transition([
+        "grid-template-columns",
+        "grid-template-rows",
+        "max-height",
+        "margin-left",
+        "opacity",
+      ]),
       /** 胶囊外壳：内边距、间距、圆角跟着一起变，不会出现长度在动而高度跳变。 */
       surface: transition(["padding", "gap", "border-radius"]),
       /** 浮层出现/退场：直接摊到 motion.div 上。 */

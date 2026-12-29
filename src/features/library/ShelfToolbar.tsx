@@ -420,6 +420,11 @@ export function ShelfToolbar({
               // then carries the cards up instead of jumping a whole line.
               gridTemplateColumns: "1fr",
               gridTemplateRows: managing ? "0fr" : "1fr",
+              // WebKit/Linux (Tauri's Linux renderer) does not collapse a
+              // `0fr` grid track to zero height on its own, leaving the count's
+              // second line at 36px and the cover grid 44px too low. An
+              // explicit max-height reaches zero on every engine.
+              maxHeight: managing ? "0px" : "36px",
               transition: fold,
             }}
           >
