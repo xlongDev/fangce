@@ -1,13 +1,16 @@
-import { CaretDown, CaretRight, HardDrives, Trash } from "@phosphor-icons/react";
+import { ArrowsClockwise, CaretDown, CaretRight, HardDrives, Trash } from "@phosphor-icons/react";
 import { AnimatePresence, motion } from "motion/react";
-import { useEffect, useState } from "react";
+import { useQueryClient } from "@tanstack/react-query";
+import { useEffect, useRef, useState } from "react";
 
 import { GlassButton } from "@/components/glass/button";
 import { GlassPanel } from "@/components/glass/panel";
+import { GlassDialog } from "@/components/glass/overlay";
 import { QueryError } from "@/components/common/QueryError";
 import { formatBytes } from "@/features/library/format";
 import { useStorage } from "@/hooks/useLibrary";
-import { isDesktopRuntime } from "@/lib/ipc";
+import { ipc, isDesktopRuntime } from "@/lib/ipc";
+import { showToast } from "@/stores/toasts";
 import { useLibraryCleanup } from "@/stores/libraryCleanup";
 import { displayTitle } from "@/lib/title";
 import type { StorageFormat, StorageSummary, StorageTopBook } from "@/types/ipc";
@@ -180,8 +183,71 @@ function StorageBody({
   onOpenCovers: () => void;
 }) {
   const [expanded, setExpanded] = useState(false);
+  const [stripOpen, setStripOpen] = useState(false);
+  const [stripping, setStripping] = useState(false);
+  const [rebuilding, setRebuilding] = useState<{
+    done: number;
+    total: number;
+    failed: number;
+  } | null>(null);
+  const cancelRef = useRef(false);
+  const queryClient = useQueryClient();
   const cleanupPreview = useLibraryCleanup((s) => s.preview);
   const openCleanup = useLibraryCleanup((s) => s.openConfirm);
+  const derivedBytes = (data?.chapterBytes ?? 0) + (data?.ngramBytes ?? 0);
+
+  const startStrip = async () => {
+    setStripping(true);
+    try {
+      await ipc.systemStripChapters();
+      await queryClient.invalidateQueries({ queryKey: ["books", "storage"] });
+      setStripOpen(false);
+      showToast("success", `已精简数据库，释放约 ${formatBytes(derivedBytes)}`);
+    } catch (err) {
+      showToast("error", err instanceof Error ? err.message : String(err));
+    } finally {
+      setStripping(false);
+    }
+  };
+
+  const startRebuild = async () => {
+    try {
+      const ids = await ipc.systemStrippedBooks();
+      if (ids.length === 0) {
+        await queryClient.invalidateQueries({ queryKey: ["books", "storage"] });
+        return;
+      }
+      cancelRef.current = false;
+      let done = 0;
+      let failed = 0;
+      setRebuilding({ done: 0, total: ids.length, failed: 0 });
+      // Sequential on purpose: one full decode at a time, and 停止 takes effect
+      // between books instead of leaving a thousand in-flight extracts.
+      await ids.reduce(async (previous, id) => {
+        await previous;
+        if (cancelRef.current) return;
+        try {
+          await ipc.systemRebuildChapter(id);
+        } catch {
+          failed += 1;
+        }
+        done += 1;
+        setRebuilding({ done, total: ids.length, failed });
+      }, Promise.resolve());
+      await queryClient.invalidateQueries({ queryKey: ["books", "storage"] });
+      const stopped = cancelRef.current;
+      showToast(
+        failed > 0 || stopped ? "error" : "success",
+        `${stopped ? "已停止" : "已重建"} ${done} / ${ids.length} 本${
+          failed > 0 ? `，${failed} 本原文件缺失或无法解析` : ""
+        }`,
+      );
+    } catch (err) {
+      showToast("error", err instanceof Error ? err.message : String(err));
+    } finally {
+      setRebuilding(null);
+    }
+  };
   const total = data?.totalBytes ?? 0;
   const orphans = data?.orphanCoversCount ?? 0;
   const parts: {
@@ -230,6 +296,19 @@ function StorageBody({
           <Part key={part.label} {...part} total={total} />
         ))}
       </div>
+
+      {isDesktopRuntime && derivedBytes > 0 && (
+        <p className="text-text-3 -mt-2 mb-4 text-[11px] leading-relaxed">
+          数据库明细：章节正文 {formatBytes(data?.chapterBytes ?? 0)} · 搜索索引{" "}
+          {formatBytes(data?.ngramBytes ?? 0)} · 其余{" "}
+          {formatBytes(
+            Math.max(
+              0,
+              (data?.databaseBytes ?? 0) - (data?.chapterBytes ?? 0) - (data?.ngramBytes ?? 0),
+            ),
+          )}
+        </p>
+      )}
 
       {byFormat.length > 0 && (
         <div className="border-hairline border-t pt-3">
@@ -312,6 +391,72 @@ function StorageBody({
           </GlassButton>
         </div>
       )}
+      {isDesktopRuntime && (
+        <div className="border-hairline mt-4 flex items-center justify-between gap-3 border-t pt-3">
+          {rebuilding ? (
+            <>
+              <p className="text-text-3 text-[11px] leading-snug">
+                正在重建正文索引：{rebuilding.done} / {rebuilding.total} 本
+                {rebuilding.failed > 0 && `（${rebuilding.failed} 本失败）`}
+              </p>
+              <GlassButton size="sm" variant="subtle" onClick={() => (cancelRef.current = true)}>
+                停止
+              </GlassButton>
+            </>
+          ) : (data?.strippedBooks ?? 0) > 0 ? (
+            <>
+              <p className="text-text-3 text-[11px] leading-snug">
+                已精简 {data!.strippedBooks} 本的正文索引；打开单本会自动重建，全书检索需先重建。
+              </p>
+              <GlassButton size="sm" variant="subtle" onClick={() => void startRebuild()}>
+                <ArrowsClockwise size={12} />
+                重建正文索引
+              </GlassButton>
+            </>
+          ) : derivedBytes > 0 ? (
+            <>
+              <p className="text-text-3 text-[11px] leading-snug">
+                章节正文与搜索索引可随时清除，释放内置盘空间；书目、笔记与进度不动。
+              </p>
+              <GlassButton size="sm" variant="subtle" onClick={() => setStripOpen(true)}>
+                <Trash size={12} />
+                精简数据库
+              </GlassButton>
+            </>
+          ) : null}
+        </div>
+      )}
+
+      <GlassDialog
+        open={stripOpen}
+        onOpenChange={(open) => {
+          if (!open && !stripping) setStripOpen(false);
+        }}
+        title="精简数据库？"
+        description={`将清空约 ${formatBytes(derivedBytes)} 的章节正文与全文检索索引并回收数据库空间；书目、封面、标注、笔记与阅读进度都会保留。`}
+        widthClass="w-[min(92vw,440px)]"
+      >
+        <div className="text-text-2 space-y-2 text-xs leading-relaxed">
+          <p>
+            此后打开单本书、单本检索、朗读或 AI
+            功能会自动从原文件重建该本；全书检索需先点「重建正文索引」。
+          </p>
+          <p>原地读的书若外置盘未挂载，则暂时无法重建，请先接上磁盘。</p>
+        </div>
+        <div className="flex justify-end gap-2 pt-4">
+          <GlassButton variant="subtle" onClick={() => setStripOpen(false)} disabled={stripping}>
+            取消
+          </GlassButton>
+          <GlassButton
+            variant="ghost"
+            className="text-danger"
+            onClick={() => void startStrip()}
+            disabled={stripping}
+          >
+            {stripping ? "正在精简…" : "精简并释放空间"}
+          </GlassButton>
+        </div>
+      </GlassDialog>
     </>
   );
 }

@@ -155,6 +155,11 @@ fn select(
     let mut titles: HashMap<String, String> = HashMap::new();
     let mut hits: HashMap<String, Vec<i64>> = HashMap::new();
     while let Some(row) = rows.next()? {
+        // A stripped book keeps its chapter rows with empty bodies; skipping
+        // them here keeps a library-wide scan from reporting partial results.
+        if matches!(row.get_ref(3)?, ValueRef::Text(bytes) if bytes.is_empty()) {
+            continue;
+        }
         if let ValueRef::Blob(index) = row.get_ref(4)?
             && !crate::library::retrieval::ngram::may_contain(index, &needle_lower)
         {

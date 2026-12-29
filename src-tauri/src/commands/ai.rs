@@ -716,6 +716,7 @@ pub async fn ai_digest(
         return Err(AppError::InvalidArgument(NOT_CONFIGURED.into()));
     }
 
+    crate::library::chapters::ensure_text(&state.library, &book_id)?;
     let material = state.library.with(|conn| guide::material(conn, &book_id))?;
     // The guide carries its own instructions, and `with_system_extra` leaves a
     // conversation alone when it already opens with one: the reader's general
@@ -855,6 +856,7 @@ pub async fn ai_timeline(
         return Ok(stored.timeline);
     }
 
+    crate::library::chapters::ensure_text(&state.library, &book_id)?;
     let material = state.library.with(|conn| timeline::material(conn, &book_id))?;
     let messages = vec![
         ChatMessage::new(Role::System, timeline::PROMPT.to_string()),

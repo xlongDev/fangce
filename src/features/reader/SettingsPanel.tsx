@@ -1,4 +1,4 @@
-import { useEffect, useId, useMemo, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import { CaretDown, ImageSquare, Plus, X } from "@phosphor-icons/react";
 import { motion, useReducedMotion } from "motion/react";
 
@@ -37,13 +37,9 @@ import {
   RULER_COLORS,
   useBookSettings,
 } from "@/stores/reader";
-import { useFonts } from "@/hooks/useFonts";
-import { useSettings } from "@/stores/settings";
+import { useFontOptions } from "@/hooks/useFontOptions";
 import { ZH_MODES } from "@/features/reader/zhConvert";
 import {
-  FONT_STACKS,
-  catalogFontOptions,
-  customFontKey,
   LAYOUT_MODES,
   WRITING_MODES,
   PAGE_TRANSITIONS,
@@ -73,7 +69,6 @@ const LAYOUT_LABELS: Partial<Record<(typeof LAYOUT_MODES)[number]["key"], string
   single: "单页显示",
   double: "双页显示",
 };
-const FONT_LABELS = { book: "原书字体", system: "系统默认" };
 const WRITING_LABELS = { auto: "跟随原书" };
 const PAGE_NUMBER_SCOPE_LABELS = { off: "不显示", chapter: "当前章节", book: "全书进度" };
 const PAGE_TRANSITION_LABELS = {
@@ -116,12 +111,7 @@ export function SettingsPanel({
 }) {
   const settings = useBookSettings(bookId);
   const { update } = settings;
-  const fonts = useFonts().data ?? [];
-  // The stacks every machine already has. A catalogue face is adopted into the
-  // app document exactly the way these are declared in it, so the picker need
-  // not know the difference between the two.
-  const downloadedFonts = useSettings((state) => state.downloadedFonts);
-  const catalog = useMemo(() => catalogFontOptions(downloadedFonts), [downloadedFonts]);
+  const fontOptions = useFontOptions();
   const appTheme = useResolvedTheme();
   const accent = useAccentHex();
   // The picker edits the surface of the appearance currently active — and
@@ -177,16 +167,7 @@ export function SettingsPanel({
           <>
             <Group label="字体">
               <Chips
-                // The stacks every machine already has first, then the catalogue
-                // fonts the reader installed, then whatever they imported. A custom
-                // entry carries no `stack` of its own: `resolveFont` derives the
-                // family from the key, which is what keeps the picker a plain list
-                // of names.
-                options={[
-                  ...panelOptions(FONT_STACKS, FONT_LABELS),
-                  ...catalog,
-                  ...fonts.map((font) => ({ key: customFontKey(font.id), label: font.name })),
-                ]}
+                options={fontOptions}
                 value={settings.fontFamily}
                 onChange={(key) => update({ fontFamily: key })}
               />

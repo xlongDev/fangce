@@ -182,6 +182,10 @@ pub fn run() -> tauri::Result<()> {
         .plugin(tauri_plugin_process::init())
         .invoke_handler(tauri::generate_handler![
             commands::system::system_info,
+            commands::system::system_open_data_dir,
+            commands::system::system_strip_chapters,
+            commands::system::system_stripped_books,
+            commands::system::system_rebuild_chapter,
             commands::system::secrets_status,
             commands::webview::webview_capture_region,
             commands::book::book_list,
@@ -769,6 +773,10 @@ mod specta_bindings {
                 commands::kindle::book_send_to_kindle,
                 commands::kindle::book_send_to_kindle_batch,
                 commands::system::system_info,
+                commands::system::system_open_data_dir,
+                commands::system::system_strip_chapters,
+                commands::system::system_stripped_books,
+                commands::system::system_rebuild_chapter,
                 commands::system::secrets_status,
                 commands::tag::tag_list,
                 commands::tag::tag_delete,

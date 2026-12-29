@@ -259,6 +259,12 @@ export interface FontOption {
   stack: string;
 }
 
+/** Picker wording for the two keys whose display name differs from the stack. */
+export const FONT_LABELS: Partial<Record<"book" | "system", string>> = {
+  book: "原书字体",
+  system: "系统默认",
+};
+
 export const FONT_STACKS: FontOption[] = [
   /**
    * 原书字体 — the default, and the odd one out: on a foliate book the

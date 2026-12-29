@@ -128,6 +128,8 @@ interface ReaderState {
   briefAutoEnabled: boolean;
   /** Body typeface, a key into `FONT_STACKS`. */
   fontFamily: string;
+  /** Sets the app-wide default font and clears per-book font overrides. */
+  applyFontToAllBooks: (fontFamily: string) => void;
   /** Index into `LINE_HEIGHTS`. */
   lineHeightIdx: number;
   /** Index into `PARA_GAPS`. */
@@ -697,6 +699,18 @@ export const useReaderSettings = create<ReaderState>()(
       setFontSize: (size) =>
         set({ fontSize: Math.min(Math.max(size, MIN_FONT_SIZE), MAX_FONT_SIZE) }),
       update: (patch) => set(patch),
+      applyFontToAllBooks: (fontFamily) =>
+        set((state) => ({
+          fontFamily,
+          // Drop only the font override: every other per-book typography choice
+          // stays, and every book now follows the shared default.
+          byBook: Object.fromEntries(
+            Object.entries(state.byBook).map(([id, own]) => {
+              const { fontFamily: _gone, ...rest } = own;
+              return [id, rest];
+            }),
+          ),
+        })),
       setActiveSurface: (surface) => set({ activeSurface: surface }),
       setBook: (bookId, patch) =>
         set((state) => ({

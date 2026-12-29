@@ -36,7 +36,20 @@ pub async fn search_query(
         let limit = limit.unwrap_or(DEFAULT_LIMIT).clamp(1, MAX_LIMIT);
         // The scan is the one query that can run for seconds. It uses the
         // reader connection so a page turn can still write while it runs.
-        library.with_read(|conn| search::query(conn, &needle, scope_ref, limit))
+        library.with_read(|conn| {
+            // A stripped shelf would otherwise silently answer "no hits" to a
+            // whole-library search. Scoped searches rebuild their stripped
+            // books in `index_missing` instead.
+            if scope_ref.is_none() {
+                let stripped = repository::chapter_storage(conn)?.2;
+                if stripped > 0 {
+                    return Err(crate::error::AppError::Message(format!(
+                        "有 {stripped} 本书的正文索引已精简，全书检索不可用；请先重建正文索引，或缩小搜索范围"
+                    )));
+                }
+            }
+            search::query(conn, &needle, scope_ref, limit)
+        })
     })
     .await
     .map_err(|err| crate::error::AppError::Message(format!("检索被中断：{err}")))?
@@ -48,7 +61,15 @@ pub async fn search_query(
 /// decode — the same cost the importer moved off the import path. Search is
 /// the right place for it: the user is asking the question, the shelf isn't.
 fn index_missing(library: &Library, book_ids: Option<&[String]>) -> AppResult<()> {
-    let mut pending = library.with(|conn| repository::books_needing_chapters(conn, None))?;
+    let mut pending = library.with(|conn| {
+        let mut ids = repository::books_needing_chapters(conn, None)?;
+        // Only scoped searches rebuild stripped books: doing it on a global
+        // query would turn one search into a whole-library re-extraction.
+        if book_ids.is_some() {
+            ids.extend(chapters::stripped_book_ids(conn)?);
+        }
+        Ok::<_, crate::error::AppError>(ids)
+    })?;
     if let Some(ids) = book_ids {
         pending.retain(|id| ids.contains(id));
     }

@@ -153,6 +153,9 @@ const EMPTY_STORAGE: StorageSummary = {
   topBooks: [],
   orphanCoversBytes: 0,
   orphanCoversCount: 0,
+  chapterBytes: 0,
+  ngramBytes: 0,
+  strippedBooks: 0,
 };
 
 const EMPTY_COVERS: CoverManagerData = {

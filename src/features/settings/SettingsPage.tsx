@@ -17,6 +17,8 @@ import {
   CaretRight,
   ClockCounterClockwise,
   CloudArrowUp,
+  Copy,
+  FolderOpen,
   Monitor,
   Moon,
   Sun,
@@ -31,7 +33,7 @@ import { open } from "@tauri-apps/plugin-dialog";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import { relaunch } from "@tauri-apps/plugin-process";
 
-import { GlassButton } from "@/components/glass/button";
+import { GlassButton, GlassIconButton } from "@/components/glass/button";
 import { GlassDialog } from "@/components/glass/overlay";
 import { GlassInput, GlassSwitch } from "@/components/glass/input";
 import appIcon from "../../../src-tauri/icons/128x128@2x.png";
@@ -46,6 +48,8 @@ import {
 import { resetAllSettings } from "@/stores/reset";
 import { showToast } from "@/stores/toasts";
 import { useSystemInfo } from "@/hooks/useSystemInfo";
+import { useFontOptions } from "@/hooks/useFontOptions";
+import { useReaderSettings } from "@/stores/reader";
 import { useSavePath } from "@/hooks/useSavePath";
 import { useSaveSyncConfig, useSyncConfig, useSyncNow, useTestSyncConfig } from "@/hooks/useSync";
 import { useDeleteDictionary, useDictionaries, useImportDictionary } from "@/hooks/useDictionaries";
@@ -796,6 +800,14 @@ function AppearanceSection({
   const reduce = useReducedMotion();
   const trackRef = useRef<HTMLDivElement>(null);
   const [cells, setCells] = useState<readonly { x: number; w: number }[]>([]);
+  const fontOptions = useFontOptions();
+  const defaultFont = useReaderSettings((s) => s.fontFamily);
+  const byBook = useReaderSettings((s) => s.byBook);
+  const applyFontToAllBooks = useReaderSettings((s) => s.applyFontToAllBooks);
+  const [applyFontOpen, setApplyFontOpen] = useState(false);
+  const overriddenBooks = Object.values(byBook).filter(
+    (own) => own.fontFamily !== undefined && own.fontFamily !== defaultFont,
+  ).length;
   const activeIndex = Math.max(
     0,
     THEMES.findIndex((option) => option.value === theme),
@@ -827,113 +839,178 @@ function AppearanceSection({
   }, []);
 
   return (
-    <SettingsGroup id="appearance" icon={Palette} title="外观">
-      <Row label="主题" hint="控制整个界面的明暗。">
-        <div
-          ref={trackRef}
-          className="glass relative inline-flex rounded-lg p-0.5"
-          role="radiogroup"
-          aria-label="主题"
-        >
-          {/* A CSS transform transition runs on the compositor while switching
+    <>
+      <SettingsGroup id="appearance" icon={Palette} title="外观">
+        <Row label="主题" hint="控制整个界面的明暗。">
+          <div
+            ref={trackRef}
+            className="glass relative inline-flex rounded-lg p-0.5"
+            role="radiogroup"
+            aria-label="主题"
+          >
+            {/* A CSS transform transition runs on the compositor while switching
               theme recalculates the whole document on the main thread. A JS
               spring would stall there and read as a hitch. */}
-          {cells.length > 0 && (
-            <span
-              aria-hidden="true"
-              className="glass-thumb pointer-events-none absolute top-0.5 bottom-0.5 left-0 rounded-md"
-              style={{
-                width: cells[activeIndex]!.w,
-                transform: `translateX(${cells[activeIndex]!.x}px)`,
-                transitionProperty: "transform",
-                transitionDuration: reduce ? "0ms" : "340ms",
-                transitionTimingFunction: reduce ? undefined : "var(--ease-spring)",
-                willChange: "transform",
-              }}
-            />
-          )}
-          {THEMES.map(({ value, label, icon: Icon }) => {
-            const active = theme === value;
-            return (
-              // Native radios keep arrow-key navigation and screen reader
-              // semantics; the input is hidden and the label carries the whole
-              // visual treatment.
-              <label
-                key={value}
-                className={cn(
-                  "focus-within:focus-ring relative inline-flex h-7 cursor-pointer items-center gap-1.5 rounded-md px-2.5 text-[13px] transition-colors",
-                  active ? "text-text-1" : "text-text-2 hover:text-text-1",
-                )}
-              >
-                <input
-                  type="radio"
-                  name="theme"
-                  value={value}
-                  checked={active}
-                  onChange={() => onThemeChange(value)}
-                  className="sr-only"
-                />
-                <Icon size={14} weight={active ? "fill" : "regular"} className="relative" />
-                <span className="relative">{label}</span>
-              </label>
-            );
-          })}
-        </div>
-      </Row>
-
-      <AccentRow accent={accent} onChange={onAccentChange} />
-
-      <Row label="书架封面大小" hint="调整网格视图中封面的大小；每行本数会随窗口宽度自动变化。">
-        <div className="glass relative inline-flex h-9 items-center rounded-lg p-0.5">
-          {(
-            [
-              { value: "compact", label: "紧凑" },
-              { value: "normal", label: "标准" },
-              { value: "comfortable", label: "舒适" },
-            ] as const
-          ).map((option) => {
-            const active = shelfDensity === option.value;
-            return (
-              <label
-                key={option.value}
-                className={cn(
-                  "focus-within:focus-ring relative inline-flex h-8 cursor-pointer items-center rounded-md px-3 text-[13px] transition-colors",
-                  active ? "text-text-1" : "text-text-2 hover:text-text-1",
-                )}
-              >
-                <input
-                  type="radio"
-                  name="shelfDensity"
-                  value={option.value}
-                  checked={active}
-                  onChange={() => onShelfDensityChange(option.value)}
-                  className="sr-only"
-                />
-                {active && (
-                  <motion.span
-                    layoutId="shelf-density-thumb"
-                    className="glass-thumb absolute inset-0 rounded-md"
-                    transition={reduce ? { duration: 0 } : SPRING.layout}
+            {cells.length > 0 && (
+              <span
+                aria-hidden="true"
+                className="glass-thumb pointer-events-none absolute top-0.5 bottom-0.5 left-0 rounded-md"
+                style={{
+                  width: cells[activeIndex]!.w,
+                  transform: `translateX(${cells[activeIndex]!.x}px)`,
+                  transitionProperty: "transform",
+                  transitionDuration: reduce ? "0ms" : "340ms",
+                  transitionTimingFunction: reduce ? undefined : "var(--ease-spring)",
+                  willChange: "transform",
+                }}
+              />
+            )}
+            {THEMES.map(({ value, label, icon: Icon }) => {
+              const active = theme === value;
+              return (
+                // Native radios keep arrow-key navigation and screen reader
+                // semantics; the input is hidden and the label carries the whole
+                // visual treatment.
+                <label
+                  key={value}
+                  className={cn(
+                    "focus-within:focus-ring relative inline-flex h-7 cursor-pointer items-center gap-1.5 rounded-md px-2.5 text-[13px] transition-colors",
+                    active ? "text-text-1" : "text-text-2 hover:text-text-1",
+                  )}
+                >
+                  <input
+                    type="radio"
+                    name="theme"
+                    value={value}
+                    checked={active}
+                    onChange={() => onThemeChange(value)}
+                    className="sr-only"
                   />
-                )}
-                <span className="relative">{option.label}</span>
-              </label>
-            );
-          })}
-        </div>
-      </Row>
+                  <Icon size={14} weight={active ? "fill" : "regular"} className="relative" />
+                  <span className="relative">{label}</span>
+                </label>
+              );
+            })}
+          </div>
+        </Row>
 
-      <Row
-        label="减少透明度"
-        hint="关闭毛玻璃模糊效果，改用接近不透明的背景，以便对透明度敏感的用户或在低端设备上获得更清晰的显示。"
+        <AccentRow accent={accent} onChange={onAccentChange} />
+
+        <Row label="默认阅读字体" hint="对没有单独设置字体的书生效；PDF / 漫画等固定版式不受影响。">
+          <div className="w-full">
+            <div className="flex flex-wrap gap-1.5 sm:justify-end">
+              {fontOptions.map((option) => {
+                const active = option.key === defaultFont;
+                return (
+                  <button
+                    key={option.key}
+                    type="button"
+                    aria-pressed={active}
+                    onClick={() => useReaderSettings.getState().update({ fontFamily: option.key })}
+                    className={cn(
+                      "focus-visible:focus-ring rounded-full px-2.5 py-1 text-[12px] transition-colors",
+                      active
+                        ? "border-accent text-accent border"
+                        : "border-hairline text-text-2 hover:text-text-1 border",
+                    )}
+                  >
+                    {option.label}
+                  </button>
+                );
+              })}
+            </div>
+            {overriddenBooks > 0 && (
+              <div className="mt-2 flex sm:justify-end">
+                <button
+                  type="button"
+                  onClick={() => setApplyFontOpen(true)}
+                  className="text-accent focus-visible:focus-ring rounded text-[11px] hover:underline"
+                >
+                  应用到所有书（{overriddenBooks} 本已单独设置字体） ›
+                </button>
+              </div>
+            )}
+          </div>
+        </Row>
+
+        <Row label="书架封面大小" hint="调整网格视图中封面的大小；每行本数会随窗口宽度自动变化。">
+          <div className="glass relative inline-flex h-9 items-center rounded-lg p-0.5">
+            {(
+              [
+                { value: "compact", label: "紧凑" },
+                { value: "normal", label: "标准" },
+                { value: "comfortable", label: "舒适" },
+              ] as const
+            ).map((option) => {
+              const active = shelfDensity === option.value;
+              return (
+                <label
+                  key={option.value}
+                  className={cn(
+                    "focus-within:focus-ring relative inline-flex h-8 cursor-pointer items-center rounded-md px-3 text-[13px] transition-colors",
+                    active ? "text-text-1" : "text-text-2 hover:text-text-1",
+                  )}
+                >
+                  <input
+                    type="radio"
+                    name="shelfDensity"
+                    value={option.value}
+                    checked={active}
+                    onChange={() => onShelfDensityChange(option.value)}
+                    className="sr-only"
+                  />
+                  {active && (
+                    <motion.span
+                      layoutId="shelf-density-thumb"
+                      className="glass-thumb absolute inset-0 rounded-md"
+                      transition={reduce ? { duration: 0 } : SPRING.layout}
+                    />
+                  )}
+                  <span className="relative">{option.label}</span>
+                </label>
+              );
+            })}
+          </div>
+        </Row>
+
+        <Row
+          label="减少透明度"
+          hint="关闭毛玻璃模糊效果，改用接近不透明的背景，以便对透明度敏感的用户或在低端设备上获得更清晰的显示。"
+        >
+          <GlassSwitch
+            checked={reducedTransparency}
+            onCheckedChange={onTransparencyChange}
+            ariaLabel="减少透明度"
+          />
+        </Row>
+      </SettingsGroup>
+
+      <GlassDialog
+        open={applyFontOpen}
+        onOpenChange={setApplyFontOpen}
+        title="把默认字体应用到所有书？"
+        description={`将清除 ${overriddenBooks} 本书单独设置的字体，统一使用「${
+          fontOptions.find((option) => option.key === defaultFont)?.label ?? "当前默认"
+        }」；字号、行距、页边距等其他单书设置不变。`}
+        widthClass="w-[min(92vw,440px)]"
       >
-        <GlassSwitch
-          checked={reducedTransparency}
-          onCheckedChange={onTransparencyChange}
-          ariaLabel="减少透明度"
-        />
-      </Row>
-    </SettingsGroup>
+        <div className="flex justify-end gap-2 pt-4">
+          <GlassButton variant="subtle" onClick={() => setApplyFontOpen(false)}>
+            取消
+          </GlassButton>
+          <GlassButton
+            variant="primary"
+            onClick={() => {
+              applyFontToAllBooks(defaultFont);
+              setApplyFontOpen(false);
+              showToast("success", `已统一 ${overriddenBooks} 本书的字体`);
+            }}
+          >
+            应用
+          </GlassButton>
+        </div>
+      </GlassDialog>
+    </>
   );
 }
 
@@ -1700,12 +1777,22 @@ function AboutSection() {
   const { state, checkForUpdate, installAndRestart } = useUpdater();
   const status = updateStatus(state);
   const installing = state.status === "available" || state.status === "downloading";
+  const dataDir = data?.dataDir ?? (isLoading ? "读取中" : "未知");
+
+  const copyDataDir = async () => {
+    if (!data) return;
+    try {
+      await navigator.clipboard.writeText(data.dataDir);
+      showToast("success", "已复制数据目录路径");
+    } catch {
+      showToast("error", "复制失败，请手动选中路径");
+    }
+  };
 
   const facts: [string, string][] = [
     ["版本", data?.appVersion ?? (isLoading ? "读取中" : "未知")],
     ["平台", data ? `${data.os} ${data.arch}` : "读取中"],
     ["渲染引擎", data?.webview ?? "未知"],
-    ["数据目录", data?.dataDir ?? "读取中"],
   ];
 
   return (
@@ -1737,6 +1824,41 @@ function AboutSection() {
           </span>
         </Row>
       ))}
+
+      {/* The data path is longer than the 22rem right column of `Row`, so it
+          gets its own full-width line instead of an ellipsis nobody can read. */}
+      <div className="px-5 py-3.5">
+        <div className="flex items-center justify-between gap-3">
+          <p className="text-text-1 text-[13.5px] font-medium">数据目录</p>
+          {isDesktopRuntime && data && (
+            <div className="flex items-center gap-1.5">
+              <GlassIconButton
+                size="sm"
+                label="复制数据目录路径"
+                onClick={() => void copyDataDir()}
+              >
+                <Copy size={13} />
+              </GlassIconButton>
+              <GlassButton
+                size="sm"
+                leading={<FolderOpen size={13} />}
+                onClick={() =>
+                  void ipc
+                    .systemOpenDataDir()
+                    .catch((err: unknown) =>
+                      showToast("error", err instanceof Error ? err.message : String(err)),
+                    )
+                }
+              >
+                打开目录
+              </GlassButton>
+            </div>
+          )}
+        </div>
+        <p className="text-text-2 mt-2 font-mono text-[12px] leading-relaxed break-all">
+          {dataDir}
+        </p>
+      </div>
 
       <Row label="GitHub" hint="源码、更新日志与问题反馈">
         <button

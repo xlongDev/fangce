@@ -407,6 +407,24 @@ pub struct StorageSummary {
     /// as a hint on the 补充封面 slice; not part of `covers_bytes` or `total`.
     pub orphan_covers_bytes: i64,
     pub orphan_covers_count: i64,
+    /// Compressed chapter bodies in `library.sqlite3`.
+    pub chapter_bytes: i64,
+    /// Per-chapter 3-gram Bloom filters in `library.sqlite3`.
+    pub ngram_bytes: i64,
+    /// Books whose chapter bodies were cleared by `chapters::strip`.
+    pub stripped_books: i64,
+}
+
+/// What inside `library.sqlite3` actually takes room: derived chapter bodies,
+/// their n-gram filters, and how many books are currently stripped.
+pub fn chapter_storage(conn: &Connection) -> AppResult<(i64, i64, i64)> {
+    Ok(conn.query_row(
+        "SELECT COALESCE(SUM(length(content)), 0), COALESCE(SUM(length(ngram)), 0), \
+                (SELECT COUNT(DISTINCT book_id) FROM chapters WHERE chars > 0 AND content = '') \
+           FROM chapters",
+        [],
+        |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+    )?)
 }
 
 /// The SQLite half of the storage report: per-format sums and the biggest

@@ -1335,6 +1335,28 @@ export const commands = {
   systemInfo: (options?: InvokeOptions) =>
     __TAURI_INVOKE<SystemInfo_Serialize>("system_info", undefined, options),
   /**
+   *  `system.openDataDir` — reveals the data directory in the file manager.
+   *
+   *  Opens from the backend's own `layout`, so the front end never hands a path
+   *  back to the app it just read from it.
+   */
+  systemOpenDataDir: (options?: InvokeOptions) =>
+    __TAURI_INVOKE<null>("system_open_data_dir", undefined, options),
+  /**
+   *  `system.stripChapters` — drops derived chapter bodies and n-gram filters.
+   *
+   *  Chapter rows (idx, title, chars) stay, so the TOC, progress and highlights
+   *  are untouched. `VACUUM` reclaims the space from `library.sqlite3`.
+   */
+  systemStripChapters: (options?: InvokeOptions) =>
+    __TAURI_INVOKE<number>("system_strip_chapters", undefined, options),
+  /**  `system.strippedBooks` — ids whose chapter bodies need rebuilding. */
+  systemStrippedBooks: (options?: InvokeOptions) =>
+    __TAURI_INVOKE<string[]>("system_stripped_books", undefined, options),
+  /**  `system.rebuildChapter` — re-extracts one stripped book from its source. */
+  systemRebuildChapter: (bookId: string, options?: InvokeOptions) =>
+    __TAURI_INVOKE<null>("system_rebuild_chapter", { bookId }, options),
+  /**
    *  `system.secretsStatus` — asked before the reader types a key into a field
    *  that could not be saved, rather than after.
    *
@@ -4678,6 +4700,12 @@ export type StorageSummary = {
    */
   orphanCoversBytes: number;
   orphanCoversCount: number;
+  /**  Compressed chapter bodies in `library.sqlite3`. */
+  chapterBytes: number;
+  /**  Per-chapter 3-gram Bloom filters in `library.sqlite3`. */
+  ngramBytes: number;
+  /**  Books whose chapter bodies were cleared by `chapters::strip`. */
+  strippedBooks: number;
 };
 
 /**  One row of the "biggest books" list. */

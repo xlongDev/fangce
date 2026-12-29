@@ -361,3 +361,19 @@ describe("shipped defaults", () => {
     expect(DEFAULT_READER_SETTINGS.briefAutoEnabled).toBe(false);
   });
 });
+
+describe("applyFontToAllBooks", () => {
+  it("sets the global default and clears only per-book font overrides", () => {
+    const store = useReaderSettings.getState();
+    const before = store.byBook;
+    store.setBook("a", { fontFamily: "song", fontSize: 22 });
+    store.setBook("b", { fontFamily: "kai", indent: false });
+    store.applyFontToAllBooks("hei");
+
+    const after = useReaderSettings.getState();
+    expect(after.fontFamily).toBe("hei");
+    expect(after.byBook.a).toEqual({ fontSize: 22 });
+    expect(after.byBook.b).toEqual({ indent: false });
+    useReaderSettings.setState({ byBook: before, fontFamily: DEFAULT_READER_SETTINGS.fontFamily });
+  });
+});

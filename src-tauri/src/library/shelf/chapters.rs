@@ -216,7 +216,13 @@ pub fn total_chars(conn: &Connection, book_id: &str) -> AppResult<i64> {
 /// decode in front of "正在打开…" on a freshly imported PDF, which is the
 /// import delay again, moved one click later rather than removed.
 pub fn backfill(library: &Library, book_id: &str) -> AppResult<()> {
-    if !library.with(|conn| repository::chapters_pending(conn, book_id))? {
+    // A stripped book has its chapter rows (idx/title/chars) but no bodies; the
+    // same re-extraction pays that debt on the first word consumer that touches
+    // it, without a bulk rebuild of the whole shelf.
+    let owed = library.with(|conn| {
+        Ok(repository::chapters_pending(conn, book_id)? || stripped(conn, book_id)?)
+    })?;
+    if !owed {
         return Ok(());
     }
 
@@ -352,6 +358,48 @@ pub fn reindex(library: &Library, book_id: &str) -> AppResult<Vec<ChapterMeta>> 
         Ok(())
     })?;
     library.with(|conn| list(conn, book_id))
+}
+
+/// Whether a book's chapter bodies were cleared by [`strip`].
+///
+/// `chars > 0` separates a stripped row from a legitimately empty chapter.
+pub fn stripped(conn: &Connection, book_id: &str) -> AppResult<bool> {
+    Ok(conn.query_row(
+        "SELECT EXISTS (SELECT 1 FROM chapters WHERE book_id = ?1 AND chars > 0 AND content = '')",
+        params![book_id],
+        |row| row.get(0),
+    )?)
+}
+
+/// Ids of every book whose chapter bodies were cleared, in stable order.
+pub fn stripped_book_ids(conn: &Connection) -> AppResult<Vec<String>> {
+    let mut stmt = conn.prepare(
+        "SELECT DISTINCT book_id FROM chapters WHERE chars > 0 AND content = '' ORDER BY book_id",
+    )?;
+    let rows = stmt.query_map([], |row| row.get(0))?;
+    Ok(rows.collect::<rusqlite::Result<Vec<String>>>()?)
+}
+
+/// Clears every chapter body and n-gram filter, keeping chapter metadata.
+///
+/// Returns the number of chapter rows cleared. `VACUUM` runs after the commit:
+/// SQLite cannot vacuum inside a transaction, and an interrupted vacuum leaves
+/// space unreclaimed rather than a half-written database.
+pub fn strip(library: &Library) -> AppResult<usize> {
+    let changed = library.with_tx(|tx| {
+        Ok(tx.execute(
+            "UPDATE chapters SET content = '', ngram = NULL \
+             WHERE length(content) > 0 OR ngram IS NOT NULL",
+            [],
+        )?)
+    })?;
+    library.with(|conn| Ok(conn.execute_batch("VACUUM")?))?;
+    Ok(changed)
+}
+
+/// Re-extracts one book's chapter bodies from its source file, undoing [`strip`].
+pub fn rebuild(library: &Library, book_id: &str) -> AppResult<()> {
+    backfill(library, book_id)
 }
 
 /// The same as [`ensure`], but pays off a deferred book's text first so the
@@ -742,5 +790,50 @@ mod tests {
         let meta = list(&conn, "b").expect("list");
         // Chapter 0 content is "一\n二" = 3 chars.
         assert_eq!(meta[0].chars, 3);
+    }
+
+    #[test]
+    fn strip_keeps_chapter_metadata_and_rebuild_restores_the_body() {
+        let dir = fixture::temp_dir("chapter-strip");
+        let source = dir.join("book.txt");
+        std::fs::write(&source, "第一章\n正文一\n\n第二章\n正文二").expect("write");
+        let raw = document::read_chapters(&source, BookFormat::Text).expect("chapters");
+        let library = Library::open(&dir).expect("open");
+        library
+            .with_tx(|tx| {
+                tx.execute(
+                    "INSERT INTO books (id, title, sort_title, format, content_hash, file_path, \
+                 file_size, added_at, updated_at) VALUES ('b', 'T', 't', 'txt', 'h', ?1, 1, 1, 1)",
+                    params![source.to_string_lossy().to_string()],
+                )?;
+                insert(tx, "b", &raw)
+            })
+            .expect("seed library");
+        let meta = library.with(|c| list(c, "b")).expect("meta");
+
+        let before = library.with(repository::chapter_storage).expect("storage");
+        assert!(before.0 > 0 && before.1 > 0);
+
+        assert!(strip(&library).expect("strip") > 0);
+        let after = library.with(repository::chapter_storage).expect("storage");
+        assert_eq!((after.0, after.1, after.2), (0, 0, 1));
+        assert_eq!(library.with(stripped_book_ids).expect("ids"), ["b"]);
+        assert_eq!(library.with(|c| list(c, "b")).expect("meta"), meta, "目录与字数必须保留");
+
+        // A word consumer rebuilds that one book transparently.
+        let body = content_ready(&library, "b", 0).expect("body").expect("some");
+        assert_eq!(body.paragraphs, raw[0].paragraphs);
+        let restored = library.with(repository::chapter_storage).expect("storage");
+        assert_eq!(restored.2, 0);
+        assert!(restored.0 > 0 && restored.1 > 0);
+
+        // And the explicit per-book path does the same.
+        strip(&library).expect("strip again");
+        rebuild(&library, "b").expect("rebuild");
+        assert!(!library.with(|c| stripped(c, "b")).expect("flag"));
+        assert_eq!(
+            content_ready(&library, "b", 1).expect("body").expect("some").paragraphs,
+            raw[1].paragraphs
+        );
     }
 }

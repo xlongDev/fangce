@@ -161,6 +161,8 @@ pub async fn book_storage(state: State<'_, AppState>) -> AppResult<StorageSummar
         let cover_paths = library.with(crate::library::repository::downloaded_cover_paths)?;
         let books_bytes = directory_bytes(&layout.books_dir);
         let covers_bytes = downloaded_cover_bytes(&layout.covers_dir, &cover_paths);
+        let (chapter_bytes, ngram_bytes, stripped_books) =
+            library.with(repository::chapter_storage)?;
         let database_bytes = std::fs::metadata(layout.data_dir.join(crate::db::DB_FILE))
             .map(|meta| meta.len() as i64)
             .unwrap_or(0);
@@ -180,6 +182,9 @@ pub async fn book_storage(state: State<'_, AppState>) -> AppResult<StorageSummar
             top_books,
             orphan_covers_bytes,
             orphan_covers_count,
+            chapter_bytes,
+            ngram_bytes,
+            stripped_books,
         })
     })
     .await

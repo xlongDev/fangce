@@ -3,8 +3,10 @@
 use std::time::Instant;
 
 use serde::Serialize;
-use tauri::{State, webview_version};
+use tauri::{AppHandle, State, webview_version};
+use tauri_plugin_opener::OpenerExt;
 
+use crate::error::{AppError, AppResult};
 use crate::state::AppState;
 
 /// Runtime description of the running application.
@@ -47,6 +49,51 @@ pub fn system_info(state: State<'_, AppState>) -> SystemInfo {
         data_dir: state.layout.data_dir.to_string_lossy().to_string(),
         uptime_ms: to_millis(state.started_at),
     }
+}
+
+/// `system.openDataDir` — reveals the data directory in the file manager.
+///
+/// Opens from the backend's own `layout`, so the front end never hands a path
+/// back to the app it just read from it.
+#[tauri::command]
+#[specta::specta]
+pub fn system_open_data_dir(app: AppHandle, state: State<'_, AppState>) -> AppResult<()> {
+    let dir = state.layout.data_dir.to_string_lossy().into_owned();
+    app.opener()
+        .open_path(dir, None::<&str>)
+        .map_err(|err| AppError::Message(format!("打不开数据目录：{err}")))
+}
+
+/// `system.stripChapters` — drops derived chapter bodies and n-gram filters.
+///
+/// Chapter rows (idx, title, chars) stay, so the TOC, progress and highlights
+/// are untouched. `VACUUM` reclaims the space from `library.sqlite3`.
+#[tauri::command]
+#[specta::specta]
+pub async fn system_strip_chapters(state: State<'_, AppState>) -> AppResult<usize> {
+    let library = state.library.clone();
+    tauri::async_runtime::spawn_blocking(move || crate::library::chapters::strip(&library))
+        .await
+        .map_err(|err| AppError::Message(format!("精简数据库被中断：{err}")))?
+}
+
+/// `system.strippedBooks` — ids whose chapter bodies need rebuilding.
+#[tauri::command]
+#[specta::specta]
+pub fn system_stripped_books(state: State<'_, AppState>) -> AppResult<Vec<String>> {
+    state.library.with(crate::library::chapters::stripped_book_ids)
+}
+
+/// `system.rebuildChapter` — re-extracts one stripped book from its source.
+#[tauri::command]
+#[specta::specta]
+pub async fn system_rebuild_chapter(state: State<'_, AppState>, book_id: String) -> AppResult<()> {
+    let library = state.library.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        crate::library::chapters::rebuild(&library, &book_id)
+    })
+    .await
+    .map_err(|err| AppError::Message(format!("重建正文索引被中断：{err}")))?
 }
 
 /// `system.secretsStatus` — asked before the reader types a key into a field
