@@ -265,10 +265,13 @@ pub fn restore_books(library: &Library, ids: &[String]) -> AppResult<()> {
 ///
 /// The row is authoritative: once it is gone the book is gone even if unlinking
 /// a file fails, because leaving an orphan row would resurrect it on next boot.
-/// Only reachable from the bin — the shelf's own delete goes to the trash.
-pub fn purge_book(library: &Library, id: &str) -> AppResult<()> {
+///
+/// `delete_sources` opts into unlinking an in-place book's own file outside the
+/// library directory. It is off by default: purging a shelf row must never
+/// reach into the reader's folders unless they explicitly asked for it.
+pub fn purge_book(library: &Library, id: &str, delete_sources: bool) -> AppResult<()> {
     let files = library.with(|conn| repository::purge(conn, id))?;
-    let book = if files.external { None } else { files.book };
+    let book = if files.external && !delete_sources { None } else { files.book };
     for path in [book, files.cover].into_iter().flatten() {
         unlink_one(&path);
     }
@@ -282,11 +285,12 @@ pub fn purge_book(library: &Library, id: &str) -> AppResult<()> {
 pub fn purge_books(
     library: &Library,
     ids: &[String],
+    delete_sources: bool,
     on_progress: &mut dyn FnMut(usize, usize, &str),
 ) -> AppResult<()> {
     library.with(|conn| repository::ensure_existing(conn, ids))?;
     let files = library.with_tx(|tx| repository::purge_many(tx, ids, on_progress))?;
-    unlink_all(files);
+    unlink_all(files, delete_sources);
     Ok(())
 }
 
@@ -294,10 +298,11 @@ pub fn purge_books(
 ///
 /// One transaction for the rows and one unlink pass for the files, so an
 /// interrupted empty leaves neither a row whose file is gone nor a file whose
-/// row is.
+/// row is. External originals are never unlinked here — there is no checkbox
+/// on the empty-trash path to have asked for it.
 pub fn empty_trash(library: &Library) -> AppResult<Vec<String>> {
     let (ids, files) = library.with_tx(repository::empty_trash)?;
-    unlink_all(files);
+    unlink_all(files, false);
     Ok(ids)
 }
 
@@ -310,11 +315,11 @@ pub fn empty_trash(library: &Library) -> AppResult<Vec<String>> {
 /// seconds of wall clock spent watching a counter that has finished counting.
 /// Below a handful of files the threads cost more than they save, so small
 /// batches stay on the calling thread.
-fn unlink_all(sets: Vec<repository::DeletedFiles>) {
+fn unlink_all(sets: Vec<repository::DeletedFiles>, delete_sources: bool) {
     let paths: Vec<PathBuf> = sets
         .into_iter()
         .flat_map(|set| {
-            let book = if set.external { None } else { set.book };
+            let book = if set.external && !delete_sources { None } else { set.book };
             [book, set.cover].into_iter().flatten()
         })
         .collect();
@@ -576,7 +581,7 @@ mod tests {
         shelf.add("b1");
         delete_book(&shelf.library, "b1").expect("trash");
 
-        purge_book(&shelf.library, "b1").expect("purge");
+        purge_book(&shelf.library, "b1", false).expect("purge");
 
         assert!(shelf.files_gone("b1"));
         assert_eq!(shelf.rows_left(), 0);
@@ -593,7 +598,7 @@ mod tests {
         }
         delete_books(&shelf.library, &ids, &mut |_, _, _| {}).expect("trash batch");
 
-        purge_books(&shelf.library, &ids, &mut |_, _, _| {}).expect("purge batch");
+        purge_books(&shelf.library, &ids, false, &mut |_, _, _| {}).expect("purge batch");
 
         for id in &ids {
             assert!(shelf.files_gone(id), "{id} 的文件必须被删掉");

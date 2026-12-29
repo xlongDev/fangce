@@ -375,6 +375,18 @@ fn import_book(
         // be a lie. Restoring keeps the highlights and the position that made
         // the trash worth having.
         library.with(|conn| repository::restore(conn, &id))?;
+        // An in-place row can be restored after its original file was deleted.
+        // The bytes being imported are the same, so adopt the new path instead
+        // of putting a broken link back on the shelf.
+        if in_place {
+            let status = library.with(|conn| repository::source_status(conn, &id))?;
+            if status.external && !status.exists {
+                let canonical = path.canonicalize()?;
+                library.with(|conn| {
+                    repository::relink_source(conn, &id, &canonical.to_string_lossy())
+                })?;
+            }
+        }
         if format == BookFormat::Pdf {
             // The same deferral as the fresh-import path below, for the same
             // reason: re-extracting here would put the 974 ms back on the
@@ -722,7 +734,7 @@ mod tests {
             "原地读不该在书库目录留下副本"
         );
 
-        crate::library::purge_book(&harness.library, &id).expect("purge");
+        crate::library::purge_book(&harness.library, &id, false).expect("purge");
         assert!(original.exists(), "彻底删除不能删读者自己的文件");
 
         // The bin takes the other unlink path (`unlink_all`); it must obey the
@@ -743,6 +755,36 @@ mod tests {
         crate::library::delete_book(&harness.library, &second_id).expect("trash");
         crate::library::empty_trash(&harness.library).expect("empty");
         assert!(second.exists(), "清空回收站不能删读者自己的文件");
+    }
+
+    #[test]
+    fn opting_into_delete_sources_unlinks_the_external_original() {
+        let harness = Harness::new("import-delete-sources");
+        let single = epub(&harness.dir, "single.epub", "三体");
+        let batch = epub(&harness.dir, "batch.epub", "基地");
+        let outcomes = import_files_opts(
+            &harness.library,
+            &harness.layout,
+            &[single.clone(), batch.clone()],
+            None,
+            true,
+            &|_, _, _| {},
+        );
+        let ids: Vec<String> = outcomes
+            .iter()
+            .map(|o| match o {
+                ImportOutcome::Imported { id, .. } => id.clone(),
+                other => panic!("期望原地导入成功，实际 {other:?}"),
+            })
+            .collect();
+
+        crate::library::purge_book(&harness.library, &ids[0], true).expect("purge one");
+        assert!(!single.exists(), "勾选后单本彻底删除要删原文件");
+        crate::library::delete_book(&harness.library, &ids[1]).expect("trash");
+        crate::library::purge_books(&harness.library, &[ids[1].clone()], true, &mut |_, _, _| {})
+            .expect("purge batch");
+        assert!(!batch.exists(), "勾选后批量彻底删除要删原文件");
+        assert_eq!(harness.shelve().len(), 0);
     }
 
     #[test]
@@ -1317,7 +1359,7 @@ mod tests {
         assert!(book.as_deref().map(Path::exists).unwrap_or(false), "回收站里的书文件必须还在");
         assert!(cover.as_deref().map(Path::exists).unwrap_or(false), "封面也必须还在");
 
-        crate::library::purge_book(&harness.library, &id).expect("purge");
+        crate::library::purge_book(&harness.library, &id, false).expect("purge");
 
         assert!(!book.as_deref().map(Path::exists).unwrap_or(false), "彻底删除才动文件");
         assert!(!cover.as_deref().map(Path::exists).unwrap_or(false), "封面也一样");
@@ -1342,6 +1384,41 @@ mod tests {
         let back = harness.shelve();
         assert_eq!(back.len(), 1, "重复导入不该多出一行");
         assert_eq!(back[0].id, id, "回来的是原来那一本，不是新的一本");
+    }
+
+    #[test]
+    fn re_importing_after_deleting_an_in_place_original_relinks_the_row() {
+        let harness = Harness::new("import-relink-restore");
+        let first = epub(&harness.dir, "a.epub", "三体");
+        let second = epub(&harness.dir, "b.epub", "三体");
+        let outcomes = import_files_opts(
+            &harness.library,
+            &harness.layout,
+            std::slice::from_ref(&first),
+            None,
+            true,
+            &|_, _, _| {},
+        );
+        let id = match &outcomes[0] {
+            ImportOutcome::Imported { id, .. } => id.clone(),
+            other => panic!("期望原地导入成功，实际 {other:?}"),
+        };
+        crate::library::delete_book(&harness.library, &id).expect("trash");
+        fs::remove_file(&first).expect("删掉原文件");
+
+        let outcomes = import_files_opts(
+            &harness.library,
+            &harness.layout,
+            std::slice::from_ref(&second),
+            None,
+            true,
+            &|_, _, _| {},
+        );
+
+        assert!(matches!(&outcomes[0], ImportOutcome::Duplicate { .. }), "{:?}", outcomes[0]);
+        let (stored, _) = crate::library::book_files(&harness.library, &id).expect("files");
+        assert_eq!(stored.as_deref(), Some(fs::canonicalize(&second).unwrap().as_path()));
+        assert!(harness.shelve()[0].source_exists, "恢复的书不该是断链");
     }
 
     #[test]

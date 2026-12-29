@@ -140,6 +140,8 @@ export function ShelfBatchBar({
   const barRef = useRef<HTMLDivElement>(null);
   const [density, setDensity] = useState<BatchDensity>("full");
   const densityRef = useRef<BatchDensity>("full");
+  /** Opt-in on the irreversible confirm: unlink in-place originals too. */
+  const [deleteSources, setDeleteSources] = useState(false);
   const [audiobookIds, setAudiobookIds] = useState<AudiobookBatchTarget[] | null>(null);
   const [guideConfirm, setGuideConfirm] = useState(false);
   const [copyConfirm, setCopyConfirm] = useState(false);
@@ -710,7 +712,10 @@ export function ShelfBatchBar({
       <GlassDialog
         open={selection.deleteOpen}
         onOpenChange={(next) => {
-          if (!next) selection.closeDelete();
+          if (!next) {
+            setDeleteSources(false);
+            selection.closeDelete();
+          }
         }}
         title={
           trashed
@@ -728,14 +733,46 @@ export function ShelfBatchBar({
         }
         widthClass="w-[min(92vw,420px)]"
       >
-        <div className="flex justify-end gap-2">
-          <GlassButton variant="subtle" onClick={selection.closeDelete} disabled={busy.delete}>
+        {trashed && selection.selectedBooks.some((book) => book.external) && (
+          <label className="flex cursor-pointer items-start gap-2 text-left">
+            <input
+              type="checkbox"
+              checked={deleteSources}
+              onChange={(event) => setDeleteSources(event.target.checked)}
+              disabled={busy.delete}
+              className="glass-checkbox mt-0.5 h-4 w-4 rounded"
+            />
+            <span className="text-text-2 text-xs leading-relaxed">
+              同时删除原地读的原文件
+              <span className="text-text-3 block">
+                默认保留磁盘上的原文件；勾选后一并永久删除，不可撤销。
+              </span>
+            </span>
+          </label>
+        )}
+        {!trashed && selection.selectedBooks.some((book) => book.external) && (
+          <p className="text-text-3 text-xs leading-relaxed">
+            原地读的书会保留原文件；要一并删除原文件，请在回收站「彻底删除」时勾选。
+          </p>
+        )}
+        <div className="flex justify-end gap-2 pt-3">
+          <GlassButton
+            variant="subtle"
+            onClick={() => {
+              setDeleteSources(false);
+              selection.closeDelete();
+            }}
+            disabled={busy.delete}
+          >
             取消
           </GlassButton>
           <GlassButton
             variant="ghost"
             className="text-danger"
-            onClick={selection.confirmDelete}
+            onClick={() => {
+              selection.confirmDelete(deleteSources);
+              setDeleteSources(false);
+            }}
             disabled={busy.delete}
           >
             {trashed ? "彻底删除" : "删除"}

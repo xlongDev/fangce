@@ -787,37 +787,69 @@ interface DeleteDialogProps {
   book: BookSummary | null;
   busy?: boolean;
   onCancel: () => void;
-  onConfirm: (book: BookSummary) => void;
+  onConfirm: (book: BookSummary, deleteSources: boolean) => void;
 }
 
 /** Confirmation for taking a book off the shelf.
  *
  *  Says 「移到回收站」 and means it: the file, the highlights and the position all
  *  survive, so the dialog no longer has to threaten the reader to be honest.
- *  The irreversible copy lives on the bin's own confirm, where it is true.
+ *  An in-place book can opt into deleting its own file — that branch skips the
+ *  bin entirely, because a restored book with a deleted original is a lie.
  */
 export function DeleteBookDialog({ book, busy, onCancel, onConfirm }: DeleteDialogProps) {
+  const [deleteSources, setDeleteSources] = useState(false);
+  const external = book?.external ?? false;
+  const close = () => {
+    setDeleteSources(false);
+    onCancel();
+  };
   return (
     <GlassDialog
       open={book !== null}
       onOpenChange={(open) => {
-        if (!open) onCancel();
+        if (!open) close();
       }}
-      title="删除这本书？"
-      description={`《${book?.title ?? ""}》会移到回收站，笔记和阅读进度都还在，可以随时恢复。`}
+      title={deleteSources ? "彻底删除这本书？" : "删除这本书？"}
+      description={
+        deleteSources
+          ? `《${book?.title ?? ""}》和磁盘上的原文件会一并永久删除，无法撤销。`
+          : `《${book?.title ?? ""}》会移到回收站，笔记和阅读进度都还在，可以随时恢复。${
+              external ? "原文件会保留。" : ""
+            }`
+      }
       widthClass="w-[min(92vw,420px)]"
     >
-      <div className="flex justify-end gap-2">
-        <GlassButton variant="subtle" onClick={onCancel} disabled={busy}>
+      {external && (
+        <label className="flex cursor-pointer items-start gap-2 text-left">
+          <input
+            type="checkbox"
+            checked={deleteSources}
+            onChange={(event) => setDeleteSources(event.target.checked)}
+            disabled={busy}
+            className="glass-checkbox mt-0.5 h-4 w-4 rounded"
+          />
+          <span className="text-text-2 text-xs leading-relaxed">
+            同时删除原文件
+            <span className="text-text-3 block">勾选后直接彻底删除，不进回收站，不可撤销。</span>
+          </span>
+        </label>
+      )}
+      <div className="flex justify-end gap-2 pt-3">
+        <GlassButton variant="subtle" onClick={close} disabled={busy}>
           取消
         </GlassButton>
         <GlassButton
           variant="ghost"
           className="text-danger"
-          onClick={() => book && onConfirm(book)}
+          onClick={() => {
+            if (!book) return;
+            onConfirm(book, deleteSources);
+            setDeleteSources(false);
+          }}
           disabled={busy || !book}
         >
-          删除
+          {deleteSources ? "彻底删除" : "删除"}
         </GlassButton>
       </div>
     </GlassDialog>

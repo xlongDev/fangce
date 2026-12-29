@@ -23,7 +23,7 @@ vi.mock("@/hooks/useLandingBox", () => ({
   useLandingBox: () => {},
 }));
 
-import { BookCard } from "@/features/library/BookCard";
+import { BookCard, DeleteBookDialog } from "@/features/library/BookCard";
 
 const baseBook: BookSummary = {
   id: "test-1",
@@ -427,5 +427,36 @@ describe("BookCard — broken in-place link", () => {
     const { container } = renderCard({ external: false, sourceExists: false });
     expect(container.querySelector("[data-missing-source]")).toBeNull();
     expect(screen.queryByRole("button", { name: "重新定位原文件" })).toBeNull();
+  });
+});
+
+describe("DeleteBookDialog — 原地读的原文件选项", () => {
+  it("offers the source checkbox only for in-place books", async () => {
+    const user = userEvent.setup();
+    const onConfirm = vi.fn();
+    const { rerender } = render(
+      <DeleteBookDialog
+        book={{ ...baseBook, external: false }}
+        onCancel={vi.fn()}
+        onConfirm={onConfirm}
+      />,
+    );
+    expect(screen.queryByRole("checkbox", { name: /同时删除原文件/ })).toBeNull();
+    await user.click(screen.getByRole("button", { name: "删除" }));
+    expect(onConfirm).toHaveBeenCalledWith(expect.objectContaining({ id: "test-1" }), false);
+
+    rerender(
+      <DeleteBookDialog
+        book={{ ...baseBook, external: true }}
+        onCancel={vi.fn()}
+        onConfirm={onConfirm}
+      />,
+    );
+    await user.click(screen.getByRole("checkbox", { name: /同时删除原文件/ }));
+    await user.click(screen.getByRole("button", { name: "彻底删除" }));
+    expect(onConfirm).toHaveBeenLastCalledWith(
+      expect.objectContaining({ id: "test-1", external: true }),
+      true,
+    );
   });
 });

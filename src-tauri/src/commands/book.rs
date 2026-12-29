@@ -1177,10 +1177,17 @@ pub fn book_restore(state: State<'_, AppState>, ids: Vec<String>) -> AppResult<(
 
 /// `book.purge` — deletes one book and its files, for good.
 ///
-/// Only reachable from the bin. `book.delete` is the reversible half.
+/// Reachable from the shelf's delete dialog when `delete_sources` is checked
+/// (an in-place book being removed for good), and from the bin. `book.delete`
+/// is the reversible half.
 #[tauri::command]
 #[specta::specta]
-pub async fn book_purge(app: AppHandle, state: State<'_, AppState>, id: String) -> AppResult<()> {
+pub async fn book_purge(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    id: String,
+    delete_sources: bool,
+) -> AppResult<()> {
     let library = state.library.clone();
     let data_dir = state.layout.data_dir.clone();
     let covers_dir = state.layout.covers_dir.clone();
@@ -1193,7 +1200,7 @@ pub async fn book_purge(app: AppHandle, state: State<'_, AppState>, id: String) 
         library.with(|conn| {
             ops::record(conn, ops::Source::Ui, "purge", std::slice::from_ref(&id), "彻底删除")
         })?;
-        library::purge_book(&library, &id)?;
+        library::purge_book(&library, &id, delete_sources)?;
         // The picture kept for a single undo has nothing left to be restored
         // to.
         crate::library::forget_backups(&covers_dir, &id);
@@ -1212,6 +1219,7 @@ pub async fn book_purge_many(
     app: AppHandle,
     state: State<'_, AppState>,
     ids: Vec<String>,
+    delete_sources: bool,
 ) -> AppResult<()> {
     let library = state.library.clone();
     let data_dir = state.layout.data_dir.clone();
@@ -1221,7 +1229,7 @@ pub async fn book_purge_many(
     tauri::async_runtime::spawn_blocking(move || {
         library::backup::snapshot_before_delete(&library, &data_dir, &snapshot_progress)?;
         library.with(|conn| ops::record(conn, ops::Source::Ui, "purge", &ids, "彻底删除"))?;
-        library::purge_books(&library, &ids, &mut |done, total, path| {
+        library::purge_books(&library, &ids, delete_sources, &mut |done, total, path| {
             let _ = app.emit(
                 DELETE_PROGRESS_EVENT,
                 DeleteProgress { done, total, path: path.to_string() },

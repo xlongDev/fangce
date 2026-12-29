@@ -7,8 +7,8 @@ interface ShelfSelectionOptions {
   list: BookSummary[];
   /** Favourite flag for a batch of ids. */
   onFavorite: (ids: string[], favorite: boolean) => void;
-  /** Delete a batch of ids. */
-  onDelete: (ids: string[]) => void;
+  /** Delete a batch of ids. `deleteSources` opts into unlinking in-place originals. */
+  onDelete: (ids: string[], deleteSources: boolean) => void;
   /** Open the label sheet for a batch. */
   onRequestTags: (books: BookSummary[]) => void;
   /** Take a batch back out of the bin. Only the bin passes this. */
@@ -125,8 +125,8 @@ export function useShelfSelection({
     deleteOpen,
     openDelete: () => setDeleteOpen(true),
     closeDelete: () => setDeleteOpen(false),
-    confirmDelete: () => {
-      onDelete([...selected]);
+    confirmDelete: (deleteSources = false) => {
+      onDelete([...selected], deleteSources);
       setSelected(new Set());
       setDeleteOpen(false);
     },

@@ -440,11 +440,13 @@ export function useRestoreBooks() {
   });
 }
 
-/** Deletes one book and its files for good — only offered from the bin. */
+/** Deletes one book and its files for good — only offered from the bin, or from
+ *  the shelf when an in-place book is being removed with `deleteSources`. */
 export function usePurgeBook() {
   const invalidate = useInvalidateShelf();
   return useMutation({
-    mutationFn: (id: string) => ipc.bookPurge(id),
+    mutationFn: ({ id, deleteSources }: { id: string; deleteSources: boolean }) =>
+      ipc.bookPurge(id, deleteSources),
     onSettled: () => settleDelete(invalidate),
   });
 }
@@ -452,7 +454,8 @@ export function usePurgeBook() {
 export function usePurgeBooks() {
   const invalidate = useInvalidateShelf();
   return useMutation({
-    mutationFn: (ids: string[]) => ipc.bookPurgeMany(ids),
+    mutationFn: ({ ids, deleteSources }: { ids: string[]; deleteSources: boolean }) =>
+      ipc.bookPurgeMany(ids, deleteSources),
     onSettled: () => settleDelete(invalidate),
   });
 }

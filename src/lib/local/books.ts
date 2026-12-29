@@ -508,15 +508,16 @@ export async function bookRestore(ids: string[]): Promise<void> {
   }
 }
 
-/** Deletes one book and its files for good — only offered from the bin. */
-export async function bookPurge(id: string): Promise<void> {
+/** Deletes one book and its files for good — only offered from the bin.
+ *  `deleteSources` is a desktop-only notion: the browser has no external files. */
+export async function bookPurge(id: string, _deleteSources: boolean): Promise<void> {
   const context = await loadDeleteContext([id]);
   await deleteOneBook(id, context);
 }
 
 /** Same contract as [`bookDeleteMany`] used to have: one read of the library,
  *  then each book's rows gone in a transaction per store. */
-export async function bookPurgeMany(ids: string[]): Promise<void> {
+export async function bookPurgeMany(ids: string[], _deleteSources: boolean): Promise<void> {
   if (ids.length === 0) return;
   const context = await loadDeleteContext(ids);
   await Promise.all(ids.map((id) => deleteOneBook(id, context)));

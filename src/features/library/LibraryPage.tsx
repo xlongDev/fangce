@@ -67,6 +67,7 @@ import {
   useImportShelfSync,
   useLibraryStats,
   usePdfCovers,
+  usePurgeBook,
   usePurgeBooks,
   useRestoreBooks,
   useSetFavorite,
@@ -364,6 +365,7 @@ export function LibraryPage({
   const setFavorites = useSetFavorites();
   const deleteBooks = useDeleteBooks();
   const restoreBooks = useRestoreBooks();
+  const purgeBook = usePurgeBook();
   const purgeBooks = usePurgeBooks();
   const emptyTrash = useEmptyTrash();
   const updateBook = useUpdateBook();
@@ -458,9 +460,9 @@ export function LibraryPage({
     onFavorite: (ids, favorite) => setFavorites.mutate({ ids, favorite }),
     // The bar's danger button means two different things, and the shelf knows
     // which: on a shelf it moves books to the bin, in the bin it removes them.
-    onDelete: (ids) => {
+    onDelete: (ids, deleteSources) => {
       if (trashed) {
-        purgeBooks.mutate(ids);
+        purgeBooks.mutate({ ids, deleteSources });
         return;
       }
       deleteBooks.mutate(ids, {
@@ -538,19 +540,22 @@ export function LibraryPage({
    * original untouched, and take its receipt out of the import summary.
    * A skipped book has no marks of its own, so there is nothing to lose. */
   const skipEdition = (pair: Edition) => {
-    purgeBooks.mutate([pair.to.id], {
-      onSuccess: () => {
-        setEdition(null);
-        setEditionError(null);
-        setLastOutcomes(
-          (current) =>
-            current?.filter(
-              (outcome) => outcome.kind !== "imported" || outcome.id !== pair.to.id,
-            ) ?? null,
-        );
-        showToast("success", "已跳过，新导入的那本已移除");
+    purgeBooks.mutate(
+      { ids: [pair.to.id], deleteSources: false },
+      {
+        onSuccess: () => {
+          setEdition(null);
+          setEditionError(null);
+          setLastOutcomes(
+            (current) =>
+              current?.filter(
+                (outcome) => outcome.kind !== "imported" || outcome.id !== pair.to.id,
+              ) ?? null,
+          );
+          showToast("success", "已跳过，新导入的那本已移除");
+        },
       },
-    });
+    );
   };
 
   const runMigration = (pair: Edition) => {
@@ -1071,12 +1076,17 @@ export function LibraryPage({
 
       <DeleteBookDialog
         book={deleteTarget}
-        busy={deleteBook.isPending}
+        busy={deleteBook.isPending || purgeBook.isPending}
         onCancel={() => setDeleteTarget(null)}
-        onConfirm={(book) =>
-          deleteBook.mutate(book.id, {
-            onSuccess: () => setDeleteTarget(null),
-          })
+        onConfirm={(book, deleteSources) =>
+          deleteSources
+            ? purgeBook.mutate(
+                { id: book.id, deleteSources },
+                { onSuccess: () => setDeleteTarget(null) },
+              )
+            : deleteBook.mutate(book.id, {
+                onSuccess: () => setDeleteTarget(null),
+              })
         }
       />
 

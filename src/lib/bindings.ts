@@ -688,16 +688,18 @@ export const commands = {
   /**
    *  `book.purge` — deletes one book and its files, for good.
    *
-   *  Only reachable from the bin. `book.delete` is the reversible half.
+   *  Reachable from the shelf's delete dialog when `delete_sources` is checked
+   *  (an in-place book being removed for good), and from the bin. `book.delete`
+   *  is the reversible half.
    */
-  bookPurge: (id: string, options?: InvokeOptions) =>
-    __TAURI_INVOKE<null>("book_purge", { id }, options),
+  bookPurge: (id: string, deleteSources: boolean, options?: InvokeOptions) =>
+    __TAURI_INVOKE<null>("book_purge", { id, deleteSources }, options),
   /**
    *  `book.purgeMany` — the bin's batch bar. Same contract as
    *  [`book_delete_many`], including the progress event.
    */
-  bookPurgeMany: (ids: string[], options?: InvokeOptions) =>
-    __TAURI_INVOKE<null>("book_purge_many", { ids }, options),
+  bookPurgeMany: (ids: string[], deleteSources: boolean, options?: InvokeOptions) =>
+    __TAURI_INVOKE<null>("book_purge_many", { ids, deleteSources }, options),
   /**  `book.emptyTrash` — everything in the bin, gone. Returns how many books went. */
   bookEmptyTrash: (options?: InvokeOptions) =>
     __TAURI_INVOKE<number>("book_empty_trash", undefined, options),
