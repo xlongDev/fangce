@@ -13,6 +13,11 @@
     Roboto, "Helvetica Neue", Arial, "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei",
     sans-serif;
   --font-mono: ui-monospace, "SF Mono", "JetBrains Mono", Menlo, Consolas, monospace;
+  /* 素封（占位封面）的书名用衬线：Latin 走平台衬线，中文落到系统宋体。
+     不内置字体，和阅读字体一样只读系统。 */
+  --font-serif:
+    ui-serif, Georgia, "Songti SC", "STSong", "Noto Serif CJK SC", "Source Han Serif SC", "SimSun",
+    serif;
 
   --radius-xs: 10px;
   --radius-sm: 14px;
@@ -155,6 +160,18 @@ html[data-theme-switching] *::after {
      a warm pass instead. */
   --card-sheen: rgba(255, 255, 255, 0.12);
 
+  /* 素封：没有封面图的书的占位封面，按 book.id 哈希取一个低饱和底色。
+     深色是暗布面、浅色是纸面；彩度有意压得比真封面低，占位不该和真封面
+     抢眼。--cover-ink 在六种底色上都 ≈ 10:1 以上。 */
+  --cover-tone-0: #24303f;
+  --cover-tone-1: #26382f;
+  --cover-tone-2: #3e2e28;
+  --cover-tone-3: #342c40;
+  --cover-tone-4: #3a3529;
+  --cover-tone-5: #29343a;
+  --cover-ink: rgba(255, 250, 240, 0.88);
+  --cover-spine: rgba(255, 255, 255, 0.16);
+
   /* 霞 — the spectrum that means "a model is working". Six stops, fixed on
      purpose: the accent is the app's own voice and the reader may repaint it,
      but this ramp has to read the same in every install because it is a
@@ -287,6 +304,16 @@ html[data-theme-switching] *::after {
   /* Pure white on the near-white card measured invisible; a faint warm pass
      is the same light cue and actually reads on paper. */
   --card-sheen: rgba(255, 248, 232, 0.6);
+
+  /* 素封的纸面版：六种低饱和纸色，深色墨字。 */
+  --cover-tone-0: #dde4ec;
+  --cover-tone-1: #dde6dc;
+  --cover-tone-2: #ecdcd1;
+  --cover-tone-3: #e6dce9;
+  --cover-tone-4: #ece4d1;
+  --cover-tone-5: #dce1e5;
+  --cover-ink: rgba(24, 26, 32, 0.84);
+  --cover-spine: rgba(16, 20, 28, 0.16);
 
   /* 霞 on paper is not the same light dimmed. Emission needs a dark backdrop
      to bleed into; on a near-white pane a real glow turns to grey haze. So the

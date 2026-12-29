@@ -1,7 +1,6 @@
 import { useEffect, useRef, useState, type MouseEvent } from "react";
 import { AnimatePresence, motion, useAnimationControls } from "motion/react";
 import {
-  BookOpen,
   Check,
   Crosshair,
   DownloadSimple,
@@ -18,6 +17,7 @@ import { GlassDialog } from "@/components/glass/overlay";
 import { GlassButton, GlassIconButton } from "@/components/glass/button";
 import { MarqueeText } from "@/components/common/MarqueeText";
 import { authorLine, authorNames, formatFileSize } from "@/features/library/format";
+import { GeneratedCover } from "@/features/library/GeneratedCover";
 import { cn } from "@/lib/cn";
 import { isDesktopRuntime } from "@/lib/ipc";
 import { EASE_LAND, SPRING, useMotion } from "@/lib/motion";
@@ -378,9 +378,7 @@ export function BookCard({
               draggable={false}
             />
           ) : (
-            <span className="bg-surface-1 text-text-3 flex h-full w-full items-center justify-center">
-              <BookOpen size={28} weight="duotone" />
-            </span>
+            <GeneratedCover id={book.id} title={book.title} />
           )}
           {/* Light sweeping the gloss: one pass per hover, no pointer tracking,
               so a 200-book shelf stays cheap. The sweep waits for the cover

@@ -1,6 +1,8 @@
 import { useRef } from "react";
 import { motion } from "motion/react";
-import { BookOpen, CaretRight, Sun } from "@phosphor-icons/react";
+import { CaretRight, Sun } from "@phosphor-icons/react";
+
+import { GeneratedCover } from "@/features/library/GeneratedCover";
 
 import { cn } from "@/lib/cn";
 import { useLandingBox } from "@/hooks/useLandingBox";
@@ -101,9 +103,7 @@ export function ContinueReadingCard({
             draggable={false}
           />
         ) : (
-          <span className="bg-surface-1 text-text-3 flex h-full w-full items-center justify-center">
-            <BookOpen size={18} weight="duotone" />
-          </span>
+          <GeneratedCover id={book.id} title={book.title} />
         )}
       </span>
       <span className="relative z-10 min-w-0 flex-1">
