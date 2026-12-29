@@ -42,6 +42,10 @@ pub async fn metadata_search(
     state: State<'_, AppState>,
     id: String,
     source: String,
+    // 表单里当前的书名与作者（例如 AI 识别出的干净书名）；`None` 用库里存的那份。
+    // 读者在表单里改了字再点查豆瓣，查的应该是他眼前这行字，不是库里的旧值。
+    title: Option<String>,
+    authors: Option<Vec<String>>,
 ) -> AppResult<Vec<Candidate>> {
     let builtin = metadata::by_key(&source);
     // A custom source's key is its row id. Resolve it before any network call,
@@ -63,7 +67,12 @@ pub async fn metadata_search(
         .ok_or_else(|| AppError::NotFound(id.clone()))?;
 
     let client = metadata::client();
-    let lookup = Lookup::new(&book.title, &book.authors, book.isbn.is_none());
+    let override_title = title.as_deref().map(str::trim).filter(|text| !text.is_empty());
+    let (query_title, query_authors) = match override_title {
+        Some(text) => (text.to_string(), authors.unwrap_or_default()),
+        None => (book.title.clone(), book.authors.clone()),
+    };
+    let lookup = Lookup::new(&query_title, &query_authors, book.isbn.is_none());
     if let Some(provider) = &custom {
         return metadata::search(&client, provider, &lookup, SEARCH_DEPTH).await;
     }

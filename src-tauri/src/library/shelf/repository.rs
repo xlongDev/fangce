@@ -224,6 +224,17 @@ pub struct BookQuery {
     /// 无标签 leaves each chip showing what is actually left under it.
     #[serde(default)]
     pub untagged: bool,
+    /// Only books with no author at all. Same narrowing shape as `untagged`:
+    /// the 资料 chips in the filter panel are missing-field questions, not a
+    /// value to pick from, so they ride along with every count.
+    #[serde(default)]
+    pub no_authors: bool,
+    /// Only books whose description is empty.
+    #[serde(default)]
+    pub no_description: bool,
+    /// Only books whose publisher is empty.
+    #[serde(default)]
+    pub no_publisher: bool,
     /// Reads the bin instead of the shelf.
     ///
     /// One flag on the one query type, rather than a second `trash.list`
@@ -291,6 +302,11 @@ pub struct LibraryFacets {
     /// How many books the panel would leave if 无标签 were picked. Counted with
     /// that one narrowing cleared, like every other chip in the panel.
     pub untagged_count: i64,
+    /// The same count for the 资料 chips: books with no author / no description
+    /// / no publisher, each counted with its own narrowing cleared.
+    pub no_authors_count: i64,
+    pub no_description_count: i64,
+    pub no_publisher_count: i64,
 }
 
 /// Aggregate counts shown above the shelf.
@@ -528,6 +544,15 @@ fn conditions(query: &BookQuery, skip: Option<Dimension>) -> (Vec<String>, Vec<V
         conditions
             .push("NOT EXISTS (SELECT 1 FROM book_tags bt WHERE bt.book_id = b.id)".to_string());
     }
+    if query.no_authors {
+        conditions.push(NO_AUTHORS_SQL.to_string());
+    }
+    if query.no_description {
+        conditions.push(NO_DESCRIPTION_SQL.to_string());
+    }
+    if query.no_publisher {
+        conditions.push(NO_PUBLISHER_SQL.to_string());
+    }
     if let Some(needle) = normalized_search(&query.search) {
         conditions.push(
             "(b.title LIKE ? ESCAPE '\\' OR b.sort_title LIKE ? ESCAPE '\\' OR EXISTS (\
@@ -576,6 +601,12 @@ fn conditions(query: &BookQuery, skip: Option<Dimension>) -> (Vec<String>, Vec<V
 
     (conditions, binds)
 }
+
+/// The three missing-field predicates behind the 资料 chips. Shared by
+/// [`conditions`] and the facet counts so a chip selects exactly what it counts.
+const NO_AUTHORS_SQL: &str = "NOT EXISTS (SELECT 1 FROM book_authors ba WHERE ba.book_id = b.id)";
+const NO_DESCRIPTION_SQL: &str = "(b.description IS NULL OR trim(b.description) = '')";
+const NO_PUBLISHER_SQL: &str = "(b.publisher IS NULL OR trim(b.publisher) = '')";
 
 /// `WHERE a AND b`, or nothing at all when there is no condition.
 fn where_clause(conditions: &[String]) -> String {
@@ -714,7 +745,19 @@ pub fn facets(conn: &Connection, query: &BookQuery) -> AppResult<LibraryFacets> 
         status: status_counts(conn, query)?,
         covers: cover_counts(conn, query)?,
         sources: source_counts(conn, query)?,
-        untagged_count: untagged_count(conn, query)?,
+        untagged_count: narrowing_count(
+            conn,
+            query,
+            "NOT EXISTS (SELECT 1 FROM book_tags bt WHERE bt.book_id = b.id)",
+            |q| q.untagged = false,
+        )?,
+        no_authors_count: narrowing_count(conn, query, NO_AUTHORS_SQL, |q| q.no_authors = false)?,
+        no_description_count: narrowing_count(conn, query, NO_DESCRIPTION_SQL, |q| {
+            q.no_description = false;
+        })?,
+        no_publisher_count: narrowing_count(conn, query, NO_PUBLISHER_SQL, |q| {
+            q.no_publisher = false;
+        })?,
     })
 }
 
@@ -807,14 +850,20 @@ fn source_counts(conn: &Connection, query: &BookQuery) -> AppResult<Vec<Facet>> 
     ])
 }
 
-/// Count of untagged books under the *other* filters — the number beside the
-/// 无标签 chip. The one narrowing is cleared first, so a chip already on does
-/// not report its own result as if it were the whole shelf; see [`facets`].
-fn untagged_count(conn: &Connection, query: &BookQuery) -> AppResult<i64> {
+/// Count of books matching one narrowing under the *other* filters — the
+/// number beside a chip in the 标记状态 / 资料 sections. The narrowing itself is
+/// cleared first, so a chip already on does not report its own result as if it
+/// were the whole shelf; see [`facets`].
+fn narrowing_count(
+    conn: &Connection,
+    query: &BookQuery,
+    predicate: &str,
+    clear: impl FnOnce(&mut BookQuery),
+) -> AppResult<i64> {
     let mut cleared = query.clone();
-    cleared.untagged = false;
+    clear(&mut cleared);
     let (mut conditions, binds) = conditions(&cleared, None);
-    conditions.push("NOT EXISTS (SELECT 1 FROM book_tags bt WHERE bt.book_id = b.id)".to_string());
+    conditions.push(predicate.to_string());
     let sql = format!("SELECT COUNT(*) FROM {} b {}", relation(query), where_clause(&conditions));
     Ok(conn.query_row(&sql, rusqlite::params_from_iter(binds.iter()), |row| row.get(0))?)
 }
@@ -1369,6 +1418,27 @@ pub struct BookMetadataPatch {
     pub rating_source: Option<String>,
     pub douban_url: Option<String>,
     pub authors: Vec<String>,
+}
+
+impl BookMetadataPatch {
+    /// Carries every field of `book` over unchanged, so a caller that edits one
+    /// field does not have to spell out the other eleven.
+    pub fn carry(book: &BookSummary) -> Self {
+        Self {
+            title: book.title.clone(),
+            subtitle: book.subtitle.clone(),
+            description: book.description.clone(),
+            language: book.language.clone(),
+            publisher: book.publisher.clone(),
+            isbn: book.isbn.clone(),
+            published_year: book.published_year,
+            rating: book.rating,
+            rating_count: book.rating_count,
+            rating_source: book.rating_source.clone(),
+            douban_url: book.douban_url.clone(),
+            authors: book.authors.clone(),
+        }
+    }
 }
 
 /// An empty or whitespace-only field is stored as "no value" rather than as an
@@ -1967,6 +2037,43 @@ mod tests {
             1,
             "其余维度的计数也跟着收窄，点下去不会落空"
         );
+    }
+
+    #[test]
+    fn missing_field_narrowings_count_with_their_own_filter_cleared() {
+        let conn = seed();
+        add(&conn, "b1", "有作者有简介", &["刘慈欣"], "h1");
+        add(&conn, "b2", "无作者", &[], "h2");
+        conn.execute(
+            "UPDATE books SET description = '简介', publisher = '出版社' WHERE id = 'b1'",
+            [],
+        )
+        .expect("fill");
+        // Whitespace is as empty as NULL: a field the sheet cleared reads blank.
+        conn.execute("UPDATE books SET description = '   ' WHERE id = 'b2'", []).expect("blank");
+
+        let no_authors = BookQuery { no_authors: true, ..Default::default() };
+        let books = list(&conn, &no_authors).expect("list");
+        assert_eq!(books.len(), 1);
+        assert_eq!(books[0].id, "b2");
+        let counts = facets(&conn, &no_authors).expect("facets");
+        assert_eq!(counts.no_authors_count, 1, "自身筛选打开时仍是可作选择的数");
+        assert_eq!(counts.no_description_count, 1, "另一维只算剩下的");
+        assert_eq!(counts.no_publisher_count, 1);
+
+        let no_description = BookQuery { no_description: true, ..Default::default() };
+        let books = list(&conn, &no_description).expect("list");
+        assert_eq!(books.len(), 1);
+        assert_eq!(books[0].id, "b2");
+
+        let no_publisher = BookQuery { no_publisher: true, ..Default::default() };
+        let books = list(&conn, &no_publisher).expect("list");
+        assert_eq!(books.len(), 1);
+        assert_eq!(books[0].id, "b2");
+
+        // Two 资料 chips combine with AND: b2 lacks both.
+        let both = BookQuery { no_authors: true, no_description: true, ..Default::default() };
+        assert_eq!(list(&conn, &both).expect("list").len(), 1);
     }
 
     #[test]

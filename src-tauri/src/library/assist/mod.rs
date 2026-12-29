@@ -3,6 +3,7 @@
 
 pub mod brief;
 pub mod character_bio;
+pub mod cleanup;
 pub mod conversation;
 pub mod glossary;
 pub mod graph;

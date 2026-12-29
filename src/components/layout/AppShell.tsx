@@ -39,6 +39,7 @@ import { BackupRunPill } from "@/features/settings/BackupRunPill";
 import { GuideBatchPill } from "@/features/library/GuideBatchPill";
 import { FillRunPill } from "@/features/library/FillRunPill";
 import { TagRunPill } from "@/features/library/TagRunPill";
+import { CleanupRunPill } from "@/features/library/CleanupRunPill";
 import { KindleSendPill } from "@/features/library/KindleSendPill";
 import { LibraryMigrationPill } from "@/features/library/LibraryMigrationPill";
 import { LibraryMigrationDialog } from "@/features/library/LibraryMigrationDialog";
@@ -61,6 +62,11 @@ const FillRunSheet = lazy(() =>
 const TagReviewSheet = lazy(() =>
   import("@/features/library/AiTagDialog").then((module) => ({
     default: module.TagReviewSheet,
+  })),
+);
+const AiCleanupSheet = lazy(() =>
+  import("@/features/library/AiCleanupDialog").then((module) => ({
+    default: module.AiCleanupDialog,
   })),
 );
 const AudiobookBatchSheet = lazy(() =>
@@ -604,6 +610,8 @@ export function AppShell() {
         <FillRunPill />
         {/* 批量打标签照旧：关闭对话框不打断任务，进度和停止留在这里。 */}
         <TagRunPill />
+        {/* AI 整理书籍信息同理：关窗后继续跑，进度和「审阅」入口跟着 shell。 */}
+        <CleanupRunPill />
         {/* 批量发 Kindle：确认即关对话框，进度和终态跟着 shell 跨页面。 */}
         <KindleSendPill />
         {/* 复制进书库 / 转为原地读：前台进度对话框与后台胶囊都挂在 shell。 */}
@@ -619,6 +627,7 @@ export function AppShell() {
         <Suspense fallback={null}>
           <FillRunSheet />
           <TagReviewSheet />
+          <AiCleanupSheet />
           <AudiobookBatchSheet />
           {lockedPaths && (
             <PackPasswordDialog

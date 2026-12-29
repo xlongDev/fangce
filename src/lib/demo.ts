@@ -486,6 +486,9 @@ export const demoFacets: LibraryFacets = (() => {
       { value: "copied", count: demoBooks.filter((book) => !book.external).length },
     ],
     untaggedCount: demoBooks.filter((book) => book.tags.length === 0).length,
+    noAuthorsCount: demoBooks.filter((book) => book.authors.length === 0).length,
+    noDescriptionCount: demoBooks.filter((book) => (book.description ?? "").trim() === "").length,
+    noPublisherCount: demoBooks.filter((book) => (book.publisher ?? "").trim() === "").length,
   };
 })();
 

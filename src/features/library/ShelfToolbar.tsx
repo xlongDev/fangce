@@ -20,9 +20,11 @@ import { sortOptions } from "@/features/library/format";
 import { useRunPillMotion } from "@/features/library/runPillSlots";
 import { groupOptions, type ShelfGroup } from "@/features/library/group";
 import { ShelfFilterMenu } from "@/features/library/ShelfFilterMenu";
+import { PlaceholderAuthorsDialog } from "@/features/library/PlaceholderAuthorsDialog";
 import type { ShelfFilters } from "@/features/library/shelfQuery";
 import { DURATION, SPRING } from "@/lib/motion";
 import { cn } from "@/lib/cn";
+import { isDesktopRuntime } from "@/lib/ipc";
 import type { useLibraryStats } from "@/hooks/useLibrary";
 import type { LibraryFacets, LibrarySort } from "@/types/ipc";
 
@@ -76,6 +78,8 @@ export function ShelfToolbar({
 }) {
   const reduce = useReducedMotion();
   const { fold } = useRunPillMotion();
+  /** 清理占位作者的确认框；开着的时候筛选面板可以关掉，所以状态挂在这里。 */
+  const [cleanOpen, setCleanOpen] = useState(false);
 
   // The flex row decides its own height (one line or two, as the count wraps).
   // The outer shell animates to that measured height so the shelf below climbs
@@ -282,7 +286,12 @@ export function ShelfToolbar({
         {/* Narrowing. Beside 分组 because the two answer the same kind of
           question — which books am I looking at — and apart from 排序, which
           only decides the order they come in. */}
-        <ShelfFilterMenu filters={filters} onChange={onFilters} facets={facets} />
+        <ShelfFilterMenu
+          filters={filters}
+          onChange={onFilters}
+          facets={facets}
+          onCleanAuthors={isDesktopRuntime ? () => setCleanOpen(true) : undefined}
+        />
 
         {/* Shelf layout: grid tiles (cover-on-top) or single-column rows.
           Same `layoutId` highlight as the sidebar's theme pill: one
@@ -454,6 +463,7 @@ export function ShelfToolbar({
           </div>
         )}
       </div>
+      <PlaceholderAuthorsDialog open={cleanOpen} onClose={() => setCleanOpen(false)} />
     </motion.div>
   );
 }

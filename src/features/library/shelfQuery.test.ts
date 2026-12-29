@@ -86,6 +86,9 @@ describe("shelf filters", () => {
     expect(query.hasCover).toBeUndefined();
     expect(query.external).toBeUndefined();
     expect(query.untagged).toBeUndefined();
+    expect(query.noAuthors).toBeUndefined();
+    expect(query.noDescription).toBeUndefined();
+    expect(query.noPublisher).toBeUndefined();
   });
 
   it("forwards a narrowed panel", () => {
@@ -97,6 +100,9 @@ describe("shelf filters", () => {
       hasCover: false,
       external: true,
       untagged: true,
+      noAuthors: true,
+      noDescription: false,
+      noPublisher: true,
     };
     expect(buildBookQuery("all", "recentlyAdded", "", null, filters)).toMatchObject({
       formats: ["epub"],
@@ -106,6 +112,9 @@ describe("shelf filters", () => {
       hasCover: false,
       external: true,
       untagged: true,
+      noAuthors: true,
+      noDescription: undefined,
+      noPublisher: true,
     });
   });
 

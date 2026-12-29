@@ -29,6 +29,11 @@ export interface ShelfFilters {
   external: boolean | null;
   /** Only books with no label at all. */
   untagged: boolean;
+  /** 资料 chips: missing fields only. They combine with AND — picking both
+   *  缺作者 and 缺简介 asks for books missing both. */
+  noAuthors: boolean;
+  noDescription: boolean;
+  noPublisher: boolean;
 }
 
 export const NO_FILTERS: ShelfFilters = {
@@ -39,6 +44,9 @@ export const NO_FILTERS: ShelfFilters = {
   hasCover: null,
   external: null,
   untagged: false,
+  noAuthors: false,
+  noDescription: false,
+  noPublisher: false,
 };
 
 /** How many dimensions are in use — the number on the button. */
@@ -50,7 +58,10 @@ export function activeFilterCount(filters: ShelfFilters): number {
     (filters.status !== "any" ? 1 : 0) +
     (filters.hasCover !== null ? 1 : 0) +
     (filters.external !== null ? 1 : 0) +
-    (filters.untagged ? 1 : 0)
+    (filters.untagged ? 1 : 0) +
+    (filters.noAuthors ? 1 : 0) +
+    (filters.noDescription ? 1 : 0) +
+    (filters.noPublisher ? 1 : 0)
   );
 }
 
@@ -79,6 +90,9 @@ export function shelfScopeLabel(
   const needle = search.trim();
   if (needle) parts.push(`搜索「${needle}」`);
   if (filters.untagged) parts.push("无标签");
+  if (filters.noAuthors) parts.push("缺作者");
+  if (filters.noDescription) parts.push("缺简介");
+  if (filters.noPublisher) parts.push("缺出版社");
   if (filters.formats.length > 0) parts.push(`格式 ${filters.formats.join(" / ")}`);
   if (filters.languages.length > 0) parts.push(`语言 ${filters.languages.join(" / ")}`);
   if (filters.publishers.length > 0) parts.push(`出版社 ${filters.publishers.join(" / ")}`);
@@ -149,6 +163,9 @@ export function buildBookQuery(
     external: filters.external ?? undefined,
     // Absent when off, so an untouched panel still sends the old request.
     untagged: filters.untagged || undefined,
+    noAuthors: filters.noAuthors || undefined,
+    noDescription: filters.noDescription || undefined,
+    noPublisher: filters.noPublisher || undefined,
     trash: trash ? true : undefined,
   };
 }

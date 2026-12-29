@@ -14,6 +14,7 @@ const ORDER = [
   "guide",
   "fill",
   "tag",
+  "aiCleanup",
   "audiobook",
   "kindle",
   "migration",

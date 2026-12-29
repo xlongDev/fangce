@@ -57,8 +57,15 @@ export function useDeleteMetadataSource() {
  * and comparing them is the reason there are two buttons.
  */
 export function useMetadataSearch() {
-  return useMutation<Candidate[], Error, { id: string; source: Source }>({
-    mutationFn: ({ id, source }) => ipc.metadataSearch(id, source),
+  return useMutation<
+    Candidate[],
+    Error,
+    { id: string; source: Source; title?: string | null; authors?: string[] | null }
+  >({
+    // `title`/`authors` 是表单里当前的字（例如 AI 识别出的干净书名）；不传就按
+    // 库里存的查。读者改了书名再点查豆瓣，查的应该是他眼前这行字。
+    mutationFn: ({ id, source, title, authors }) =>
+      ipc.metadataSearch(id, source, title ?? null, authors ?? null),
   });
 }
 

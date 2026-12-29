@@ -1,5 +1,11 @@
 import { useState, type ReactNode } from "react";
-import { ArrowSquareOut, ImageSquare, MagnifyingGlass, UploadSimple } from "@phosphor-icons/react";
+import {
+  ArrowSquareOut,
+  ImageSquare,
+  MagnifyingGlass,
+  Sparkle,
+  UploadSimple,
+} from "@phosphor-icons/react";
 import { open as openDialog } from "@tauri-apps/plugin-dialog";
 import { openUrl } from "@tauri-apps/plugin-opener";
 
@@ -9,6 +15,7 @@ import { GlassDialog } from "@/components/glass/overlay";
 import { CoverThumb } from "@/features/library/CoverThumb";
 import { formatFileSize } from "@/features/library/format";
 import { useBookInfo } from "@/hooks/useLibrary";
+import { useCleanupOne } from "@/hooks/useCleanup";
 import {
   type Source,
   useLocalCoverPreview,
@@ -175,6 +182,8 @@ function BookMetaForm({ book, busy, onCancel, onSave }: BookMetaFormProps) {
   /** Candidates from the last 查找, or `null` when the reader has not asked. */
   const [candidates, setCandidates] = useState<Candidate[] | null>(null);
   const search = useMetadataSearch();
+  /** 单本 AI 识别：把脏书名拆成干净书名、副标题、作者，只填表单不写库。 */
+  const cleanupOne = useCleanupOne();
   const customSources = useMetadataSources();
   // Reader-defined sources join the sheet after the built-ins. Their button
   // says whose catalogue it is, and the host under it tells the reader where
@@ -264,6 +273,11 @@ function BookMetaForm({ book, busy, onCancel, onSave }: BookMetaFormProps) {
     patch.authors.join("\u0000") !== book.authors.join("\u0000");
 
   const valid = patch.title.length > 0;
+  /** 表单里的书名/作者与库里不同（例如刚用 AI 识别过）：查目录按表单里这行字查。 */
+  const lookupTitle = title.trim();
+  const lookupUsesForm =
+    lookupTitle !== book.title ||
+    splitAuthors(authors).join("\u0000") !== book.authors.join("\u0000");
 
   return (
     <form
@@ -306,7 +320,17 @@ function BookMetaForm({ book, busy, onCancel, onSave }: BookMetaFormProps) {
                   variant="subtle"
                   disabled={search.isPending}
                   onClick={() =>
-                    search.mutate({ id: book.id, source: source.key }, { onSuccess: setCandidates })
+                    search.mutate(
+                      {
+                        id: book.id,
+                        source: source.key,
+                        // 表单里当前的书名与作者（例如 AI 识别后的干净书名）；
+                        // 书名空着就让后端用库里那份。
+                        title: lookupTitle || null,
+                        authors: splitAuthors(authors),
+                      },
+                      { onSuccess: setCandidates },
+                    )
                   }
                 >
                   {search.isPending && search.variables?.source === source.key
@@ -323,6 +347,32 @@ function BookMetaForm({ book, busy, onCancel, onSave }: BookMetaFormProps) {
                   {candidates.length > 0 && " · 作者表可能含译者，按需删减"}
                 </span>
               )}
+              {/* AI 只拆书名/副标题/作者，不填出版社、简介这类目录事实——
+                  那些由上面两个目录来源给。结果只进表单，保存才落盘。 */}
+              <GlassButton
+                type="button"
+                size="sm"
+                variant="subtle"
+                live={cleanupOne.isPending}
+                disabled={search.isPending || cleanupOne.isPending}
+                title="从书名里拆出干净书名、副标题与作者（只填表单，保存前可改）"
+                onClick={() =>
+                  cleanupOne.mutate(book.id, {
+                    onSuccess: (suggestion) => {
+                      if (suggestion.cleanTitle) setTitle(suggestion.cleanTitle);
+                      if (suggestion.subtitle) setSubtitle(suggestion.subtitle);
+                      if (suggestion.authors.length > 0) {
+                        setAuthors(suggestion.authors.join(", "));
+                      }
+                      // 书名变了，旧候选是按旧字查的，别再摆着。
+                      setCandidates(null);
+                    },
+                  })
+                }
+              >
+                <Sparkle size={12} weight="bold" />
+                {cleanupOne.isPending ? "识别中…" : "AI 识别"}
+              </GlassButton>
               {/* A picture the reader already has beats any catalogue: no proxy,
                   no waiting, no licence question. Shown beside the lookup buttons
                   because it is the third way to answer 「what cover is this?」. */}
@@ -346,12 +396,27 @@ function BookMetaForm({ book, busy, onCancel, onSave }: BookMetaFormProps) {
                   <span className="text-text-2">{source.label}</span>：{source.detail}
                 </li>
               ))}
+              {lookupUsesForm && lookupTitle !== "" && (
+                <li>
+                  <span className="text-text-2">查目录将用表单里的书名</span>：「{lookupTitle}」
+                </li>
+              )}
             </ul>
           </div>
         )}
 
         {search.isError && (
           <p className="text-danger text-xs leading-relaxed">{search.error.message}</p>
+        )}
+
+        {cleanupOne.isError && (
+          <p className="text-danger text-xs leading-relaxed">{cleanupOne.error.message}</p>
+        )}
+
+        {cleanupOne.isSuccess && (
+          <p className="text-text-3 text-[11px] leading-relaxed">
+            已识别并填入书名、副标题与作者，请检查后点保存；没识别出的字段保持原样。
+          </p>
         )}
 
         {candidates !== null && candidates.length === 0 && (

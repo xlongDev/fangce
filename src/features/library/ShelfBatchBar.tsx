@@ -39,6 +39,7 @@ import { useAiConfig } from "@/hooks/useAi";
 import { isDesktopRuntime, ipc } from "@/lib/ipc";
 import { demoEnabled } from "@/lib/demo";
 import { useFillRun } from "@/stores/fillRun";
+import { useCleanupRun } from "@/stores/cleanupRun";
 import { useGuideBatch } from "@/stores/guideBatch";
 import { useAudiobookRun } from "@/stores/audiobookRun";
 import type { ShelfSelection } from "@/features/library/useShelfSelection";
@@ -501,6 +502,20 @@ export function ShelfBatchBar({
                         >
                           <Sparkle size={13} /> AI 标签
                         </GlassButton>
+                        {/* Beside AI 标签: the same shape — model proposes, reader
+                            confirms — for dirty titles and missing authors. */}
+                        <GlassButton
+                          size="sm"
+                          variant="subtle"
+                          disabled={selection.count === 0 || !isDesktopRuntime}
+                          onClick={() =>
+                            useCleanupRun
+                              .getState()
+                              .prepare(selection.selectedBooks.map((book) => book.id))
+                          }
+                        >
+                          <Sparkle size={13} /> AI 整理信息
+                        </GlassButton>
                         {/* Beside 打标签: the same question — "what does this
                             book say about itself" — answered by a catalogue
                             instead of by the reader. */}
@@ -626,6 +641,16 @@ export function ShelfBatchBar({
                           label="AI 标签"
                           disabled={selection.count === 0 || !isDesktopRuntime}
                           onClick={() => setTagIds(selection.selectedBooks.map((book) => book.id))}
+                        />
+                        <GlassMenuItem
+                          icon={<Sparkle size={14} />}
+                          label="AI 整理信息"
+                          disabled={selection.count === 0 || !isDesktopRuntime}
+                          onClick={() =>
+                            useCleanupRun
+                              .getState()
+                              .prepare(selection.selectedBooks.map((book) => book.id))
+                          }
                         />
                         <GlassMenuItem
                           icon={<MagicWand size={14} />}

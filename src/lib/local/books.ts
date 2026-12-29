@@ -265,6 +265,9 @@ function matches(
   if (tag && !book.tags.some((name) => name.toLowerCase() === tag)) return false;
   // Like the search term, this narrows every facet rather than being one.
   if (query.untagged && book.tags.length > 0) return false;
+  if (query.noAuthors && book.authors.length > 0) return false;
+  if (query.noDescription && (book.description ?? "").trim() !== "") return false;
+  if (query.noPublisher && (book.publisher ?? "").trim() !== "") return false;
   if (
     needle &&
     !book.title.toLowerCase().includes(needle) &&
@@ -381,6 +384,21 @@ export async function bookFacets(query: BookQuery): Promise<LibraryFacets> {
       { value: "copied", count: sourceRows.length },
     ],
     untaggedCount: untaggedRows.filter((book) => book.tags.length === 0).length,
+    noAuthorsCount: rows.filter(
+      (book) =>
+        matches(book, { ...query, noAuthors: false }, undefined, covered) &&
+        book.authors.length === 0,
+    ).length,
+    noDescriptionCount: rows.filter(
+      (book) =>
+        matches(book, { ...query, noDescription: false }, undefined, covered) &&
+        (book.description ?? "").trim() === "",
+    ).length,
+    noPublisherCount: rows.filter(
+      (book) =>
+        matches(book, { ...query, noPublisher: false }, undefined, covered) &&
+        (book.publisher ?? "").trim() === "",
+    ).length,
   };
 }
 

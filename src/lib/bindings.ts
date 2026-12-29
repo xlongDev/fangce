@@ -600,8 +600,18 @@ export const commands = {
    *  everything, and a twelve-second HTTP timeout inside it would freeze the
    *  shelf.
    */
-  metadataSearch: (id: string, source: string, options?: InvokeOptions) =>
-    __TAURI_INVOKE<Candidate_Serialize[]>("metadata_search", { id, source }, options),
+  metadataSearch: (
+    id: string,
+    source: string,
+    title: string | null,
+    authors: string[] | null,
+    options?: InvokeOptions,
+  ) =>
+    __TAURI_INVOKE<Candidate_Serialize[]>(
+      "metadata_search",
+      { id, source, title, authors },
+      options,
+    ),
   /**
    *  `metadata.propose` — what a fill would add to these books, without writing.
    *
@@ -759,6 +769,39 @@ export const commands = {
     coverPath: string | null,
     options?: InvokeOptions,
   ) => __TAURI_INVOKE<boolean>("book_update", { id, patch, coverUrl, coverPath }, options),
+  /**
+   *  `book.placeholderAuthors` — books whose author list still carries a
+   *  placeholder (Unknown / 未知 / 未知作者 / 绘 / a stray 等). Read-only: the
+   *  confirm sheet prints both sides before anything is written.
+   */
+  bookPlaceholderAuthors: (options?: InvokeOptions) =>
+    __TAURI_INVOKE<PlaceholderFix[]>("book_placeholder_authors", undefined, options),
+  /**
+   *  `book.cleanPlaceholderAuthors` — drops the placeholders in one transaction,
+   *  one undoable log entry. Returns how many books changed.
+   */
+  bookCleanPlaceholderAuthors: (options?: InvokeOptions) =>
+    __TAURI_INVOKE<number>("book_clean_placeholder_authors", undefined, options),
+  /**
+   *  `ai.cleanSuggest` — asks the model to split the selected books' dirty titles
+   *  into a clean title and authors. Returns suggestions only; nothing is written.
+   */
+  aiCleanSuggest: (ids: string[], options?: InvokeOptions) =>
+    __TAURI_INVOKE<CleanupRun>("ai_clean_suggest", { ids }, options),
+  /**
+   *  `ai.cleanBook` — one book, asked from the edit sheet. Works on books that
+   *  already have an author (the common case is a wrong one) and also splits a
+   *  subtitle out of the title. Returns a suggestion only; the sheet fills its
+   *  form fields and the reader still presses 保存.
+   */
+  aiCleanBook: (id: string, options?: InvokeOptions) =>
+    __TAURI_INVOKE<CleanupSuggestion>("ai_clean_book", { id }, options),
+  /**
+   *  `ai.cleanApply` — writes the rows the reader kept, one transaction, logged as
+   *  `ai` and undoable.
+   */
+  aiCleanApply: (items: CleanupApply_Deserialize[], options?: InvokeOptions) =>
+    __TAURI_INVOKE<number>("ai_clean_apply", { items }, options),
   /**  `bookmark.create` — pins the current position and returns it. */
   bookmarkCreate: (
     bookId: string,
@@ -2260,6 +2303,16 @@ export type BookQuery_Deserialize = {
    */
   untagged?: boolean;
   /**
+   *  Only books with no author at all. Same narrowing shape as `untagged`:
+   *  the 资料 chips in the filter panel are missing-field questions, not a
+   *  value to pick from, so they ride along with every count.
+   */
+  noAuthors?: boolean;
+  /**  Only books whose description is empty. */
+  noDescription?: boolean;
+  /**  Only books whose publisher is empty. */
+  noPublisher?: boolean;
+  /**
    *  Reads the bin instead of the shelf.
    *
    *  One flag on the one query type, rather than a second `trash.list`
@@ -2326,6 +2379,16 @@ export type BookQuery_Serialize = {
    *  无标签 leaves each chip showing what is actually left under it.
    */
   untagged: boolean;
+  /**
+   *  Only books with no author at all. Same narrowing shape as `untagged`:
+   *  the 资料 chips in the filter panel are missing-field questions, not a
+   *  value to pick from, so they ride along with every count.
+   */
+  noAuthors: boolean;
+  /**  Only books whose description is empty. */
+  noDescription: boolean;
+  /**  Only books whose publisher is empty. */
+  noPublisher: boolean;
   /**
    *  Reads the bin instead of the shelf.
    *
@@ -2933,6 +2996,38 @@ export type ChatMessage_Serialize = {
   toolCallId?: string;
 };
 
+/**
+ *  读者确认之后要写进去的一行。
+ *
+ *  `title` 为 `Some` 才改标题（预览里逐条勾选，默认不勾）；`authors` 只在
+ *  当前没有作者时写——写库时再挡一次，不靠前端守规矩。
+ */
+export type CleanupApply = CleanupApply_Serialize | CleanupApply_Deserialize;
+
+/**
+ *  读者确认之后要写进去的一行。
+ *
+ *  `title` 为 `Some` 才改标题（预览里逐条勾选，默认不勾）；`authors` 只在
+ *  当前没有作者时写——写库时再挡一次，不靠前端守规矩。
+ */
+export type CleanupApply_Deserialize = {
+  bookId: string;
+  title?: string | null;
+  authors?: string[] | null;
+};
+
+/**
+ *  读者确认之后要写进去的一行。
+ *
+ *  `title` 为 `Some` 才改标题（预览里逐条勾选，默认不勾）；`authors` 只在
+ *  当前没有作者时写——写库时再挡一次，不靠前端守规矩。
+ */
+export type CleanupApply_Serialize = {
+  bookId: string;
+  title: string | null;
+  authors: string[] | null;
+};
+
 export type CleanupCopiesOutcome = {
   deleted: number;
   bytes: number;
@@ -2956,6 +3051,33 @@ export type CleanupCopiesPreview = {
 export type CleanupResult = {
   files: number;
   bytes: number;
+};
+
+/**
+ *  What one cleanup run produced. `failedBatches` is reported rather than
+ *  folded into a shorter list, same as `TagRun`.
+ */
+export type CleanupRun = {
+  suggestions: CleanupSuggestion[];
+  /**  参与这次建议的书（选中且还没有作者的）。 */
+  considered: number;
+  /**  没有作者但超出这一轮上限的，留给下一次。 */
+  remaining: number;
+  failedBatches: number;
+};
+
+/**
+ *  一条建议：当前书名、拆出来的干净书名、副标题与作者。
+ *
+ *  `clean_title` 等于当前书名表示「标题不用改」；空字符串表示「没拆出书名」。
+ *  `subtitle` 空字符串表示「副标题不用改」（批量流程不用它，只有单本识别拆副标题）。
+ */
+export type CleanupSuggestion = {
+  bookId: string;
+  title: string;
+  cleanTitle: string;
+  subtitle: string;
+  authors: string[];
 };
 
 /**
@@ -3836,6 +3958,13 @@ export type LibraryFacets = {
    *  that one narrowing cleared, like every other chip in the panel.
    */
   untaggedCount: number;
+  /**
+   *  The same count for the 资料 chips: books with no author / no description
+   *  / no publisher, each counted with its own narrowing cleared.
+   */
+  noAuthorsCount: number;
+  noDescriptionCount: number;
+  noPublisherCount: number;
 };
 
 /**  Which shelf the user is looking at. */
@@ -4301,6 +4430,14 @@ export type Permissions_Serialize = {
    *  only: no scheme, no path, no `*`.
    */
   hosts: string[];
+};
+
+/**  One book the cleaner would touch, with both sides so the reader can see it. */
+export type PlaceholderFix = {
+  bookId: string;
+  title: string;
+  before: string[];
+  after: string[];
 };
 
 /**  What one book would gain, or why it would gain nothing. */

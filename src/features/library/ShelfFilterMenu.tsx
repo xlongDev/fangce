@@ -119,11 +119,14 @@ export function ShelfFilterMenu({
   filters,
   onChange,
   facets,
+  onCleanAuthors,
 }: {
   filters: ShelfFilters;
   onChange: (next: ShelfFilters) => void;
   /** `undefined` until the first count comes back. */
   facets: LibraryFacets | undefined;
+  /** Opens the confirm sheet that drops placeholder authors (Unknown / 未知 / 等). */
+  onCleanAuthors?: () => void;
 }) {
   const active = activeFilterCount(filters);
   // Local to the open panel: GlassMenu unmounts its children on close, so a
@@ -262,6 +265,44 @@ export function ShelfFilterMenu({
             onClick={() => onChange({ ...filters, untagged: !filters.untagged })}
           >
             无标签
+          </OptionChip>
+        </Section>
+
+        <Section
+          title="资料"
+          after={
+            onCleanAuthors && (
+              <button
+                type="button"
+                role="menuitem"
+                onClick={onCleanAuthors}
+                className="press focus-visible:focus-ring text-text-2 hover:text-text-1 mt-1 rounded-md px-1 py-0.5 text-[11px]"
+              >
+                清理占位作者…
+              </button>
+            )
+          }
+        >
+          <OptionChip
+            on={filters.noDescription}
+            count={facets?.noDescriptionCount}
+            onClick={() => onChange({ ...filters, noDescription: !filters.noDescription })}
+          >
+            缺简介
+          </OptionChip>
+          <OptionChip
+            on={filters.noAuthors}
+            count={facets?.noAuthorsCount}
+            onClick={() => onChange({ ...filters, noAuthors: !filters.noAuthors })}
+          >
+            缺作者
+          </OptionChip>
+          <OptionChip
+            on={filters.noPublisher}
+            count={facets?.noPublisherCount}
+            onClick={() => onChange({ ...filters, noPublisher: !filters.noPublisher })}
+          >
+            缺出版社
           </OptionChip>
         </Section>
 

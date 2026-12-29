@@ -9,6 +9,7 @@ pub mod backup;
 pub mod book;
 pub mod bookmark;
 pub mod calibre;
+pub mod cleanup;
 pub mod clippings;
 pub mod conversation;
 pub mod covers;

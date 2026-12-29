@@ -34,8 +34,9 @@ test("the filter panel counts, toggles and clears", async ({ page }) => {
   await expect(none).toBeDisabled();
 
   // No publisher anywhere in the fixture means no publisher section at all —
-  // an empty heading would read as a broken panel.
-  await expect(panel.getByText("出版社")).toHaveCount(0);
+  // an empty heading would read as a broken panel. Exact text: the 资料
+  // section's 缺出版社 chip also carries the word.
+  await expect(panel.getByText("出版社", { exact: true })).toHaveCount(0);
 
   // Two demo samples are in place (one with a gone file); the rest live inside
   // the library. Both sources are countable and the in-place chip is selectable.

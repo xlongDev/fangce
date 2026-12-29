@@ -1461,6 +1461,25 @@ fn write_update(
     })
 }
 
+/// `book.placeholderAuthors` — books whose author list still carries a
+/// placeholder (Unknown / 未知 / 未知作者 / 绘 / a stray 等). Read-only: the
+/// confirm sheet prints both sides before anything is written.
+#[tauri::command]
+#[specta::specta]
+pub fn book_placeholder_authors(
+    state: State<'_, AppState>,
+) -> AppResult<Vec<crate::library::authors::PlaceholderFix>> {
+    state.library.with(crate::library::authors::scan)
+}
+
+/// `book.cleanPlaceholderAuthors` — drops the placeholders in one transaction,
+/// one undoable log entry. Returns how many books changed.
+#[tauri::command]
+#[specta::specta]
+pub fn book_clean_placeholder_authors(state: State<'_, AppState>) -> AppResult<usize> {
+    state.library.with_tx(|tx| crate::library::authors::clean(tx).map(|fixes| fixes.len()))
+}
+
 /// Progress payload for [`IMPORT_PROGRESS_EVENT`].
 #[derive(specta::Type, Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
