@@ -24,6 +24,7 @@ import {
   useCovers,
   useDedupeCovers,
   useExportCovers,
+  useExportOriginalCovers,
   usePurgeCovers,
   useRestoreCovers,
   useRetireCovers,
@@ -292,6 +293,7 @@ export function CoversPage() {
   const cleanup = useCleanupOrphanCovers();
   const dedupe = useDedupeCovers();
   const exportCovers = useExportCovers();
+  const exportOriginals = useExportOriginalCovers();
   const [tab, setTab] = useState<Tab>("active");
   const [picked, setPicked] = useState<string[]>([]);
   const [confirmPurge, setConfirmPurge] = useState(false);
@@ -343,6 +345,24 @@ export function CoversPage() {
       {
         onSuccess: (count) => {
           showToast("success", `已导出 ${count} 张封面`);
+          clearPicked();
+        },
+      },
+    );
+  };
+
+  const exportOriginalSelected = async () => {
+    const dir = await openDialog({ directory: true, multiple: false });
+    if (!dir || typeof dir !== "string") return;
+    const ids = [
+      ...new Set(rows.filter((row) => selectedInTab.includes(row.key)).map((row) => row.bookId)),
+    ];
+    if (ids.length === 0) return;
+    exportOriginals.mutate(
+      { keys: ids, dest: dir },
+      {
+        onSuccess: (count) => {
+          showToast("success", `已导出 ${count} 张原书封面`);
           clearPicked();
         },
       },
@@ -586,6 +606,15 @@ export function CoversPage() {
                       onClick={() => void exportSelected()}
                     >
                       导出
+                    </GlassButton>
+                    <GlassButton
+                      size="sm"
+                      variant="subtle"
+                      disabled={exportOriginals.isPending || selectedInTab.length === 0}
+                      leading={<Export size={14} />}
+                      onClick={() => void exportOriginalSelected()}
+                    >
+                      导出原书封面
                     </GlassButton>
                     {selectedInTab.length > 0 && (
                       <span className="text-text-3 text-[11px]">

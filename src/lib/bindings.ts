@@ -386,6 +386,18 @@ export const commands = {
   coverExport: (keys: string[], dest: string, options?: InvokeOptions) =>
     __TAURI_INVOKE<number>("cover_export", { keys, dest }, options),
   /**
+   *  `cover.export_originals` — extract the book's own embedded cover from its
+   *  source file at full resolution, bypassing the 800 px thumbnail in `covers/`.
+   *
+   *  Nothing is written back into the data directory: exporting an original
+   *  costs no disk space. `keys` are book ids. Books whose source is missing or
+   *  whose format has no embedded cover are skipped, and the existing
+   *  `cover.export` stays responsible for downloaded catalogue covers (whose
+   *  original bytes only existed on the network).
+   */
+  coverExportOriginals: (keys: string[], dest: string, options?: InvokeOptions) =>
+    __TAURI_INVOKE<number>("cover_export_originals", { keys, dest }, options),
+  /**
    *  `book.facets` — the counts behind the shelf's filter panel.
    *
    *  Takes the same `BookQuery` the shelf is showing, because a facet is only

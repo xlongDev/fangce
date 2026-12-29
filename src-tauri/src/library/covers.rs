@@ -62,6 +62,54 @@ pub struct ManagedCover {
     pub source: Option<CoverSource>,
 }
 
+/// Longest edge of a stored cover. Shelf cards render around 150 px and the
+/// metadata sheet around 320 px, so 800 px stays crisp on 2x/3x displays while
+/// turning a 6400 px / 8 MB scan into ~50 KB.
+const MAX_COVER_EDGE: u32 = 800;
+/// Covers already small enough are kept verbatim, with their original format.
+const KEEP_AS_IS_BYTES: usize = 80 * 1024;
+
+/// Downscales a cover to a lossy WebP (q85) bounded by [`MAX_COVER_EDGE`].
+///
+/// Measured on real source-book covers: at the same 800 px edge, WebP q85 is
+/// ~17% smaller and ~2.5 dB sharper than the JPEG q80 it replaces. Alpha is
+/// preserved, so transparent PNG covers no longer need a white matte.
+///
+/// Returns `None` for bytes this build cannot decode; callers then store the
+/// original picture rather than failing an import or a metadata fill over a
+/// malformed image.
+pub fn normalize(bytes: &[u8], extension: &str) -> Option<(Vec<u8>, String)> {
+    const QUALITY: f32 = 85.0;
+    let decoded = image::load_from_memory(bytes).ok()?;
+    if decoded.width().max(decoded.height()) <= MAX_COVER_EDGE && bytes.len() <= KEEP_AS_IS_BYTES {
+        return Some((bytes.to_vec(), extension.to_string()));
+    }
+    Some((encode_webp(&decoded, QUALITY), "webp".into()))
+}
+
+/// Fits `decoded` inside [`MAX_COVER_EDGE`] with Lanczos3 and encodes WebP.
+///
+/// `image`'s `thumbnail` uses a fast box average that cost ~10 dB on the
+/// 2000–6400 px covers in this library; Lanczos3 matches Pillow's LANCZOS.
+pub fn encode_webp(decoded: &image::DynamicImage, quality: f32) -> Vec<u8> {
+    let fitted = if decoded.width().max(decoded.height()) > MAX_COVER_EDGE {
+        decoded.resize(MAX_COVER_EDGE, MAX_COVER_EDGE, image::imageops::FilterType::Lanczos3)
+    } else {
+        decoded.clone()
+    };
+    let rgba = fitted.to_rgba8();
+    let encoded =
+        webp::Encoder::new(rgba.as_raw(), webp::PixelLayout::Rgba, rgba.width(), rgba.height())
+            .encode(quality);
+    encoded.to_vec()
+}
+
+/// Normalizes cover bytes before writing them to `covers_dir`, falling back to
+/// the original bytes and extension for undecodable inputs.
+pub fn store_bytes(bytes: Vec<u8>, extension: &str) -> (Vec<u8>, String) {
+    normalize(&bytes, extension).unwrap_or((bytes, extension.to_string()))
+}
+
 /// Everything the cover manager needs in one read: what is in use, what is
 /// retired, and the cover-related slice of the operation log.
 #[derive(specta::Type, Debug, Clone, Serialize)]
@@ -339,10 +387,12 @@ pub fn heal_originals(library: &crate::db::Library, covers_dir: &Path, books_dir
     // Which books have a managed cover but no `.prev.` companion? Do the
     // directory walk first; nothing here needs the lock.
     let mut needs: HashSet<String> = HashSet::new();
+    let mut has_prev: HashSet<String> = HashSet::new();
     if let Ok(entries) = std::fs::read_dir(covers_dir) {
         for entry in entries.flatten() {
             let Some(key) = key_of(&entry.path()) else { continue };
-            if key.contains(".prev.") {
+            if let Some((id, _)) = key.split_once(".prev.").filter(|(id, _)| !id.is_empty()) {
+                has_prev.insert(id.to_string());
                 continue;
             }
             if let Some(id) = book_id_of(&key) {
@@ -350,6 +400,9 @@ pub fn heal_originals(library: &crate::db::Library, covers_dir: &Path, books_dir
             }
         }
     }
+    // Any `.prev.*` counts: a cover migrated from `.prev.jpg` to `.prev.webp`
+    // must not be re-extracted under the source image's extension.
+    needs.retain(|id| !has_prev.contains(id));
     if needs.is_empty() {
         return 0;
     }
@@ -379,13 +432,14 @@ pub fn heal_originals(library: &crate::db::Library, covers_dir: &Path, books_dir
         };
         let Some(cover) = metadata.cover else { continue };
         let extension = crate::document::safe_image_extension(&cover.extension);
+        let (bytes, extension) = store_bytes(cover.bytes, &extension);
         let target = covers_dir.join(format!("{id}.prev.{extension}"));
         // Never overwrite: a healthy `.prev.` may be the picture a pending undo
         // needs to restore. Only fill the hole the old bug left behind.
         if target.exists() {
             continue;
         }
-        if std::fs::write(&target, &cover.bytes).is_ok() {
+        if std::fs::write(&target, &bytes).is_ok() {
             healed += 1;
         }
     }
@@ -822,6 +876,30 @@ pub fn export_name(title: Option<&str>, key: &str) -> String {
     if stem.is_empty() { format!("封面.{ext}") } else { format!("{stem}.{ext}") }
 }
 
+/// Source book locations for exporting embedded covers at full resolution.
+pub fn source_books(
+    conn: &rusqlite::Connection,
+    wanted: &HashSet<String>,
+) -> AppResult<Vec<(String, String, String, String)>> {
+    if wanted.is_empty() {
+        return Ok(Vec::new());
+    }
+    let mut stmt = conn.prepare("SELECT id, title, file_path, format FROM books ORDER BY id")?;
+    let rows = stmt.query_map([], |row| {
+        Ok((
+            row.get::<_, String>(0)?,
+            row.get::<_, String>(1)?,
+            row.get::<_, String>(2)?,
+            row.get::<_, String>(3)?,
+        ))
+    })?;
+    Ok(rows
+        .collect::<rusqlite::Result<Vec<_>>>()?
+        .into_iter()
+        .filter(|(id, ..)| wanted.contains(id))
+        .collect())
+}
+
 /// Resolve every key to its export name while the DB lock is held (a short
 /// read only). The caller copies files after dropping the lock. Keys that are
 /// not plain file names are skipped — the same rule `guarded` applies to every
@@ -924,6 +1002,204 @@ pub fn cleanup_orphans(
     Ok(CleanupResult { files, bytes })
 }
 
+/// Removes `.prev.` backups that no surviving undo record can reach.
+///
+/// `move_aside` keeps the picture a download displaced so 撤销 can restore it.
+/// That reference is written into `operations.detail.cover_previous`; once the
+/// operation log is archived, the file becomes unreachable debris. Checking the
+/// live log rather than an age threshold means a recent undo never loses its
+/// picture, while years-old leftovers are reclaimed automatically.
+pub fn prune_stale_previous(conn: &rusqlite::Connection, covers_dir: &Path) -> AppResult<usize> {
+    let details: Vec<String> = conn
+        .prepare(
+            "SELECT detail FROM operations \
+             WHERE detail IS NOT NULL AND detail LIKE '%.prev.%'",
+        )?
+        .query_map([], |row| row.get(0))?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    let reachable = details.join("\n");
+    // A `.prev.` can also be the book's active cover (the picture a download
+    // displaced, restored by 撤销). Never unlink a path the library points at.
+    let referenced: HashSet<PathBuf> = conn
+        .prepare("SELECT cover_path FROM books WHERE cover_path IS NOT NULL")?
+        .query_map([], |row| row.get::<_, String>(0))?
+        .flatten()
+        .map(PathBuf::from)
+        .collect();
+
+    let mut removed = 0;
+    for entry in std::fs::read_dir(covers_dir)? {
+        let entry = entry?;
+        let path = entry.path();
+        if path.parent() != Some(covers_dir) {
+            continue;
+        }
+        let Some(key) = entry.file_name().to_str().map(str::to_string) else {
+            continue;
+        };
+        if !key.contains(".prev.") || reachable.contains(&key) || referenced.contains(&path) {
+            continue;
+        }
+        if std::fs::remove_file(&path).is_ok() {
+            removed += 1;
+        }
+    }
+    Ok(removed)
+}
+
+/// Outcome of re-encoding stored covers through [`normalize`].
+#[derive(Debug, Default)]
+pub struct CoverMigration {
+    pub converted: usize,
+    pub kept: usize,
+    pub bytes_saved: i64,
+}
+
+/// Re-encodes stored covers to WebP q85, re-extracting embedded covers from
+/// their source books so a JPEG→WebP pass never stacks two lossy generations.
+/// Catalogue downloads (`.dl.` / `.retired.`) have no source copy and are
+/// re-encoded from the stored file.
+///
+/// Every rename is mirrored into `books.cover_path` and into the absolute
+/// paths recorded in `operations.detail.cover_previous`, so 撤销 and the
+/// original-cover comparison keep working. Idempotent and safe to interrupt.
+pub fn migrate_to_webp(
+    conn: &rusqlite::Connection,
+    covers_dir: &Path,
+    force: bool,
+) -> AppResult<CoverMigration> {
+    let books: Vec<(String, String, String, String)> = conn
+        .prepare("SELECT id, file_path, format, COALESCE(cover_path, '') FROM books")?
+        .query_map([], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)))?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+
+    let details: Vec<String> = conn
+        .prepare(
+            "SELECT detail FROM operations WHERE detail IS NOT NULL AND detail LIKE '%/covers/%'",
+        )?
+        .query_map([], |row| row.get(0))?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    let detail_blob = details.join("\n");
+
+    // old path -> optional source book for a lossless re-extraction.
+    let mut tasks: HashMap<PathBuf, Option<(PathBuf, crate::document::BookFormat)>> =
+        HashMap::new();
+    let mut sources: HashMap<String, (PathBuf, crate::document::BookFormat)> = HashMap::new();
+    for (id, file_path, format, cover_path) in &books {
+        if let Some(fmt) = crate::document::BookFormat::parse(format) {
+            sources.insert(id.clone(), (PathBuf::from(file_path), fmt));
+        }
+        let path = PathBuf::from(cover_path);
+        if path.parent() == Some(covers_dir) && path.is_file() {
+            let key = key_of(&path).unwrap_or_default();
+            let source = if key.contains(".dl.") || key.contains(RETIRED) || key.contains(".ai") {
+                None
+            } else {
+                sources.get(id).cloned()
+            };
+            tasks.insert(path, source);
+        }
+    }
+    // `.prev.` companions are kept for 撤销 even when no row points at them.
+    for entry in std::fs::read_dir(covers_dir)? {
+        let path = entry?.path();
+        if path.parent() != Some(covers_dir)
+            || !path.is_file()
+            || !path.to_string_lossy().contains(".prev.")
+            || tasks.contains_key(&path)
+            || !detail_blob.contains(path.to_string_lossy().as_ref())
+        {
+            continue;
+        }
+        let key = key_of(&path).unwrap_or_default();
+        let source = key.split(".prev.").next().and_then(|id| sources.get(id)).cloned();
+        tasks.insert(path, source);
+    }
+
+    let mut result = CoverMigration::default();
+    let mut renames: Vec<(String, String)> = Vec::new();
+    for (old_path, source) in tasks {
+        let Ok(old_meta) = std::fs::metadata(&old_path) else { continue };
+        let orig_ext =
+            old_path.extension().and_then(|ext| ext.to_str()).unwrap_or("jpg").to_string();
+
+        let extracted = source.and_then(|(path, format)| {
+            crate::document::read_metadata(&path, format)
+                .ok()
+                .and_then(|meta| meta.cover)
+                .map(|cover| (cover.bytes, cover.extension))
+        });
+        let from_source = extracted.is_some();
+        let (raw, raw_ext) = extracted
+            .unwrap_or_else(|| (std::fs::read(&old_path).unwrap_or_default(), orig_ext.clone()));
+        if raw.is_empty() {
+            continue;
+        }
+        let (encoded, out_ext) = if force && from_source {
+            match image::load_from_memory(&raw) {
+                Ok(decoded) => (encode_webp(&decoded, 85.0), "webp".into()),
+                Err(_) => store_bytes(raw, &raw_ext),
+            }
+        } else {
+            store_bytes(raw, &raw_ext)
+        };
+        if out_ext == orig_ext && encoded == std::fs::read(&old_path).unwrap_or_default() {
+            result.kept += 1;
+            continue;
+        }
+
+        let target = old_path.with_extension(&out_ext);
+        if target != old_path && target.exists() {
+            continue;
+        }
+        if target == old_path {
+            let tmp = old_path.with_extension(format!("{out_ext}.norm-tmp"));
+            if std::fs::write(&tmp, &encoded).is_err() {
+                continue;
+            }
+            if std::fs::rename(&tmp, &target).is_err() {
+                let _ = std::fs::remove_file(&tmp);
+                continue;
+            }
+        } else if std::fs::write(&target, &encoded).is_err() {
+            continue;
+        }
+
+        let old_abs = old_path.to_string_lossy().into_owned();
+        let new_abs = target.to_string_lossy().into_owned();
+        if target != old_path {
+            let _ = std::fs::remove_file(&old_path);
+            renames.push((old_abs, new_abs));
+        }
+        result.converted += 1;
+        result.bytes_saved += old_meta.len() as i64 - encoded.len() as i64;
+    }
+
+    conn.execute_batch("BEGIN")?;
+    let updated = (|| -> AppResult<()> {
+        for (old_abs, new_abs) in &renames {
+            conn.execute(
+                "UPDATE books SET cover_path = ?1 WHERE cover_path = ?2",
+                rusqlite::params![new_abs, old_abs],
+            )?;
+            conn.execute(
+                "UPDATE operations SET detail = replace(detail, ?1, ?2) \
+                 WHERE instr(detail, ?1) > 0",
+                rusqlite::params![old_abs, new_abs],
+            )?;
+        }
+        Ok(())
+    })();
+    match updated {
+        Ok(()) => conn.execute_batch("COMMIT")?,
+        Err(err) => {
+            let _ = conn.execute_batch("ROLLBACK");
+            return Err(err);
+        }
+    }
+    Ok(result)
+}
+
 /// Merge a duplicate group down to one physical copy using **hard links**.
 ///
 /// The tempting alternative — delete the redundant file and point its book at
@@ -1009,6 +1285,67 @@ mod tests {
     use crate::db::Library;
     use crate::document::BookFormat;
     use crate::library::repository::{self, NewBook};
+
+    #[test]
+    fn big_covers_are_downscaled_to_webp() {
+        let big = image::RgbaImage::from_fn(2000, 2600, |x, y| {
+            image::Rgba([(x % 251) as u8, (y % 241) as u8, 97, if x < 400 { 0 } else { 255 }])
+        });
+        let mut png = std::io::Cursor::new(Vec::new());
+        image::DynamicImage::ImageRgba8(big)
+            .write_to(&mut png, image::ImageFormat::Png)
+            .expect("encode png");
+        let original = png.into_inner();
+
+        let (webp, extension) = normalize(&original, "png").expect("normalize");
+        assert_eq!(extension, "webp");
+        assert!(webp.starts_with(b"RIFF") && webp[8..12] == *b"WEBP");
+        assert!(webp.len() < original.len(), "should not grow the cover");
+        let decoded = image::load_from_memory(&webp).expect("decode webp");
+        assert_eq!(decoded.width().max(decoded.height()), MAX_COVER_EDGE);
+        // Transparency survives WebP, so it is not flattened to white.
+        assert!(decoded.to_rgba8().get_pixel(10, 10)[3] < 16);
+    }
+
+    #[test]
+    fn stale_prev_covers_are_pruned_but_live_and_undoable_ones_survive() {
+        let (dir, library) = harness("prune-prev");
+        let covers = dir.join("covers");
+        std::fs::create_dir_all(&covers).expect("covers dir");
+        let undoable = covers.join("b1.prev.jpg");
+        let active = covers.join("b1.used.prev.jpg");
+        let stale = covers.join("b2.prev.jpg");
+        std::fs::write(&undoable, b"undoable").expect("write");
+        std::fs::write(&active, b"active").expect("write");
+        std::fs::write(&stale, b"stale").expect("write");
+        library
+            .with(|conn| {
+                conn.execute(
+                    "INSERT INTO operations (at, source, action, book_id, book_title, summary, detail, call_id) \
+                     VALUES (1, 'ui', 'fill_metadata', 'b1', '三体', 'x', ?1, 'c1')",
+                    params![format!(
+                        r#"{{"before":{{"cover_previous":"{}"}}}}"#,
+                        undoable.display()
+                    )],
+                )?;
+                repository::set_cover(conn, "b1", active.to_str().expect("path"))?;
+                Ok(())
+            })
+            .expect("record undo and active cover");
+
+        let removed = library.with(|conn| prune_stale_previous(conn, &covers)).expect("prune");
+        assert_eq!(removed, 1);
+        assert!(undoable.exists());
+        assert!(active.exists());
+        assert!(!stale.exists());
+    }
+
+    #[test]
+    fn undecodable_bytes_fall_back_to_the_original() {
+        let (bytes, extension) = store_bytes(b"not an image".to_vec(), "png");
+        assert_eq!(bytes, b"not an image");
+        assert_eq!(extension, "png");
+    }
 
     fn harness(tag: &str) -> (std::path::PathBuf, Library) {
         let dir = crate::document::fixture::temp_dir(tag);
@@ -1522,6 +1859,138 @@ mod tests {
         assert_eq!(unique_export_name("三体.jpg", &dest), "三体 (2).jpg");
         write(&dest.join("三体 (2).jpg"), b"second");
         assert_eq!(unique_export_name("三体.jpg", &dest), "三体 (3).jpg");
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn source_book_extraction_recovers_full_resolution_cover() {
+        use std::io::Write as _;
+        use zip::write::SimpleFileOptions;
+
+        let (dir, library) = harness("covers-original");
+        let big = image::RgbImage::from_fn(1600, 2000, |x, y| {
+            image::Rgb([(x / 7 % 256) as u8, (y / 7 % 256) as u8, 97])
+        });
+        let mut png = std::io::Cursor::new(Vec::new());
+        image::DynamicImage::ImageRgb8(big)
+            .write_to(&mut png, image::ImageFormat::Png)
+            .expect("encode png");
+        let original_png = png.into_inner();
+
+        let epub = dir.join("big-cover.epub");
+        {
+            let mut archive = zip::ZipWriter::new(std::fs::File::create(&epub).expect("create"));
+            let stored =
+                SimpleFileOptions::default().compression_method(zip::CompressionMethod::Stored);
+            archive.start_file("mimetype", stored).expect("start");
+            archive.write_all(b"application/epub+zip").expect("write");
+            let opts = SimpleFileOptions::default();
+            archive.start_file("META-INF/container.xml", opts).expect("start");
+            archive.write_all(br#"<?xml version="1.0"?><container version="1.0" xmlns="urn:oasis:names:tc:opendocument:xmlns:container"><rootfiles><rootfile full-path="OEBPS/content.opf" media-type="application/oebps-package+xml"/></rootfiles></container>"#).expect("write");
+            archive.start_file("OEBPS/content.opf", opts).expect("start");
+            archive.write_all(br#"<?xml version="1.0"?><package xmlns="http://www.idpf.org/2007/opf" version="2.0"><metadata xmlns:dc="http://purl.org/dc/elements/1.1/"><dc:title>Big Cover</dc:title><meta name="cover" content="cover-img"/></metadata><manifest><item id="cover-img" href="cover.png" media-type="image/png"/><item id="ncx" href="toc.ncx" media-type="application/x-dtbncx+xml"/></manifest><spine toc="ncx"><itemref idref="cover-img"/></spine></package>"#).expect("write");
+            archive.start_file("OEBPS/cover.png", opts).expect("start");
+            archive.write_all(&original_png).expect("write");
+            archive.finish().expect("finish");
+        }
+
+        library
+            .with(|conn| {
+                conn.execute(
+                    "UPDATE books SET file_path = ?1, format = 'epub' WHERE id = 'b1'",
+                    [epub.to_string_lossy().as_ref()],
+                )?;
+                Ok(())
+            })
+            .expect("point to epub");
+        let books = library
+            .with(|conn| source_books(conn, &HashSet::from(["b1".to_string()])))
+            .expect("source books");
+        assert_eq!(books.len(), 1);
+        assert_eq!(books[0].1, "三体");
+
+        let format = crate::document::BookFormat::parse(&books[0].3).expect("format");
+        let metadata = crate::document::read_metadata(std::path::Path::new(&books[0].2), format)
+            .expect("read metadata");
+        let cover = metadata.cover.expect("embedded cover");
+        assert_eq!(cover.bytes, original_png, "source extraction must not downscale");
+        let (thumbnail, extension) = normalize(&cover.bytes, &cover.extension).expect("normalize");
+        assert_eq!(extension, "webp");
+        assert!(thumbnail.starts_with(b"RIFF"));
+        assert!(thumbnail.len() < cover.bytes.len());
+
+        // A `.prev.webp` from a migration must stop heal from re-extracting
+        // the same original under the source image's `.jpeg` extension.
+        let covers_dir = dir.join("covers");
+        std::fs::create_dir_all(&covers_dir).expect("covers dir");
+        std::fs::write(covers_dir.join("b1.dl.jpg"), b"download").expect("dl");
+        std::fs::write(covers_dir.join("b1.prev.webp"), b"RIFF\x00\x00\x00WEBP").expect("prev");
+        let healed = heal_originals(&library, &covers_dir, &dir.join("books"));
+        assert_eq!(healed, 0);
+        assert!(!covers_dir.join("b1.prev.jpeg").exists());
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn migrate_to_webp_rewrites_paths_and_is_idempotent() {
+        let (dir, library) = harness("covers-migrate");
+        let covers = dir.join("covers");
+        std::fs::create_dir_all(&covers).expect("covers dir");
+        let big = image::RgbImage::from_fn(1600, 2000, |x, y| {
+            image::Rgb([(x / 9 % 256) as u8, (y / 9 % 256) as u8, 97])
+        });
+        let mut jpeg = std::io::Cursor::new(Vec::new());
+        let encoder = image::codecs::jpeg::JpegEncoder::new_with_quality(&mut jpeg, 80);
+        image::ImageEncoder::write_image(
+            encoder,
+            &big,
+            big.width(),
+            big.height(),
+            image::ExtendedColorType::Rgb8,
+        )
+        .expect("encode jpeg");
+        let old = covers.join("b1.prev.jpg");
+        std::fs::write(&old, jpeg.into_inner()).expect("write jpeg");
+
+        library
+            .with(|conn| {
+                repository::set_cover(conn, "b1", old.to_str().expect("path"))?;
+                conn.execute(
+                    "INSERT INTO operations (at, source, action, book_id, book_title, summary, detail, call_id) \
+                     VALUES (1, 'ui', 'fill_metadata', 'b1', '三体', 'x', ?1, 'c1')",
+                    params![format!(
+                        r#"{{"before":{{"cover_previous":"{}"}}}}"#,
+                        old.display()
+                    )],
+                )?;
+                Ok(())
+            })
+            .expect("seed paths");
+
+        let first = library.with(|conn| migrate_to_webp(conn, &covers, false)).expect("migrate");
+        assert_eq!(first.converted, 1);
+        let new = covers.join("b1.prev.webp");
+        assert!(new.is_file() && !old.exists());
+        assert_eq!(&std::fs::read(&new).expect("read")[0..4], b"RIFF");
+
+        library
+            .with(|conn| {
+                let path: String = conn
+                    .query_row("SELECT cover_path FROM books WHERE id = 'b1'", [], |r| r.get(0))
+                    .expect("cover_path");
+                assert_eq!(PathBuf::from(path), new);
+                let detail: String = conn
+                    .query_row("SELECT detail FROM operations", [], |r| r.get(0))
+                    .expect("detail");
+                assert!(detail.contains("b1.prev.webp"));
+                assert!(!detail.contains("b1.prev.jpg"));
+                Ok(())
+            })
+            .expect("verify paths");
+
+        let again =
+            library.with(|conn| migrate_to_webp(conn, &covers, false)).expect("second pass");
+        assert_eq!(again.converted, 0);
         std::fs::remove_dir_all(&dir).ok();
     }
 }

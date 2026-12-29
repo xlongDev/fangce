@@ -68,6 +68,54 @@ pub fn run_mcp() -> i32 {
     }
 }
 
+/// Bounded storage-maintenance passes, shared by startup and the CLI.
+///
+/// Never fatal: a library with an unfinished pass is still fully readable, and
+/// the next launch picks up where this one stopped.
+pub fn compact_storage(library: &db::Library, covers_dir: &std::path::Path) {
+    match library.with(|conn| library::covers::prune_stale_previous(conn, covers_dir)) {
+        Ok(0) | Err(_) => {}
+        Ok(count) => tracing::info!(count, "已清理无撤销引用的旧封面备份"),
+    }
+    match library.with(db::text::compact_chapters) {
+        Ok(0) => {}
+        Ok(count) => tracing::info!(count, "已压缩存量章节正文"),
+        Err(err) => tracing::warn!(%err, "压缩存量章节失败，正文仍可正常读取"),
+    }
+    match library.with(library::retrieval::ngram::compact_ngrams) {
+        Ok(0) => {}
+        Ok(count) => tracing::info!(count, "已建立章节 n-gram 搜索预筛"),
+        Err(err) => tracing::warn!(%err, "建立 n-gram 预筛失败，搜索仍可正常进行"),
+    }
+    if let Err(err) = library.with(db::compact_if_fragmented) {
+        tracing::warn!(%err, "回收空闲页失败");
+    }
+}
+
+/// `fangce --compact-storage`: run the same maintenance without opening a window.
+pub fn compact_storage_cli() -> crate::error::AppResult<()> {
+    let dir = db::data_dir()?;
+    let library = db::Library::open(&dir)?;
+    compact_storage(&library, &dir.join("covers"));
+    Ok(())
+}
+
+/// `fangce --migrate-covers`: re-encode stored covers through [`covers::normalize`].
+pub fn migrate_covers_cli() -> crate::error::AppResult<()> {
+    let dir = db::data_dir()?;
+    let library = db::Library::open(&dir)?;
+    let force = std::env::args().any(|arg| arg == "--force");
+    let result =
+        library.with(|conn| library::covers::migrate_to_webp(conn, &dir.join("covers"), force))?;
+    println!(
+        "封面迁移完成：转换 {} 张，保留 {} 张，省 {:.1} MB",
+        result.converted,
+        result.kept,
+        result.bytes_saved as f64 / 1048576.0
+    );
+    Ok(())
+}
+
 /// Boot the desktop shell.
 ///
 /// Logging goes through `tracing`; set `RUST_LOG=fangce=debug` to raise the level.
@@ -163,6 +211,7 @@ pub fn run() -> tauri::Result<()> {
             commands::covers::cover_cleanup_orphans,
             commands::covers::cover_dedupe,
             commands::covers::cover_export,
+            commands::covers::cover_export_originals,
             commands::book::book_facets,
             commands::book::book_import,
             commands::book::book_scan_paths,
@@ -388,6 +437,16 @@ pub fn run() -> tauri::Result<()> {
                     graph_runs: Default::default(),
                 });
 
+                // Backfill compressed text and n-gram search filters on a
+                // background thread: a 5 GB library takes tens of seconds and
+                // must not delay the window. VACUUM afterwards returns the
+                // freed pages to the filesystem.
+                let compact_lib = app.state::<AppState>().library.clone();
+                let compact_covers = app.state::<AppState>().layout.covers_dir.clone();
+                tauri::async_runtime::spawn_blocking(move || {
+                    compact_storage(&compact_lib, &compact_covers);
+                });
+
                 // The floating bar's state, and nothing else: its window is
                 // built on demand, the first time a read-aloud session goes
                 // looking for it (see `commands::mini_bar`).
@@ -592,6 +651,7 @@ mod specta_bindings {
                 commands::covers::cover_cleanup_orphans,
                 commands::covers::cover_dedupe,
                 commands::covers::cover_export,
+                commands::covers::cover_export_originals,
                 commands::book::book_facets,
                 commands::book::book_images,
                 commands::book::book_source_url,

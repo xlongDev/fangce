@@ -1,9 +1,11 @@
 //! Full-text search over chapter bodies.
 //!
-//! A scan, not an index. `chapters.content` is read straight off the table and
-//! matched with `LIKE '%needle%'`. On the library this was first measured on
-//! (83 M characters) that was ~150 ms. On a 3744-book / 1.7 GB library the same
-//! scan takes ~17 s — text volume, not query shape, is the cost.
+//! A prefiltered scan, not a general index. `chapters.content` holds zstd
+//! frames, so each candidate chapter is decoded in Rust and matched with
+//! `to_lowercase().contains`. A compact per-chapter 3-gram Bloom filter
+//! (`chapters.ngram`, ~420 MB for 415k chapters) rejects ~95% of chapters
+//! before decoding, with no false negatives. Text volume is still the cost of
+//! a library-wide query; scope narrows it further.
 //!
 //! This replaced an FTS5 table with the `trigram` tokenizer (migration v4), and
 //! the numbers are why. On the 83 M-character library the index cost 1.12 GB
@@ -17,19 +19,19 @@
 //! `book_ids` and `select` builds `c.book_id IN (?, ...)`, which uses the
 //! chapters primary key and scans only those books' text. 389 books — the
 //! favorites subset of that 3744-book library — answer in ~0.33 s instead of
-//! 17 s. A library-wide query still scans everything; the UI offers scope as
-//! an explicit choice rather than silently narrowing the result set.
+//! 17 s. A library-wide query scans the compact filters and only decodes
+//! candidates; the UI offers scope as an explicit choice rather than silently
+//! narrowing the result set.
 //!
 //! A hit carries the character offset of the match inside the chapter so the
 //! reader can scroll straight to the paragraph holding it.
 
 use std::collections::HashMap;
 
-use rusqlite::{Connection, params};
+use rusqlite::{Connection, params, types::ValueRef};
 use serde::Serialize;
 
 use crate::error::AppResult;
-use crate::library::repository;
 
 /// Characters wrapping the matched run inside [`SearchHit::snippet`].
 ///
@@ -122,29 +124,26 @@ fn select(
     book_ids: Option<&[String]>,
     limit: usize,
 ) -> AppResult<Vec<(String, String, i64)>> {
-    let pattern = repository::like_pattern(needle);
+    let needle_lower = needle.trim().to_lowercase();
     let scope = book_ids.filter(|ids| !ids.is_empty());
-    // Build the `IN` clause only when scoped. `c.book_id IN (...)` uses the
-    // chapters primary key, so a scoped query reads only those books' text;
-    // the unscoped form keeps the plain scan. The needle is always the first
-    // bind, so the placeholders start at ?2.
+    // `ngram` is a compact 3-gram Bloom filter: reject chapters that cannot
+    // match before paying to decode their zstd `content`. Build the `IN` clause
+    // only when scoped, so a scoped query reads only those books' rows.
     let sql = match scope {
         Some(ids) => format!(
-            "SELECT c.book_id, b.title, c.idx
+            "SELECT c.book_id, b.title, c.idx, c.content, c.ngram
                FROM chapters c
                JOIN books_live b ON b.id = c.book_id
-              WHERE c.content LIKE ?1 ESCAPE '\\'
-                AND c.book_id IN ({})",
+              WHERE c.book_id IN ({})",
             std::iter::repeat_n("?", ids.len()).collect::<Vec<_>>().join(", ")
         ),
-        None => "SELECT c.book_id, b.title, c.idx
+        None => "SELECT c.book_id, b.title, c.idx, c.content, c.ngram
                    FROM chapters c
-                   JOIN books_live b ON b.id = c.book_id
-                  WHERE c.content LIKE ?1 ESCAPE '\\'"
+                   JOIN books_live b ON b.id = c.book_id"
             .to_string(),
     };
     let mut stmt = conn.prepare(&sql)?;
-    let mut binds: Vec<&dyn rusqlite::ToSql> = vec![&pattern];
+    let mut binds: Vec<&dyn rusqlite::ToSql> = Vec::new();
     if let Some(ids) = scope {
         binds.extend(ids.iter().map(|id| id as &dyn rusqlite::ToSql));
     }
@@ -156,6 +155,15 @@ fn select(
     let mut titles: HashMap<String, String> = HashMap::new();
     let mut hits: HashMap<String, Vec<i64>> = HashMap::new();
     while let Some(row) = rows.next()? {
+        if let ValueRef::Blob(index) = row.get_ref(4)?
+            && !crate::library::retrieval::ngram::may_contain(index, &needle_lower)
+        {
+            continue;
+        }
+        let content = crate::db::text::text_of(row, 3)?;
+        if !content.to_lowercase().contains(&needle_lower) {
+            continue;
+        }
         let id: String = row.get(0)?;
         let title: String = row.get(1)?;
         let idx: i64 = row.get(2)?;
@@ -194,7 +202,7 @@ fn body(conn: &Connection, book_id: &str, idx: i64) -> AppResult<(String, String
         .query_row(
             "SELECT title, content FROM chapters WHERE book_id = ?1 AND idx = ?2",
             params![book_id, idx],
-            |row| Ok((row.get(0)?, row.get(1)?)),
+            |row| Ok((row.get(0)?, crate::db::text::text_of(row, 1)?)),
         )
         .ok();
     Ok(found.unwrap_or_default())

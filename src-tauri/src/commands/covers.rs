@@ -4,6 +4,9 @@
 //! directory walks and file renames run on a blocking task so a few hundred
 //! covers never stall the UI thread.
 
+use std::collections::HashSet;
+use std::path::PathBuf;
+
 use base64::Engine as _;
 use tauri::State;
 
@@ -176,4 +179,51 @@ pub async fn cover_export(
     })
     .await
     .map_err(|err| crate::error::AppError::Message(format!("导出封面被中断：{err}")))?
+}
+
+/// `cover.export_originals` — extract the book's own embedded cover from its
+/// source file at full resolution, bypassing the 800 px thumbnail in `covers/`.
+///
+/// Nothing is written back into the data directory: exporting an original
+/// costs no disk space. `keys` are book ids. Books whose source is missing or
+/// whose format has no embedded cover are skipped, and the existing
+/// `cover.export` stays responsible for downloaded catalogue covers (whose
+/// original bytes only existed on the network).
+#[tauri::command]
+#[specta::specta]
+pub async fn cover_export_originals(
+    state: State<'_, AppState>,
+    keys: Vec<String>,
+    dest: String,
+) -> AppResult<usize> {
+    let library = state.library.clone();
+    let target = PathBuf::from(&dest);
+    if !target.is_dir() {
+        return Err(AppError::InvalidArgument("目标文件夹不存在".into()));
+    }
+    let wanted: HashSet<String> = keys.into_iter().collect();
+    tauri::async_runtime::spawn_blocking(move || {
+        let books = library.with(|conn| covers::source_books(conn, &wanted))?;
+        let mut written = 0;
+        for (_id, title, file_path, format) in books {
+            let Some(format) = crate::document::BookFormat::parse(&format) else {
+                continue;
+            };
+            let Ok(metadata) =
+                crate::document::read_metadata(std::path::Path::new(&file_path), format)
+            else {
+                continue;
+            };
+            let Some(cover) = metadata.cover else { continue };
+            let extension = crate::document::safe_image_extension(&cover.extension);
+            let base = covers::export_name(Some(&title), &format!("orig.{extension}"));
+            let file_name = covers::unique_export_name(&base, &target);
+            if std::fs::write(target.join(file_name), &cover.bytes).is_ok() {
+                written += 1;
+            }
+        }
+        Ok::<usize, AppError>(written)
+    })
+    .await
+    .map_err(|err| AppError::Message(format!("导出原书封面被中断：{err}")))?
 }

@@ -52,10 +52,18 @@ pub fn insert(tx: &Transaction<'_>, book_id: &str, chapters: &[RawChapter]) -> A
             .unwrap_or_else(|| crate::document::untitled_section(index + 1));
         let content = chapter.paragraphs.join("\n");
         let chars = content.chars().count();
+        let ngram = crate::library::retrieval::ngram::build(&content);
         tx.execute(
-            "INSERT INTO chapters (book_id, idx, title, content, chars) \
-             VALUES (?1, ?2, ?3, ?4, ?5)",
-            params![book_id, index as i64, title, content, chars as i64],
+            "INSERT INTO chapters (book_id, idx, title, content, chars, ngram) \
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+            params![
+                book_id,
+                index as i64,
+                title,
+                crate::db::text::encode(&content)?,
+                chars as i64,
+                ngram
+            ],
         )?;
     }
     // What `insert` writes is the current extraction: PDF paragraphs are
@@ -121,7 +129,14 @@ pub fn content(conn: &Connection, book_id: &str, idx: usize) -> AppResult<Option
             "SELECT c.title, c.content, b.format, b.chapters_reflowed FROM chapters c \
              JOIN books b ON b.id = c.book_id WHERE c.book_id = ?1 AND c.idx = ?2",
             params![book_id, idx as i64],
-            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get::<_, i64>(3)? != 0)),
+            |row| {
+                Ok((
+                    row.get(0)?,
+                    crate::db::text::text_of(row, 1)?,
+                    row.get(2)?,
+                    row.get::<_, i64>(3)? != 0,
+                ))
+            },
         )
         .ok();
     let Some((title, content, format, reflowed)) = found else { return Ok(None) };
@@ -149,7 +164,7 @@ pub fn images(conn: &Connection, book_id: &str) -> AppResult<Vec<BookImage>> {
     let mut images = Vec::new();
     while let Some(row) = rows.next()? {
         let idx = row.get::<_, i64>(0)? as usize;
-        let content: String = row.get(1)?;
+        let content = crate::db::text::text_of(row, 1)?;
         for line in content.split('\n') {
             if let Some(path) = line.strip_prefix(document::IMAGE_PARAGRAPH_PREFIX) {
                 images.push(BookImage { chapter_idx: idx, path: path.to_string() });

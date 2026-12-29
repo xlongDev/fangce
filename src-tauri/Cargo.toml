@@ -35,7 +35,7 @@ serde_json = "1.0.157"
 thiserror = "2.0.21"
 tracing = "0.1.44"
 tracing-subscriber = { version = "0.3.23", features = ["env-filter"] }
-rusqlite = { version = "0.43", features = ["bundled"] }
+rusqlite = { version = "0.43", features = ["bundled", "functions"] }
 zip = "9.9.0"
 quick-xml = "0.42"
 sha2 = "0.11.3"
@@ -76,9 +76,17 @@ futures-util = "0.3.34"
 # PDF text and metadata. Chromium's PDFium, loaded at runtime from the
 # prebuilt shared library `scripts/fetch-pdfium.mjs` fetches — pdf-extract
 # (pure Rust, latest 0.12.1) dropped CJK glyphs and inserted glyph spacing,
-# which broke search, summaries and read-aloud. `image` is only for page
-# rendering, which the frontend's pdf.js already owns, so it is off.
+# which broke search, summaries and read-aloud. Page rendering belongs to the
+# frontend's pdf.js; `image` is enabled below only for cover downscaling.
 pdfium-render = { version = "0.9.8", default-features = false, features = ["pdfium_latest", "thread_safe"] }
+# Downscaling cover images before they hit `covers/`: an uncompressed 6400 px
+# scan is 8 MB for a ~150 px shelf card. Only jpeg/png/webp decoding and jpeg
+# encoding are enabled; page rendering still belongs to the frontend's pdf.js.
+image = { version = "0.25.10", default-features = false, features = ["jpeg", "png", "webp"] }
+# `image`'s own WebP encoder is lossless only (VP8L); lossy q85 needs libwebp
+# through this binding. Same dimensions as the old JPEG cover, ~17% smaller
+# and ~2.5 dB sharper (see `library::covers::normalize`).
+webp = { version = "0.3.1", default-features = false }
 base64 = "0.23.1"
 tokio-tungstenite = { version = "0.30.0", features = ["rustls-tls-native-roots"] }
 # Only here to pin the process-level CryptoProvider (see `tts.rs::connect`):
@@ -113,6 +121,10 @@ tauri-plugin-single-instance = { version = "2.5.5", features = ["deep-link"] }
 # Imported StarDict dictionaries ship their bodies as `.dict.dz`. Inflated on
 # the way in so a lookup is a seek and a read (see `library/dictionaries.rs`).
 flate2 = "1.1.11"
+# `chapters.content` holds the extracted full text of every book. Stored as a
+# zstd frame (BLOB) so a 4000-book library stays ~2.3 GB instead of ~5.2 GB;
+# `db::text` registers SQL functions that also read pre-migration plain TEXT.
+zstd = "0.14.5"
 # Send to Kindle: one authenticated SMTP message with an EPUB attachment.
 # `aws-lc-rs` matches the rustls provider pinned below; rustls-native-certs keeps
 # the usual relay certs working without shipping a separate root store.

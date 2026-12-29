@@ -91,6 +91,23 @@ pub enum BookFormat {
 }
 
 impl BookFormat {
+    /// Parses the format string stored in `books.format`.
+    pub fn parse(value: &str) -> Option<Self> {
+        Some(match value {
+            "epub" => Self::Epub,
+            "pdf" => Self::Pdf,
+            "mobi" => Self::Mobi,
+            "azw" => Self::Azw,
+            "azw3" => Self::Azw3,
+            "prc" => Self::Prc,
+            "fb2" => Self::Fb2,
+            "cbz" => Self::Cbz,
+            "markdown" => Self::Markdown,
+            "txt" => Self::Text,
+            _ => return None,
+        })
+    }
+
     /// Stable value stored in SQLite and sent to the frontend.
     pub fn as_str(self) -> &'static str {
         match self {

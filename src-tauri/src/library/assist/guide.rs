@@ -310,11 +310,11 @@ pub(crate) fn chapter_titles(conn: &Connection, book_id: &str) -> AppResult<Vec<
 
 fn chapter_opening(conn: &Connection, book_id: &str, idx: i64, chars: usize) -> AppResult<String> {
     let text: String = conn.query_row(
-        "SELECT substr(content, 1, ?3) FROM chapters WHERE book_id = ?1 AND idx = ?2",
-        params![book_id, idx, chars as i64],
-        |row| row.get(0),
+        "SELECT content FROM chapters WHERE book_id = ?1 AND idx = ?2",
+        params![book_id, idx],
+        |row| crate::db::text::text_of(row, 0),
     )?;
-    Ok(text.trim().to_string())
+    Ok(text.chars().take(chars).collect::<String>().trim().to_string())
 }
 
 /// One sampled chapter: which chapter it is, what it is called, how it opens.

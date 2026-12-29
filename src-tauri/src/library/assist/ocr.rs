@@ -81,8 +81,15 @@ pub fn write_page(library: &Library, book_id: &str, page: usize, text: &str) -> 
     let chars = body.chars().count();
     library.with(|conn| {
         let changed = conn.execute(
-            "UPDATE chapters SET content = ?3, chars = ?4 WHERE book_id = ?1 AND idx = ?2",
-            params![book_id, page as i64, body, chars as i64],
+            "UPDATE chapters SET content = ?3, chars = ?4, ngram = ?5 \
+             WHERE book_id = ?1 AND idx = ?2",
+            params![
+                book_id,
+                page as i64,
+                crate::db::text::encode(&body)?,
+                chars as i64,
+                crate::library::retrieval::ngram::build(&body)
+            ],
         )?;
         if changed == 0 {
             return Err(AppError::NotFound(format!("这本书没有第 {} 页的章节", page + 1)));

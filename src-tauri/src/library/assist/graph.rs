@@ -345,7 +345,7 @@ pub async fn build(
         while let Some(row) = rows.next()? {
             out.push((
                 row.get::<_, i64>(0)? as usize,
-                row.get::<_, String>(1)?,
+                crate::db::text::text_of(row, 1)?,
                 row.get::<_, i64>(2)? as usize,
             ));
         }

@@ -14,6 +14,7 @@
 //! closure; long reads go through [`Library::with_read`].
 
 pub mod migrations;
+pub mod text;
 
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard};
@@ -262,7 +263,7 @@ pub fn data_dir() -> AppResult<PathBuf> {
 /// Called once at startup. A library whose index was just dropped is the case
 /// this exists for; a library that has been deleting books for a year is the
 /// same case, slower.
-fn compact_if_fragmented(conn: &Connection) -> AppResult<()> {
+pub(crate) fn compact_if_fragmented(conn: &Connection) -> AppResult<()> {
     let free: i64 = conn.pragma_query_value(None, "freelist_count", |row| row.get(0))?;
     let page: i64 = conn.pragma_query_value(None, "page_size", |row| row.get(0))?;
     let reclaimable = free.saturating_mul(page);

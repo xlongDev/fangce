@@ -175,7 +175,7 @@ pub fn chapter_haystacks(
     while let Some(row) = rows.next()? {
         // `idx` is an integer column; annotation rows carry it as a `usize`.
         let idx = row.get::<_, i64>(0)?.max(0) as usize;
-        let content = row.get::<_, String>(1)?;
+        let content = crate::db::text::text_of(row, 1)?;
         chapters.push((idx, Haystack::new(&content)));
     }
     Ok((!chapters.is_empty()).then_some(chapters))

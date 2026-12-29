@@ -466,6 +466,8 @@ pub async fn metadata_apply(
             if let Some((_, bytes)) = covers.iter().find(|(id, _)| id == &item.id)
                 && let Some(extension) = metadata::image_extension(bytes)
             {
+                let (bytes, extension) =
+                    crate::library::covers::store_bytes(bytes.clone(), extension);
                 // `.dl.` marks a cover this app downloaded from a catalogue
                 // (Douban / NeoDB), so the storage report can count downloaded
                 // covers without mistaking a book's own embedded picture for

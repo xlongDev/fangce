@@ -924,7 +924,8 @@ pub async fn book_cover_save(
     tauri::async_runtime::spawn_blocking(move || {
         // Only touch the disk for books the library actually knows.
         library.with(|conn| library::repository::get(conn, &id))?;
-        let target = layout.covers_dir.join(format!("{id}.png"));
+        let (bytes, extension) = library::covers::store_bytes(bytes, "png");
+        let target = layout.covers_dir.join(format!("{id}.{extension}"));
         std::fs::write(&target, &bytes)?;
         library
             .with(|conn| {
@@ -1403,6 +1404,7 @@ fn write_update(
 
         let mut saved = false;
         if let Some((bytes, extension)) = cover {
+            let (bytes, extension) = library::covers::store_bytes(bytes.to_vec(), extension);
             // `.dl.` marks a cover downloaded from a catalogue (this path is
             // the "换成这张" flow). The storage report counts only these, not
             // the picture embedded in the book's own file.

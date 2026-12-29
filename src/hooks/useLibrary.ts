@@ -253,6 +253,15 @@ export function useExportCovers() {
   });
 }
 
+/** Exports full-resolution embedded covers extracted on demand from source
+ *  books. Nothing is written to the library data directory. */
+export function useExportOriginalCovers() {
+  return useMutation({
+    mutationFn: ({ keys, dest }: { keys: string[]; dest: string }) =>
+      ipc.coverExportOriginals(keys, dest),
+  });
+}
+
 function useInvalidateShelf() {
   const queryClient = useQueryClient();
   return () => queryClient.invalidateQueries({ queryKey: ["books"] });

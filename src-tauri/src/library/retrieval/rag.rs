@@ -157,7 +157,7 @@ fn chapter_chunks(conn: &Connection, book_id: &str) -> AppResult<Vec<ChapterText
     let mut out = Vec::new();
     while let Some(row) = rows.next()? {
         let idx: i64 = row.get(0)?;
-        let content: String = row.get(1)?;
+        let content = crate::db::text::text_of(row, 1)?;
         let offsets = chunk_offsets(&content, TARGET_CHARS);
         out.push(ChapterText { idx: idx as usize, content, offsets });
     }

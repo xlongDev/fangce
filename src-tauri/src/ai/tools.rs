@@ -469,7 +469,7 @@ async fn read_chapter(ctx: &ToolContext<'_>, arguments: &Value) -> Result<ToolOu
                 .query_row(
                     "SELECT title, content FROM chapters WHERE book_id = ?1 AND idx = ?2",
                     rusqlite::params![book_id, idx as i64],
-                    |row| Ok((row.get(0)?, row.get(1)?)),
+                    |row| Ok((row.get(0)?, crate::db::text::text_of(row, 1)?)),
                 )
                 .ok())
         })
@@ -788,7 +788,7 @@ fn make_wordcloud(ctx: &ToolContext<'_>, arguments: &Value) -> Result<ToolOutcom
                     .query_row(
                         "SELECT content FROM chapters WHERE book_id = ?1 AND idx = ?2",
                         rusqlite::params![book_id, chapter - 1],
-                        |row| row.get(0),
+                        |row| crate::db::text::text_of(row, 0),
                     )
                     .ok())
             })
@@ -857,16 +857,21 @@ fn book_sample(
     // Under 防剧透 the count stops at the reader's position, or a cloud of the
     // whole book would name a character who has not appeared yet.
     let ceiling = max_chapter.map_or(i64::MAX, |limit| limit as i64);
-    let total: usize = ctx
+    let (total, bodies): (usize, Vec<String>) = ctx
         .library
         .with(|conn| {
-            let chars: i64 = conn.query_row(
-                "SELECT COALESCE(SUM(LENGTH(content)), 0) FROM chapters \
-                 WHERE book_id = ?1 AND idx <= ?2",
-                rusqlite::params![book_id, ceiling],
-                |row| row.get(0),
+            let mut stmt = conn.prepare(
+                "SELECT content FROM chapters WHERE book_id = ?1 AND idx <= ?2 ORDER BY idx",
             )?;
-            Ok(chars.max(0) as usize)
+            let mut rows = stmt.query(rusqlite::params![book_id, ceiling])?;
+            let mut bodies = Vec::new();
+            let mut total = 0;
+            while let Some(row) = rows.next()? {
+                let body = crate::db::text::text_of(row, 0)?;
+                total += body.chars().count();
+                bodies.push(body);
+            }
+            Ok((total, bodies))
         })
         .map_err(|err| err.to_string())?;
 
@@ -876,25 +881,15 @@ fn book_sample(
     let budget = total.min(SAMPLE_CHARS).min(MAX_BOOK_CHARS);
     let sampled = (total > SAMPLE_CHARS).then_some(total);
 
-    let slices = ctx
-        .library
-        .with(|conn| {
-            let mut stmt = conn.prepare(
-                "SELECT content FROM chapters WHERE book_id = ?1 AND idx <= ?2 ORDER BY idx",
-            )?;
-            let mut rows = stmt.query(rusqlite::params![book_id, ceiling])?;
-            let mut out = Vec::new();
-            while let Some(row) = rows.next()? {
-                let content: String = row.get(0)?;
-                let chars = content.chars().count();
-                // Ceiling, so a chapter shorter than the average still lends a
-                // character rather than vanishing from the sample.
-                let share = (chars * budget).div_ceil(total);
-                out.push(middle_slice(&content, share).to_string());
-            }
-            Ok(out)
+    let slices = bodies
+        .iter()
+        .map(|content| {
+            // Ceiling, so a chapter shorter than the average still lends a
+            // character rather than vanishing from the sample.
+            let share = (content.chars().count() * budget).div_ceil(total);
+            middle_slice(content, share).to_string()
         })
-        .map_err(|err| err.to_string())?;
+        .collect();
 
     Ok((slices, sampled))
 }

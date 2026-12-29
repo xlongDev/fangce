@@ -17,7 +17,7 @@ mod assist;
 mod io;
 mod lookup;
 mod marks;
-mod retrieval;
+pub(crate) mod retrieval;
 mod shelf;
 mod transfer;
 

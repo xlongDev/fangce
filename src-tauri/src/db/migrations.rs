@@ -986,6 +986,17 @@ ALTER TABLE books ADD COLUMN chapters_index_failed TEXT;
 ALTER TABLE books ADD COLUMN chapters_reflowed INTEGER NOT NULL DEFAULT 0;
 "#,
     },
+    Migration {
+        version: 43,
+        name: "chapter_ngram_index",
+        // Full-library search decodes every chapter's zstd frame to match a
+        // word. A compact per-chapter 3-gram Bloom filter (see
+        // `library::retrieval::ngram`) skips ~95% of the decoding without ever
+        // producing a false negative. Backfilled in bounded batches at start.
+        sql: r#"
+ALTER TABLE chapters ADD COLUMN ngram BLOB;
+"#,
+    },
 ];
 
 /// Applies every pending migration and returns the resulting schema version.

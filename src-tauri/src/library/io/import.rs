@@ -444,12 +444,12 @@ fn import_book(
         copied
     };
 
-    let cover_path = match &metadata.cover {
+    let cover_path = match metadata.cover {
         Some(cover) => {
-            let target = layout
-                .covers_dir
-                .join(format!("{id}.{}", document::safe_image_extension(&cover.extension)));
-            fs::write(&target, &cover.bytes)?;
+            let extension = document::safe_image_extension(&cover.extension);
+            let (bytes, extension) = crate::library::covers::store_bytes(cover.bytes, &extension);
+            let target = layout.covers_dir.join(format!("{id}.{extension}"));
+            fs::write(&target, &bytes)?;
             Some(target)
         }
         None => None,
