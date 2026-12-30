@@ -1573,6 +1573,21 @@ button {
     0 1px 2px color-mix(in srgb, var(--glass-edge) 60%, transparent);
 }
 
+/* The metadata sheet scrolls its own body, so `glass`'s 0 18px 50px drop
+   from the last visible field is cut by the scroll container into a hard
+   dark band above the footer — the same clipping 990e4f0 fixed for the tag
+   review list. Inside this scroller keep the fill, sweep, rim and four lit
+   edges, and drop the wide outer shadow. Plain descendant rule on purpose:
+   it has to win over the `glass` utility later in the layer order (same
+   reason as `.shelf-toolbar-legible .glass`). */
+.meta-sheet-scroll .glass {
+  box-shadow:
+    inset 0 1px 0 var(--highlight),
+    inset 0 -1px 0 var(--glass-edge),
+    inset 1px 0 0 var(--glass-side),
+    inset -1px 0 0 var(--glass-side);
+}
+
 /* Reduced transparency turns the top-level material opaque and drops the blur,
    which is also the cheapest path on low-end GPUs. */
 @media (prefers-reduced-transparency: reduce) {

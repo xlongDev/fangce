@@ -1,7 +1,12 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 
 import { ipc, isDesktopRuntime } from "@/lib/ipc";
-import type { CleanupApply, CleanupSuggestion, PlaceholderFix } from "@/types/ipc";
+import type {
+  CleanupApply,
+  CleanupSuggestion,
+  ImprintSuggestion,
+  PlaceholderFix,
+} from "@/types/ipc";
 
 /** Books whose author list still carries a placeholder. Read-only, desktop only. */
 export function usePlaceholderAuthors(open: boolean) {
@@ -28,6 +33,13 @@ export function useCleanPlaceholderAuthors() {
 export function useCleanupOne() {
   return useMutation<CleanupSuggestion, Error, string>({
     mutationFn: (id) => ipc.aiCleanBook(id),
+  });
+}
+
+/** 单本提取版权页：读书的前几页，抽出出版社、出版年、ISBN 与简介，只返回建议，不写库。 */
+export function useImprintOne() {
+  return useMutation<ImprintSuggestion, Error, string>({
+    mutationFn: (id) => ipc.aiImprintBook(id),
   });
 }
 

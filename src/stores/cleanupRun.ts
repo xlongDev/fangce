@@ -49,6 +49,8 @@ export interface CleanupRunState {
   closeSheet: () => void;
   /** 整轮丢弃，回到空闲。 */
   dismiss: () => void;
+  /** 从建议列表里移除一本（已通过「在线补全」保存）。 */
+  drop: (bookId: string) => void;
 }
 
 const idle = {
@@ -118,6 +120,7 @@ export const useCleanupRun = create<CleanupRunState>((set, get) => ({
     runToken += 1;
     set({ ...idle, runId: get().runId });
   },
+  drop: (bookId) => set((state) => ({ rows: state.rows.filter((row) => row.bookId !== bookId) })),
 }));
 
 function chunks<T>(list: T[], size: number): T[][] {

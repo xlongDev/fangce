@@ -48,7 +48,7 @@ test("a Kindle book's list-valued language lands as one string", async ({ page }
   await expect(page.getByRole("textbox", { name: "书名", exact: true })).toHaveValue("Kindle 样书");
   // The defect, pinned: one string, taken from the front of the list, and the
   // shell still standing — an unnormalised row takes it down before this reads.
-  await expect(page.getByRole("textbox", { name: "语言", exact: true })).toHaveValue("zh");
+  await expect(page.getByRole("combobox", { name: "语言", exact: true })).toHaveValue("zh");
   await expect(page.getByText("这个界面出错了")).toHaveCount(0);
 });
 

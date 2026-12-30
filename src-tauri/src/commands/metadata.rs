@@ -72,7 +72,8 @@ pub async fn metadata_search(
         Some(text) => (text.to_string(), authors.unwrap_or_default()),
         None => (book.title.clone(), book.authors.clone()),
     };
-    let lookup = Lookup::new(&query_title, &query_authors, book.isbn.is_none());
+    let lookup = Lookup::new(&query_title, &query_authors, book.isbn.is_none())
+        .with_isbn(book.isbn.as_deref());
     if let Some(provider) = &custom {
         return metadata::search(&client, provider, &lookup, SEARCH_DEPTH).await;
     }
@@ -168,7 +169,8 @@ pub async fn metadata_propose(
             let attempts = attempts.clone();
             let customs = customs.clone();
             async move {
-                let lookup = Lookup::new(&target.title, &target.authors, target.isbn.is_none());
+                let lookup = Lookup::new(&target.title, &target.authors, target.isbn.is_none())
+                    .with_isbn(target.isbn.as_deref());
                 // A failure is reported per book, not swallowed into 「没有找到」:
                 // a reader whose network is down was being told to try a better
                 // title. One book failing still leaves the other twenty-nine

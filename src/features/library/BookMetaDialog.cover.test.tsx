@@ -156,6 +156,9 @@ describe("the cover a candidate brings", () => {
     expect(screen.getByRole("button", { name: /换成这张/ })).toBeInTheDocument();
     expect(screen.queryByText("保存时替换")).not.toBeInTheDocument();
     expect(screen.getByAltText("现在的封面")).toBeInTheDocument();
+    // 两张封面同尺寸、中间有箭头——不是一大一小两枚缩略图。
+    expect(screen.getByAltText("现在的封面")).toHaveClass("h-14", "w-10");
+    expect(screen.getByText("→")).toBeInTheDocument();
 
     await user.click(screen.getByRole("button", { name: "保存" }));
     expect(coverOfSave(onSave)).toBeNull();

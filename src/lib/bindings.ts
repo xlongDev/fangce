@@ -797,6 +797,14 @@ export const commands = {
   aiCleanBook: (id: string, options?: InvokeOptions) =>
     __TAURI_INVOKE<CleanupSuggestion>("ai_clean_book", { id }, options),
   /**
+   *  `ai.imprintBook` — reads the book's first few pages (copyright page, title
+   *  page) and extracts publisher / year / ISBN / description from them, with a
+   *  verbatim snippet for the reader to check. Returns a suggestion only; the
+   *  edit sheet fills its form and the reader still presses 保存.
+   */
+  aiImprintBook: (id: string, options?: InvokeOptions) =>
+    __TAURI_INVOKE<ImprintSuggestion_Serialize>("ai_imprint_book", { id }, options),
+  /**
    *  `ai.cleanApply` — writes the rows the reader kept, one transaction, logged as
    *  `ai` and undoable.
    */
@@ -3818,6 +3826,31 @@ export type ImportProgress = {
   done: number;
   total: number;
   path: string;
+};
+
+/**  一条提取建议。`None` 表示原文里没有这个字段，表单保持原值。 */
+export type ImprintSuggestion = ImprintSuggestion_Serialize | ImprintSuggestion_Deserialize;
+
+/**  一条提取建议。`None` 表示原文里没有这个字段，表单保持原值。 */
+export type ImprintSuggestion_Deserialize = {
+  bookId: string;
+  publisher?: string | null;
+  publishedYear?: number | null;
+  isbn?: string | null;
+  description?: string | null;
+  /**  原文摘录，供读者核对（「原文依据」）。 */
+  evidence: string;
+};
+
+/**  一条提取建议。`None` 表示原文里没有这个字段，表单保持原值。 */
+export type ImprintSuggestion_Serialize = {
+  bookId: string;
+  publisher: string | null;
+  publishedYear: number | null;
+  isbn: string | null;
+  description: string | null;
+  /**  原文摘录，供读者核对（「原文依据」）。 */
+  evidence: string;
 };
 
 /**

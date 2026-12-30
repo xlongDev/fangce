@@ -1,6 +1,8 @@
 import { useState, type ReactNode } from "react";
 import {
   ArrowSquareOut,
+  BookOpen,
+  CaretDown,
   ImageSquare,
   MagnifyingGlass,
   Sparkle,
@@ -10,12 +12,13 @@ import { open as openDialog } from "@tauri-apps/plugin-dialog";
 import { openUrl } from "@tauri-apps/plugin-opener";
 
 import { GlassButton } from "@/components/glass/button";
-import { GlassInput } from "@/components/glass/input";
+import { GlassInput, GlassSelect } from "@/components/glass/input";
 import { GlassDialog } from "@/components/glass/overlay";
 import { CoverThumb } from "@/features/library/CoverThumb";
+import { GeneratedCover } from "@/features/library/GeneratedCover";
 import { formatFileSize } from "@/features/library/format";
 import { useBookInfo } from "@/hooks/useLibrary";
-import { useCleanupOne } from "@/hooks/useCleanup";
+import { useCleanupOne, useImprintOne } from "@/hooks/useCleanup";
 import {
   type Source,
   useLocalCoverPreview,
@@ -60,6 +63,23 @@ const LIMITS = {
   isbn: 20,
 };
 
+/** 语言从自由文本改成选择器：库里 `zh` / `zh-CN` / `en` / `Chinese` / `und`
+ *  什么都有，读者也不知道该填哪个码。值就是库里存的字符串，标签带上代码。
+ *  当前值不在表里时原样列成一个选项（不强制映射），选「自定义…」仍可手填。 */
+const LANGUAGES: { value: string; label: string }[] = [
+  { value: "zh", label: "中文 (zh)" },
+  { value: "zh-CN", label: "简体中文 (zh-CN)" },
+  { value: "zh-TW", label: "繁体中文 (zh-TW)" },
+  { value: "en", label: "英文 (en)" },
+  { value: "ja", label: "日文 (ja)" },
+  { value: "ko", label: "韩文 (ko)" },
+  { value: "fr", label: "法文 (fr)" },
+  { value: "de", label: "德文 (de)" },
+  { value: "es", label: "西班牙文 (es)" },
+  { value: "ru", label: "俄文 (ru)" },
+];
+const CUSTOM_LANGUAGE = "__custom__";
+
 /** 添加日期 is read, never written — it is when the file arrived, not a fact
  *  about the book, and the reader has no way to know a better one. */
 const ADDED = new Intl.DateTimeFormat("zh-CN", {
@@ -85,9 +105,18 @@ function Fact({ label, value }: { label: string; value: string }) {
   );
 }
 
+/** 打开时先填进表单的值（例如 AI 整理出的干净书名/副标题/作者），不改库里的书。 */
+export interface BookMetaSeed {
+  title?: string;
+  subtitle?: string;
+  authors?: string[];
+}
+
 interface BookMetaDialogProps {
   /** `null` keeps the sheet closed. */
   book: BookSummary | null;
+  /** 表单初始值覆盖（AI 整理建议）；未给的字段仍取 `book` 上的值。 */
+  initial?: BookMetaSeed;
   busy?: boolean;
   onCancel: () => void;
   /** `coverUrl` is a catalogue picture to fetch with this save, `coverPath` a
@@ -96,7 +125,7 @@ interface BookMetaDialogProps {
   onSave: (patch: BookMetadataPatch, coverUrl: string | null, coverPath: string | null) => void;
 }
 
-export function BookMetaDialog({ book, busy, onCancel, onSave }: BookMetaDialogProps) {
+export function BookMetaDialog({ book, initial, busy, onCancel, onSave }: BookMetaDialogProps) {
   return (
     <GlassDialog
       open={book !== null}
@@ -105,13 +134,20 @@ export function BookMetaDialog({ book, busy, onCancel, onSave }: BookMetaDialogP
       }}
       title="书籍信息"
       description={book ? `《${book.title}》` : undefined}
-      widthClass="w-[min(92vw,480px)]"
+      widthClass="w-[min(92vw,560px)]"
     >
       {/* Keyed by the book: the form starts from that book's values, and a
           remount resets it without an effect — opening B right after A must not
           inherit A's half-typed title. */}
       {book && (
-        <BookMetaForm key={book.id} book={book} busy={busy} onCancel={onCancel} onSave={onSave} />
+        <BookMetaForm
+          key={book.id}
+          book={book}
+          initial={initial}
+          busy={busy}
+          onCancel={onCancel}
+          onSave={onSave}
+        />
       )}
     </GlassDialog>
   );
@@ -119,6 +155,7 @@ export function BookMetaDialog({ book, busy, onCancel, onSave }: BookMetaDialogP
 
 interface BookMetaFormProps {
   book: BookSummary;
+  initial?: BookMetaSeed;
   busy?: boolean;
   onCancel: () => void;
   /** `coverUrl` is a catalogue picture to fetch with this save, `coverPath` a
@@ -144,12 +181,15 @@ const splitAuthors = (value: string): string[] =>
     .map((name) => name.trim())
     .filter((name) => name.length > 0);
 
-function BookMetaForm({ book, busy, onCancel, onSave }: BookMetaFormProps) {
-  const [title, setTitle] = useState(book.title);
-  const [authors, setAuthors] = useState(book.authors.join(", "));
-  const [subtitle, setSubtitle] = useState(book.subtitle ?? "");
+function BookMetaForm({ book, initial, busy, onCancel, onSave }: BookMetaFormProps) {
+  const [title, setTitle] = useState(initial?.title ?? book.title);
+  const [authors, setAuthors] = useState((initial?.authors ?? book.authors).join(", "));
+  const [subtitle, setSubtitle] = useState(initial?.subtitle ?? book.subtitle ?? "");
   const [publisher, setPublisher] = useState(book.publisher ?? "");
   const [language, setLanguage] = useState(book.language ?? "");
+  /** 「自定义…」被选中时在下面露出输入框；当前值不在预设表里不算自定义模式，
+   *  而是作为「（当前值）」选项原样显示，打开对话框不会突然多出一个输入框。 */
+  const [languageCustom, setLanguageCustom] = useState(false);
   const [description, setDescription] = useState(book.description ?? "");
   const [isbn, setIsbn] = useState(book.isbn ?? "");
   /** A string, not a number: a half-typed year is a state the input has to be
@@ -180,10 +220,14 @@ function BookMetaForm({ book, busy, onCancel, onSave }: BookMetaFormProps) {
    *  and picking one must clear the other so one click never writes two covers. */
   const [localCover, setLocalCover] = useState<{ path: string; preview: string } | null>(null);
   /** Candidates from the last 查找, or `null` when the reader has not asked. */
+  /** 只读事实默认收起成一行摘要，点开才看六项。 */
+  const [factsOpen, setFactsOpen] = useState(false);
   const [candidates, setCandidates] = useState<Candidate[] | null>(null);
   const search = useMetadataSearch();
   /** 单本 AI 识别：把脏书名拆成干净书名、副标题、作者，只填表单不写库。 */
   const cleanupOne = useCleanupOne();
+  /** 单本版权页提取：读书的前几页，抽出出版社、出版年、ISBN、简介，只填表单不写库。 */
+  const imprint = useImprintOne();
   const customSources = useMetadataSources();
   // Reader-defined sources join the sheet after the built-ins. Their button
   // says whose catalogue it is, and the host under it tells the reader where
@@ -273,11 +317,50 @@ function BookMetaForm({ book, busy, onCancel, onSave }: BookMetaFormProps) {
     patch.authors.join("\u0000") !== book.authors.join("\u0000");
 
   const valid = patch.title.length > 0;
-  /** 表单里的书名/作者与库里不同（例如刚用 AI 识别过）：查目录按表单里这行字查。 */
+  /** 表单里的书名/作者与库里不同（例如刚用 AI 识别过）：在线补全按表单里这行字查。 */
   const lookupTitle = title.trim();
   const lookupUsesForm =
     lookupTitle !== book.title ||
     splitAuthors(authors).join("\u0000") !== book.authors.join("\u0000");
+  /** 版权页提取到了至少一个字段（否则只是「前几页里没找到」，不该说已填入）。 */
+  const imprintFound = imprint.data;
+  const hasImprint =
+    imprintFound != null &&
+    (Boolean(imprintFound.publisher) ||
+      imprintFound.publishedYear != null ||
+      Boolean(imprintFound.isbn) ||
+      Boolean(imprintFound.description));
+
+  /** 只读事实默认只露这一行；划线/笔记等要展开才看。 */
+  const infoData = info.data;
+  const factsSummary = infoData
+    ? [
+        formatFileSize(infoData.fileSize),
+        book.format === "pdf" || book.format === "cbz"
+          ? `${infoData.chapterCount} 页`
+          : `约 ${Math.max(1, Math.round(infoData.totalChars / CHARS_PER_PAGE_ESTIMATE))} 页`,
+        infoData.totalChars > 0 ? `${infoData.totalChars.toLocaleString("zh-CN")} 字` : "",
+        `${infoData.chapterCount} 章`,
+      ]
+        .filter(Boolean)
+        .join(" · ")
+    : "";
+
+  /** 封面栏里「新封面」那一格：本机上传预览、目录待下载/替换的封面，或目录
+   *  候选正在征询的那张。与当前封面同尺寸（40×56、4px 圆角），不再缩成
+   *  按钮里的小图——两张封面不一样大时「换成这张」读不出是在换哪张。 */
+  const newCover = localCover ? (
+    <img
+      src={localCover.preview}
+      alt="上传的封面预览"
+      className="h-14 w-10 rounded object-cover"
+      draggable={false}
+    />
+  ) : pendingCover ? (
+    <CoverThumb url={pendingCover} className="h-14 w-10" />
+  ) : offeredCover && book.coverUrl ? (
+    <CoverThumb url={offeredCover} className="h-14 w-10" />
+  ) : null;
 
   return (
     <form
@@ -292,7 +375,96 @@ function BookMetaForm({ book, busy, onCancel, onSave }: BookMetaFormProps) {
         onSave(patch, pendingCover, localCover?.path ?? null);
       }}
     >
-      <div className="flex max-h-[62vh] flex-col gap-3 overflow-y-auto pr-1">
+      <div className="meta-sheet-scroll flex max-h-[62vh] flex-col gap-3 overflow-y-auto pr-1">
+        {/* Cover first: current and candidate are the same 40×56 tile with an
+            arrow between them — the old meta-row pair, given its own row.
+            上传封面 sits after the pair, never in front of it. */}
+        <div className="flex flex-wrap items-start gap-x-3 gap-y-2">
+          <div className="flex shrink-0 items-center gap-1.5">
+            {book.coverUrl ? (
+              <img
+                src={book.coverUrl}
+                alt="现在的封面"
+                className="h-14 w-10 rounded object-cover"
+                draggable={false}
+              />
+            ) : newCover === null ? (
+              <span className="flex h-14 w-10 items-center justify-center overflow-hidden rounded">
+                <GeneratedCover id={book.id} title={book.title} />
+              </span>
+            ) : null}
+            {newCover !== null && (
+              <>
+                {book.coverUrl && (
+                  <span aria-hidden className="text-text-3 text-xs">
+                    →
+                  </span>
+                )}
+                {newCover}
+              </>
+            )}
+          </div>
+          <div className="flex min-w-0 flex-1 flex-col gap-1">
+            <div className="flex flex-wrap items-center gap-2">
+              {/* A book that already has a picture is offered the catalogue's
+                  one rather than given it: picking a better title must not
+                  silently take the shelf's picture away. */}
+              {book.coverUrl && offeredCover && !pendingCover && (
+                <GlassButton
+                  type="button"
+                  size="sm"
+                  variant="subtle"
+                  onClick={() => {
+                    setPendingCover(offeredCover);
+                    setLocalCover(null);
+                  }}
+                >
+                  换成这张
+                </GlassButton>
+              )}
+              {isDesktopRuntime && (
+                <GlassButton
+                  type="button"
+                  size="sm"
+                  variant="subtle"
+                  title="从本机选一张 JPG、PNG、WebP 或 GIF 作为封面"
+                  disabled={coverPreview.isPending}
+                  onClick={() => void pickLocalCover()}
+                >
+                  <UploadSimple size={12} weight="bold" />
+                  {coverPreview.isPending ? "读取中…" : "上传封面"}
+                </GlassButton>
+              )}
+            </div>
+            {pendingCover && (
+              <span className="text-text-3 flex items-center gap-1.5 text-[11px] leading-relaxed">
+                <span>{book.coverUrl ? "保存时替换" : "保存时下载"}</span>
+                {book.coverUrl && (
+                  <button
+                    type="button"
+                    onClick={() => setPendingCover(null)}
+                    className="text-text-3 hover:text-text-1 focus-visible:focus-ring rounded underline"
+                  >
+                    不换
+                  </button>
+                )}
+              </span>
+            )}
+            {localCover && (
+              <span className="text-text-3 flex items-center gap-1.5 text-[11px] leading-relaxed">
+                <span>保存时上传</span>
+                <button
+                  type="button"
+                  onClick={() => setLocalCover(null)}
+                  className="text-text-3 hover:text-text-1 focus-visible:focus-ring rounded underline"
+                >
+                  不换
+                </button>
+              </span>
+            )}
+          </div>
+        </div>
+
         {/* A catalogue lookup, not an autofill: it fills the form and stops
             there. The reader still presses 保存, so nothing is written behind
             their back — and a candidate that is wrong costs one edit, not a
@@ -306,102 +478,116 @@ function BookMetaForm({ book, busy, onCancel, onSave }: BookMetaFormProps) {
             does, and each catalogue's trade-off is printed as plain text below
             the buttons — source names alone meant nothing to most readers. */}
         {isDesktopRuntime && (
-          <div className="flex flex-col gap-1.5">
-            <span className="text-text-3 flex items-center gap-1.5 text-[11px]">
-              <MagnifyingGlass size={13} className="shrink-0" />
-              在线补全信息
-            </span>
-            <div className="flex flex-wrap items-center gap-2">
-              {sources.map((source) => (
+          <div className="border-hairline flex flex-col gap-2 border-b pb-3">
+            <div className="flex flex-col gap-1">
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="text-text-3 flex w-[88px] shrink-0 items-center gap-1.5 text-[11px] whitespace-nowrap">
+                  <MagnifyingGlass size={13} className="shrink-0" />
+                  在线补全信息
+                </span>
+                {sources.map((source) => (
+                  <GlassButton
+                    key={source.key}
+                    type="button"
+                    size="sm"
+                    variant="subtle"
+                    disabled={search.isPending}
+                    onClick={() =>
+                      search.mutate(
+                        {
+                          id: book.id,
+                          source: source.key,
+                          // 表单里当前的书名与作者（例如 AI 识别后的干净书名）；
+                          // 书名空着就让后端用库里那份。
+                          title: lookupTitle || null,
+                          authors: splitAuthors(authors),
+                        },
+                        { onSuccess: setCandidates },
+                      )
+                    }
+                  >
+                    {search.isPending && search.variables?.source === source.key
+                      ? "查找中…"
+                      : source.label}
+                  </GlassButton>
+                ))}
+              </div>
+              {/* Trade-offs as visible text, not a tooltip: nobody hovered a glass
+                  pill to learn which source to pick. One compact line per group. */}
+              <p className="text-text-3 text-[11px] leading-relaxed">
+                {sources.map((source) => `${source.label}：${source.detail}`).join(" · ")}
+              </p>
+              {lookupUsesForm && lookupTitle !== "" && (
+                <p className="text-text-3 text-[11px] leading-relaxed">
+                  <span className="text-text-2">在线补全将用表单里的书名</span>：「{lookupTitle}」
+                </p>
+              )}
+            </div>
+
+            <div className="flex flex-col gap-1">
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="text-text-3 flex w-[88px] shrink-0 items-center gap-1.5 text-[11px] whitespace-nowrap">
+                  <Sparkle size={13} className="shrink-0" />
+                  AI 辅助
+                </span>
+                {/* AI 只拆书名/副标题/作者，不填出版社、简介这类目录事实——
+                  那些由上面两个目录来源给。结果只进表单，保存才落盘。 */}
                 <GlassButton
-                  key={source.key}
                   type="button"
                   size="sm"
                   variant="subtle"
-                  disabled={search.isPending}
+                  live={cleanupOne.isPending}
+                  disabled={search.isPending || cleanupOne.isPending || imprint.isPending}
+                  title="从书名里拆出干净书名、副标题与作者（只填表单，保存前可改）"
                   onClick={() =>
-                    search.mutate(
-                      {
-                        id: book.id,
-                        source: source.key,
-                        // 表单里当前的书名与作者（例如 AI 识别后的干净书名）；
-                        // 书名空着就让后端用库里那份。
-                        title: lookupTitle || null,
-                        authors: splitAuthors(authors),
+                    cleanupOne.mutate(book.id, {
+                      onSuccess: (suggestion) => {
+                        if (suggestion.cleanTitle) setTitle(suggestion.cleanTitle);
+                        if (suggestion.subtitle) setSubtitle(suggestion.subtitle);
+                        if (suggestion.authors.length > 0) {
+                          setAuthors(suggestion.authors.join(", "));
+                        }
+                        // 书名变了，旧候选是按旧字查的，别再摆着。
+                        setCandidates(null);
                       },
-                      { onSuccess: setCandidates },
-                    )
+                    })
                   }
                 >
-                  {search.isPending && search.variables?.source === source.key
-                    ? "查找中…"
-                    : source.label}
+                  <Sparkle size={12} weight="bold" />
+                  {cleanupOne.isPending ? "识别中…" : "AI 识别"}
                 </GlassButton>
-              ))}
-              {candidates !== null && (
-                <span className="text-text-3 text-xs">
-                  {sourceLabel(search.variables?.source, customNames)} {candidates.length} 条
-                  {/* The catalogue lists every name attached to any edition,
-                      translators included. Saying so is cheaper and more honest
-                      than guessing which names are authors. */}
-                  {candidates.length > 0 && " · 作者表可能含译者，按需删减"}
-                </span>
-              )}
-              {/* AI 只拆书名/副标题/作者，不填出版社、简介这类目录事实——
-                  那些由上面两个目录来源给。结果只进表单，保存才落盘。 */}
-              <GlassButton
-                type="button"
-                size="sm"
-                variant="subtle"
-                live={cleanupOne.isPending}
-                disabled={search.isPending || cleanupOne.isPending}
-                title="从书名里拆出干净书名、副标题与作者（只填表单，保存前可改）"
-                onClick={() =>
-                  cleanupOne.mutate(book.id, {
-                    onSuccess: (suggestion) => {
-                      if (suggestion.cleanTitle) setTitle(suggestion.cleanTitle);
-                      if (suggestion.subtitle) setSubtitle(suggestion.subtitle);
-                      if (suggestion.authors.length > 0) {
-                        setAuthors(suggestion.authors.join(", "));
-                      }
-                      // 书名变了，旧候选是按旧字查的，别再摆着。
-                      setCandidates(null);
-                    },
-                  })
-                }
-              >
-                <Sparkle size={12} weight="bold" />
-                {cleanupOne.isPending ? "识别中…" : "AI 识别"}
-              </GlassButton>
-              {/* A picture the reader already has beats any catalogue: no proxy,
-                  no waiting, no licence question. Shown beside the lookup buttons
-                  because it is the third way to answer 「what cover is this?」. */}
-              <GlassButton
-                type="button"
-                size="sm"
-                variant="subtle"
-                title="从本机选一张 JPG、PNG、WebP 或 GIF 作为封面"
-                disabled={coverPreview.isPending}
-                onClick={() => void pickLocalCover()}
-              >
-                <UploadSimple size={12} weight="bold" />
-                {coverPreview.isPending ? "读取中…" : "上传封面"}
-              </GlassButton>
+                {/* 目录都查不到时的最后一条路：读这本书自己的版权页。AI 只做
+                  抽取——原文没有的字段留空，并附一段原文摘录供核对；结果只
+                  填表单，保存才落盘。 */}
+                <GlassButton
+                  type="button"
+                  size="sm"
+                  variant="subtle"
+                  live={imprint.isPending}
+                  disabled={search.isPending || cleanupOne.isPending || imprint.isPending}
+                  title="读取书的前几页（版权页），提取出版社、出版年、ISBN 与简介（只填表单，保存前可改）"
+                  onClick={() =>
+                    imprint.mutate(book.id, {
+                      onSuccess: (found) => {
+                        if (found.publisher) setPublisher(found.publisher);
+                        if (found.publishedYear != null) setYear(String(found.publishedYear));
+                        if (found.isbn) setIsbn(found.isbn);
+                        if (found.description) setDescription(found.description);
+                        setCandidates(null);
+                      },
+                    })
+                  }
+                >
+                  <BookOpen size={12} weight="bold" />
+                  {imprint.isPending ? "提取中…" : "提取版权页"}
+                </GlassButton>
+              </div>
+              <p className="text-text-3 text-[11px] leading-relaxed">
+                <span className="text-text-2">AI 识别</span>
+                ：拆书名、副标题与作者 · <span className="text-text-2">提取版权页</span>
+                ：读前几页，抽取出版社、出版年、ISBN 与简介
+              </p>
             </div>
-            {/* Trade-offs as visible text, not a tooltip: nobody hovered a glass
-                pill to learn which source to pick. Left-aligned under the row. */}
-            <ul className="text-text-3 flex flex-col gap-0.5 text-[11px] leading-relaxed">
-              {sources.map((source) => (
-                <li key={source.key}>
-                  <span className="text-text-2">{source.label}</span>：{source.detail}
-                </li>
-              ))}
-              {lookupUsesForm && lookupTitle !== "" && (
-                <li>
-                  <span className="text-text-2">查目录将用表单里的书名</span>：「{lookupTitle}」
-                </li>
-              )}
-            </ul>
           </div>
         )}
 
@@ -419,116 +605,147 @@ function BookMetaForm({ book, busy, onCancel, onSave }: BookMetaFormProps) {
           </p>
         )}
 
+        {imprint.isError && (
+          <p className="text-danger text-xs leading-relaxed">{imprint.error.message}</p>
+        )}
+
+        {imprint.isSuccess && (
+          <div className="flex flex-col gap-1">
+            <p className="text-text-3 text-[11px] leading-relaxed">
+              {hasImprint
+                ? "已从版权页提取并填入出版社、出版年、ISBN 与简介，请核对后点保存；没提取到的字段保持原样。"
+                : "书的前几页里没有找到出版社、出版年、ISBN 或简介。"}
+            </p>
+            {hasImprint && imprintFound?.evidence && (
+              <p className="text-text-3 border-hairline border-l-2 pl-2 text-[11px] leading-relaxed">
+                原文依据：{imprintFound.evidence}
+              </p>
+            )}
+          </div>
+        )}
+
         {candidates !== null && candidates.length === 0 && (
           <p className="text-text-3 text-xs leading-relaxed">
             {sourceLabel(search.variables?.source, customNames)}{" "}
-            没有找到相近的书。可以换个书名再试、换个来源再查，或者自己填。
+            没有找到相近的书。可以换个书名再试、换个来源再查，或者点「提取版权页」读这本书自己的版权信息，也可以自己填。
           </p>
         )}
 
         {candidates !== null && candidates.length > 0 && (
-          <ul
-            // `shrink-0` is load-bearing. The sheet's body is a column flexbox
-            // with a height cap, and flex items shrink before the container
-            // scrolls — thirteen results collapsed the list to a few pixels of
-            // rounded border, which reads as a rendering bug rather than as a
-            // list. The list scrolls itself; the sheet scrolls around it.
-            className="glass max-h-48 shrink-0 overflow-y-auto rounded-md p-1"
-          >
-            {candidates.map((candidate) => (
-              // No index in the key: the list is replaced wholesale on every
-              // 查找, and a title+year+isbn is enough to tell two candidates
-              // apart (Open Library does return the same book twice, and that
-              // is a duplicate worth showing rather than silently dropping).
-              <li
-                key={`${candidate.title}|${candidate.publishedYear ?? ""}|${candidate.isbn ?? ""}`}
-                className="hover:bg-surface-2 flex items-center gap-1 rounded"
-              >
-                {/* Two targets, because there are two questions: 「用这条记录」
+          <div className="flex shrink-0 flex-col gap-1.5">
+            {/* The count lives above the list, not inline with the buttons:
+                showing it there pushed 上传封面 onto a second row whenever a
+                lookup answered, and the button row jumped every time. */}
+            <p className="text-text-3 text-[11px] leading-relaxed">
+              {sourceLabel(search.variables?.source, customNames)} {candidates.length} 条
+              {/* The catalogue lists every name attached to any edition,
+                  translators included. Saying so is cheaper and more honest
+                  than guessing which names are authors. */}
+              · 作者表可能含译者，按需删减
+            </p>
+            <ul
+              // `shrink-0` is load-bearing. The sheet's body is a column flexbox
+              // with a height cap, and flex items shrink before the container
+              // scrolls — thirteen results collapsed the list to a few pixels of
+              // rounded border, which reads as a rendering bug rather than as a
+              // list. The list scrolls itself; the sheet scrolls around it.
+              className="glass-row-highlight max-h-48 shrink-0 overflow-y-auto rounded-md p-1"
+            >
+              {candidates.map((candidate) => (
+                // No index in the key: the list is replaced wholesale on every
+                // 查找, and a title+year+isbn is enough to tell two candidates
+                // apart (Open Library does return the same book twice, and that
+                // is a duplicate worth showing rather than silently dropping).
+                <li
+                  key={`${candidate.title}|${candidate.publishedYear ?? ""}|${candidate.isbn ?? ""}`}
+                  className="hover:bg-surface-2 flex items-center gap-1 rounded"
+                >
+                  {/* Two targets, because there are two questions: 「用这条记录」
                     and 「只要这张图」. Picking a candidate writes nine fields,
                     and a reader who only wants the picture should not have to
                     undo them one by one afterwards. */}
-                <button
-                  type="button"
-                  onClick={() => {
-                    setTitle(candidate.title);
-                    setAuthors(candidate.authors.join(", "));
-                    // Only overwrite what the provider actually has: a missing
-                    // publisher is not evidence that the book has none.
-                    if (candidate.publisher) setPublisher(candidate.publisher);
-                    if (candidate.language) setLanguage(candidate.language);
-                    // The catalogue knows more than the four fields this
-                    // button used to write — a subtitle, a blurb, an ISBN and
-                    // a year were sitting in the same response, unused.
-                    if (candidate.subtitle) setSubtitle(candidate.subtitle);
-                    if (candidate.description) setDescription(candidate.description);
-                    if (candidate.isbn) setIsbn(candidate.isbn);
-                    if (candidate.publishedYear) setYear(String(candidate.publishedYear));
-                    // The catalogue's own rating and the Douban page it was
-                    // linked from — shown read-only, saved with the form.
-                    if (candidate.rating != null) {
-                      setRating({
-                        value: candidate.rating,
-                        count: candidate.ratingCount ?? null,
-                        source: candidate.source ?? null,
-                      });
-                    }
-                    if (candidate.doubanUrl) setDouban(candidate.doubanUrl);
-                    // 🔴 A book with no picture takes the catalogue's one as a
-                    // *fill* — there is nothing to lose, so it needs no second
-                    // click. A book that already has one is a *replacement*,
-                    // and the picture on its shelf is what the reader has been
-                    // looking at: that takes a deliberate 「换成这张」 below,
-                    // never a side effect of picking a better title.
-                    const offered = candidate.coverUrl ?? null;
-                    setOfferedCover(offered);
-                    setPendingCover(book.coverUrl ? null : offered);
-                    setLocalCover(null);
-                    setCandidates(null);
-                  }}
-                  className="press focus-visible:focus-ring flex min-w-0 flex-1 items-center gap-2 rounded px-2 py-1.5 text-left"
-                >
-                  {/* The picture is what tells two editions apart. Nothing is
-                      downloaded for it — see `CoverThumb`. */}
-                  <CoverThumb url={candidate.coverUrl} className="h-11 w-8" />
-                  <span className="min-w-0 flex-1">
-                    <span className="text-text-1 block truncate text-[13px]">
-                      {candidate.title}
-                    </span>
-                    <span className="text-text-2 block truncate text-[11px]">
-                      {[candidate.authors[0], candidate.publishedYear, candidate.publisher]
-                        .filter(Boolean)
-                        .join(" · ")}
-                    </span>
-                  </span>
-                  <span className="text-text-3 shrink-0 text-[11px] tabular-nums">
-                    {/* `f64` crosses the IPC boundary as `number | null`, so a
-                        score that somehow arrived empty reads as 0 rather than
-                        crashing the sheet. */}
-                    {Math.round((candidate.matchScore ?? 0) * 100)}%
-                  </span>
-                </button>
-                {candidate.coverUrl && (
                   <button
                     type="button"
-                    aria-label="只换封面"
-                    title="只换封面，不改其它字段"
                     onClick={() => {
-                      // Asked for by name, so it is already accepted — no
-                      // second 「换成这张」 below.
-                      setOfferedCover(candidate.coverUrl ?? null);
-                      setPendingCover(candidate.coverUrl ?? null);
+                      setTitle(candidate.title);
+                      setAuthors(candidate.authors.join(", "));
+                      // Only overwrite what the provider actually has: a missing
+                      // publisher is not evidence that the book has none.
+                      if (candidate.publisher) setPublisher(candidate.publisher);
+                      if (candidate.language) setLanguage(candidate.language);
+                      // The catalogue knows more than the four fields this
+                      // button used to write — a subtitle, a blurb, an ISBN and
+                      // a year were sitting in the same response, unused.
+                      if (candidate.subtitle) setSubtitle(candidate.subtitle);
+                      if (candidate.description) setDescription(candidate.description);
+                      if (candidate.isbn) setIsbn(candidate.isbn);
+                      if (candidate.publishedYear) setYear(String(candidate.publishedYear));
+                      // The catalogue's own rating and the Douban page it was
+                      // linked from — shown read-only, saved with the form.
+                      if (candidate.rating != null) {
+                        setRating({
+                          value: candidate.rating,
+                          count: candidate.ratingCount ?? null,
+                          source: candidate.source ?? null,
+                        });
+                      }
+                      if (candidate.doubanUrl) setDouban(candidate.doubanUrl);
+                      // 🔴 A book with no picture takes the catalogue's one as a
+                      // *fill* — there is nothing to lose, so it needs no second
+                      // click. A book that already has one is a *replacement*,
+                      // and the picture on its shelf is what the reader has been
+                      // looking at: that takes a deliberate 「换成这张」 below,
+                      // never a side effect of picking a better title.
+                      const offered = candidate.coverUrl ?? null;
+                      setOfferedCover(offered);
+                      setPendingCover(book.coverUrl ? null : offered);
                       setLocalCover(null);
                       setCandidates(null);
                     }}
-                    className="press focus-visible:focus-ring text-text-3 hover:text-accent mr-1 shrink-0 rounded p-1"
+                    className="press focus-visible:focus-ring flex min-w-0 flex-1 items-center gap-2 rounded px-2 py-1.5 text-left"
                   >
-                    <ImageSquare size={14} />
+                    {/* The picture is what tells two editions apart. Nothing is
+                      downloaded for it — see `CoverThumb`. */}
+                    <CoverThumb url={candidate.coverUrl} className="h-11 w-8" />
+                    <span className="min-w-0 flex-1">
+                      <span className="text-text-1 block truncate text-[13px]">
+                        {candidate.title}
+                      </span>
+                      <span className="text-text-2 block truncate text-[11px]">
+                        {[candidate.authors[0], candidate.publishedYear, candidate.publisher]
+                          .filter(Boolean)
+                          .join(" · ")}
+                      </span>
+                    </span>
+                    <span className="text-text-3 shrink-0 text-[11px] tabular-nums">
+                      {/* `f64` crosses the IPC boundary as `number | null`, so a
+                        score that somehow arrived empty reads as 0 rather than
+                        crashing the sheet. */}
+                      {Math.round((candidate.matchScore ?? 0) * 100)}%
+                    </span>
                   </button>
-                )}
-              </li>
-            ))}
-          </ul>
+                  {candidate.coverUrl && (
+                    <button
+                      type="button"
+                      aria-label="只换封面"
+                      title="只换封面，不改其它字段"
+                      onClick={() => {
+                        // Asked for by name, so it is already accepted — no
+                        // second 「换成这张」 below.
+                        setOfferedCover(candidate.coverUrl ?? null);
+                        setPendingCover(candidate.coverUrl ?? null);
+                        setLocalCover(null);
+                        setCandidates(null);
+                      }}
+                      className="press focus-visible:focus-ring text-text-3 hover:text-accent mr-1 shrink-0 rounded p-1"
+                    >
+                      <ImageSquare size={14} />
+                    </button>
+                  )}
+                </li>
+              ))}
+            </ul>
+          </div>
         )}
 
         <Field label="书名">
@@ -561,8 +778,10 @@ function BookMetaForm({ book, busy, onCancel, onSave }: BookMetaFormProps) {
           />
         </Field>
 
-        <div className="flex gap-3">
-          <Field label="出版社" className="flex-1">
+        {/* 出版信息共用一套三列网格：出版社占 2 列 + 语言 1 列，出版年 1 列 +
+            ISBN 2 列——两行竖线对齐，不再一行宽一行窄地错开。 */}
+        <div className="grid grid-cols-3 gap-3">
+          <Field label="出版社" className="col-span-2">
             <GlassInput
               value={publisher}
               onChange={(event) => setPublisher(event.target.value)}
@@ -571,20 +790,45 @@ function BookMetaForm({ book, busy, onCancel, onSave }: BookMetaFormProps) {
               autoComplete="off"
             />
           </Field>
-          <Field label="语言" className="w-24">
-            <GlassInput
-              value={language}
-              onChange={(event) => setLanguage(event.target.value)}
-              placeholder="zh"
-              maxLength={LIMITS.language}
-              aria-label="语言"
-              autoComplete="off"
-            />
+          <Field label="语言">
+            <div className="flex flex-col gap-1">
+              <GlassSelect
+                value={languageCustom ? CUSTOM_LANGUAGE : language}
+                onChange={(event) => {
+                  const next = event.target.value;
+                  if (next === CUSTOM_LANGUAGE) {
+                    setLanguageCustom(true);
+                    return;
+                  }
+                  setLanguageCustom(false);
+                  setLanguage(next);
+                }}
+                aria-label="语言"
+              >
+                <option value="">未设置</option>
+                {language !== "" && !LANGUAGES.some((item) => item.value === language) && (
+                  <option value={language}>{language}（当前值）</option>
+                )}
+                {LANGUAGES.map((item) => (
+                  <option key={item.value} value={item.value}>
+                    {item.label}
+                  </option>
+                ))}
+                <option value={CUSTOM_LANGUAGE}>自定义…</option>
+              </GlassSelect>
+              {languageCustom && (
+                <GlassInput
+                  value={language}
+                  onChange={(event) => setLanguage(event.target.value)}
+                  placeholder="如 zh-Hant"
+                  maxLength={LIMITS.language}
+                  aria-label="自定义语言"
+                  autoComplete="off"
+                />
+              )}
+            </div>
           </Field>
-        </div>
-
-        <div className="flex gap-3">
-          <Field label="出版年" className="w-24">
+          <Field label="出版年">
             <GlassInput
               value={year}
               onChange={(event) => setYear(event.target.value)}
@@ -595,7 +839,7 @@ function BookMetaForm({ book, busy, onCancel, onSave }: BookMetaFormProps) {
               autoComplete="off"
             />
           </Field>
-          <Field label="ISBN" className="flex-1">
+          <Field label="ISBN" className="col-span-2">
             <GlassInput
               value={isbn}
               onChange={(event) => setIsbn(event.target.value)}
@@ -633,90 +877,6 @@ function BookMetaForm({ book, busy, onCancel, onSave }: BookMetaFormProps) {
               {rating.count !== null && `（${rating.count} 人）`}
             </span>
           )}
-          {/* A book that already has a picture is offered the catalogue's one
-              rather than given it: the picture on its shelf is what the reader
-              has been looking at, and picking a better title is not a request
-              to change it. Two thumbnails, because 「是不是这一版」 is a question
-              only the reader can answer. */}
-          {book.coverUrl && offeredCover && !pendingCover && (
-            <span className="inline-flex items-center gap-1.5">
-              <img
-                src={book.coverUrl}
-                alt="现在的封面"
-                className="h-7 w-[21px] rounded object-cover"
-                draggable={false}
-              />
-              <span aria-hidden>→</span>
-              <button
-                type="button"
-                onClick={() => {
-                  setPendingCover(offeredCover);
-                  setLocalCover(null);
-                }}
-                className="text-accent focus-visible:focus-ring inline-flex items-center gap-1.5 rounded hover:underline"
-              >
-                <CoverThumb url={offeredCover} className="h-7 w-[21px]" />
-                换成这张
-              </button>
-            </span>
-          )}
-
-          {pendingCover && (
-            <span className="inline-flex items-center gap-1.5">
-              {book.coverUrl && (
-                <>
-                  <img
-                    src={book.coverUrl}
-                    alt="现在的封面"
-                    className="h-7 w-[21px] rounded object-cover"
-                    draggable={false}
-                  />
-                  <span aria-hidden>→</span>
-                </>
-              )}
-              <CoverThumb url={pendingCover} className="h-7 w-[21px]" />
-              <span>{book.coverUrl ? "保存时替换" : "保存时下载"}</span>
-              {book.coverUrl && (
-                <button
-                  type="button"
-                  onClick={() => setPendingCover(null)}
-                  className="text-text-3 hover:text-text-1 focus-visible:focus-ring rounded underline"
-                >
-                  不换
-                </button>
-              )}
-            </span>
-          )}
-
-          {localCover && (
-            <span className="inline-flex items-center gap-1.5">
-              {book.coverUrl && (
-                <>
-                  <img
-                    src={book.coverUrl}
-                    alt="现在的封面"
-                    className="h-7 w-[21px] rounded object-cover"
-                    draggable={false}
-                  />
-                  <span aria-hidden>→</span>
-                </>
-              )}
-              <img
-                src={localCover.preview}
-                alt="上传的封面预览"
-                className="h-7 w-[21px] rounded object-cover"
-                draggable={false}
-              />
-              <span>保存时上传</span>
-              <button
-                type="button"
-                onClick={() => setLocalCover(null)}
-                className="text-text-3 hover:text-text-1 focus-visible:focus-ring rounded underline"
-              >
-                不换
-              </button>
-            </span>
-          )}
 
           {douban && (
             <button
@@ -740,31 +900,53 @@ function BookMetaForm({ book, busy, onCancel, onSave }: BookMetaFormProps) {
         </div>
 
         {/* Footprint and size: read-only facts about the file on disk, kept out
-            of the editable form above. Only rendered once the count query has
-            answered, so the block never flashes empty numbers on open. */}
-        {info.data && (
-          <dl className="border-hairline mt-3 grid grid-cols-2 gap-x-4 gap-y-2.5 border-t pt-3 sm:grid-cols-3">
-            <Fact label="文件大小" value={formatFileSize(info.data.fileSize) || "—"} />
-            <Fact
-              label="页数"
-              value={
-                book.format === "pdf" || book.format === "cbz"
-                  ? `${info.data.chapterCount} 页`
-                  : `约 ${Math.max(1, Math.round(info.data.totalChars / CHARS_PER_PAGE_ESTIMATE))} 页`
-              }
-            />
-            <Fact
-              label="字数"
-              value={
-                info.data.totalChars > 0
-                  ? `${info.data.totalChars.toLocaleString("zh-CN")} 字`
-                  : "—"
-              }
-            />
-            <Fact label="章节" value={`${info.data.chapterCount} 章`} />
-            <Fact label="划线" value={`${info.data.annotationCount} 处`} />
-            <Fact label="笔记" value={`${info.data.noteCount} 条`} />
-          </dl>
+            of the editable form above. Collapsed to one line so they do not
+            compete with the fields; the full grid (including 划线/笔记, which
+            are reading counts rather than book facts) opens on click. Only
+            rendered once the count query has answered. */}
+        {infoData && (
+          <div className="border-hairline mt-3 border-t pt-3">
+            <button
+              type="button"
+              aria-expanded={factsOpen}
+              onClick={() => setFactsOpen((open) => !open)}
+              className="press focus-visible:focus-ring text-text-3 hover:text-text-1 flex w-full items-center justify-between gap-2 rounded text-left text-[11px] leading-relaxed"
+            >
+              <span className="tabular-nums">{factsSummary}</span>
+              <span className="inline-flex shrink-0 items-center gap-0.5">
+                文件信息
+                <CaretDown
+                  size={10}
+                  weight="bold"
+                  className={factsOpen ? "rotate-180 transition-transform" : "transition-transform"}
+                />
+              </span>
+            </button>
+            {factsOpen && (
+              <dl className="grid grid-cols-2 gap-x-4 gap-y-2.5 pt-3 sm:grid-cols-3">
+                <Fact label="文件大小" value={formatFileSize(infoData.fileSize) || "—"} />
+                <Fact
+                  label="页数"
+                  value={
+                    book.format === "pdf" || book.format === "cbz"
+                      ? `${infoData.chapterCount} 页`
+                      : `约 ${Math.max(1, Math.round(infoData.totalChars / CHARS_PER_PAGE_ESTIMATE))} 页`
+                  }
+                />
+                <Fact
+                  label="字数"
+                  value={
+                    infoData.totalChars > 0
+                      ? `${infoData.totalChars.toLocaleString("zh-CN")} 字`
+                      : "—"
+                  }
+                />
+                <Fact label="章节" value={`${infoData.chapterCount} 章`} />
+                <Fact label="划线" value={`${infoData.annotationCount} 处`} />
+                <Fact label="笔记" value={`${infoData.noteCount} 条`} />
+              </dl>
+            )}
+          </div>
         )}
 
         {/* The one rule the backend enforces, stated before the click rather

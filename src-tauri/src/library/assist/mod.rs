@@ -8,6 +8,7 @@ pub mod conversation;
 pub mod glossary;
 pub mod graph;
 pub mod guide;
+pub mod imprint;
 pub mod note_draft;
 pub mod note_recap;
 pub mod note_structured;

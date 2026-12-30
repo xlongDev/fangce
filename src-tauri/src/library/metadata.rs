@@ -306,6 +306,9 @@ pub struct Lookup<'a> {
     /// Whether the book still has no ISBN — the one field that costs a second
     /// request, and the one worth it (Douban's JSON has none).
     pub want_isbn: bool,
+    /// 这本书已有的 ISBN（原始字符串，带不带连字符都行）。有它时豆瓣先按 ISBN
+    /// 直查——`book.douban.com/isbn/{isbn}/` 会跳到唯一条目，比按书名前缀匹配准。
+    pub isbn: Option<&'a str>,
     /// [`core_title`] of `title`, computed once.
     ///
     /// A library's titles carry things catalogues drop — 「索拉里斯星（修订版）」
@@ -316,7 +319,14 @@ pub struct Lookup<'a> {
 
 impl<'a> Lookup<'a> {
     pub fn new(title: &'a str, authors: &'a [String], want_isbn: bool) -> Self {
-        Self { title, authors, want_isbn, core: core_title(title) }
+        Self { title, authors, want_isbn, isbn: None, core: core_title(title) }
+    }
+
+    /// Attaches the book's existing ISBN; an unusable one is dropped so the
+    /// provider never builds a URL out of it.
+    pub fn with_isbn(mut self, isbn: Option<&'a str>) -> Self {
+        self.isbn = isbn.filter(|raw| normalize_isbn(raw).is_some());
+        self
     }
 }
 
@@ -891,13 +901,53 @@ fn network_error_message(err: &reqwest::Error) -> &'static str {
     }
 }
 
-/// NeoDB in one request.
+/// The queries NeoDB is asked, most faithful first.
+///
+/// The raw title first, then its [`core_title`] when they differ. NeoDB's
+/// `query` is a real text search, but the shelf's title can carry a box-set note
+/// or a subtitle the record does not have; on a sample of 40 missing-metadata
+/// books, retrying with the core title found 10 that the raw title missed.
+fn neodb_queries(lookup: &Lookup<'_>) -> Vec<String> {
+    let raw = lookup.title.trim().to_string();
+    let core = lookup.core.trim().to_string();
+    let mut out = vec![raw.clone()];
+    if !core.is_empty() && core != raw {
+        out.push(core);
+    }
+    out
+}
+
+/// NeoDB, with a core-title retry when the raw title finds nothing.
 async fn search_neodb(
     client: &Client,
     base: &str,
     lookup: &Lookup<'_>,
 ) -> AppResult<Vec<Candidate>> {
-    let url = build_url(base, lookup)?;
+    let mut failure = None;
+    for query in neodb_queries(lookup) {
+        match fetch_neodb(client, base, &query, lookup).await {
+            Ok(found) if !found.is_empty() => return Ok(found),
+            Ok(_) => {}
+            Err(err) => {
+                failure = Some(err);
+                break;
+            }
+        }
+    }
+    match failure {
+        Some(err) => Err(err),
+        None => Ok(Vec::new()),
+    }
+}
+
+/// One NeoDB request for one query string.
+async fn fetch_neodb(
+    client: &Client,
+    base: &str,
+    query: &str,
+    lookup: &Lookup<'_>,
+) -> AppResult<Vec<Candidate>> {
+    let url = build_url(base, query)?;
     gate().wait(NEODB).await;
     let response = client
         .get(url)
@@ -943,6 +993,13 @@ async fn search_douban(
     lookup: &Lookup<'_>,
     depth: usize,
 ) -> AppResult<Vec<Candidate>> {
+    // A book that already has an ISBN is looked up by it first: the ISBN page
+    // redirects to the one record it belongs to, which is exact where the
+    // autocomplete is only a prefix match. A miss (or a stale ISBN) falls
+    // through to the title queries below.
+    if let Some(found) = douban_by_isbn(client, lookup).await {
+        return Ok(vec![found]);
+    }
     let mut failure = None;
     for query in queries_for(lookup.title) {
         let body = match suggest(client, &query).await {
@@ -964,6 +1021,50 @@ async fn search_douban(
         Some(err) => Err(err),
         None => Ok(Vec::new()),
     }
+}
+
+/// Digits and a possible X, upper-cased; `None` when it is not an ISBN-10/13.
+pub(crate) fn normalize_isbn(raw: &str) -> Option<String> {
+    let cleaned: String = raw
+        .chars()
+        .filter(|ch| ch.is_ascii_alphanumeric())
+        .map(|ch| ch.to_ascii_uppercase())
+        .collect();
+    is_isbn(&cleaned).then_some(cleaned)
+}
+
+/// The subject id out of a Douban book page URL; `None` for any other host or
+/// path, so a redirect cannot point the lookup at somewhere else.
+fn subject_id_from_url(url: &str) -> Option<String> {
+    let parsed = reqwest::Url::parse(url).ok()?;
+    if parsed.scheme() != "https" || parsed.host_str() != Some("book.douban.com") {
+        return None;
+    }
+    let path = parsed.path().trim_matches('/');
+    let id = path.strip_prefix("subject/")?;
+    let id = id.trim_end_matches('/');
+    (!id.is_empty() && id.chars().all(|ch| ch.is_ascii_digit())).then(|| id.to_string())
+}
+
+/// Douban's ISBN redirect: `book.douban.com/isbn/{isbn}/` → `/subject/{id}/`.
+/// Returns the opened record, or `None` when there is no ISBN, the redirect
+/// does not land on a subject, or the record cannot be read.
+async fn douban_by_isbn(client: &Client, lookup: &Lookup<'_>) -> Option<Candidate> {
+    let isbn = normalize_isbn(lookup.isbn?)?;
+    gate().wait(DOUBAN).await;
+    let response = client
+        .get(format!("https://book.douban.com/isbn/{isbn}/"))
+        .timeout(Duration::from_secs(12))
+        .header("User-Agent", DOUBAN_UA)
+        .header("Referer", "https://book.douban.com/")
+        .send()
+        .await
+        .ok()?;
+    if !response.status().is_success() {
+        return None;
+    }
+    let id = subject_id_from_url(response.url().as_str())?;
+    open_subject(client, &id, lookup).await
 }
 
 /// One autocomplete request.
@@ -1267,7 +1368,7 @@ fn dedup(names: Vec<String>) -> Vec<String> {
 
 /// NeoDB's search URL. A function of its own so a test can read the query
 /// string without a socket.
-fn build_url(base: &str, lookup: &Lookup<'_>) -> AppResult<reqwest::Url> {
+fn build_url(base: &str, query_text: &str) -> AppResult<reqwest::Url> {
     let mut url =
         reqwest::Url::parse(&format!("{}/api/catalog/search", base.trim_end_matches('/')))
             .map_err(|err| AppError::Message(format!("书源地址不合法：{err}")))?;
@@ -1279,7 +1380,7 @@ fn build_url(base: &str, lookup: &Lookup<'_>) -> AppResult<reqwest::Url> {
         // against a book whose EPUB says `尤瓦尔·赫拉利`). The author is used
         // to *rank* the results instead, which is a comparison this side
         // controls.
-        query.append_pair("query", lookup.title.trim());
+        query.append_pair("query", query_text.trim());
         query.append_pair("category", CATEGORY);
         query.append_pair("page", "1");
     }
@@ -1727,13 +1828,74 @@ mod tests {
 
     #[test]
     fn the_url_asks_the_book_catalogue_for_the_title() {
-        let url = build_url(NEODB_BASE, &lookup("三体 全集", &[])).expect("url");
+        let url = build_url(NEODB_BASE, "三体 全集").expect("url");
         let text = url.to_string();
         assert!(text.starts_with("https://neodb.social/api/catalog/search?"), "{text}");
         assert!(text.contains("category=book"), "不筛类别会连电影一起返回：{text}");
         // Encoded, not interpolated: a title with a space or an ampersand must
         // not become two query parameters.
         assert!(text.contains("query=%E4%B8%89%E4%BD%93+%E5%85%A8%E9%9B%86"), "{text}");
+    }
+
+    /// 真机探针：ISBN 直查与 NeoDB 核心书名回退。
+    ///
+    /// `HTTPS_PROXY=http://127.0.0.1:7897 cargo test --lib the_live_isbn_channel -- --ignored --nocapture`
+    #[ignore = "hits the live catalogues: needs network"]
+    #[test]
+    fn the_live_isbn_channel_and_neodb_core_retry_find_the_book() {
+        let client = client();
+        let authors: Vec<String> = Vec::new();
+        let by_isbn = tauri::async_runtime::block_on(search_douban(
+            &client,
+            &Lookup::new("这个书名是错的", &authors, false).with_isbn(Some("978-7-5366-9293-0")),
+            1,
+        ))
+        .expect("douban isbn");
+        assert_eq!(by_isbn.first().map(|c| c.title.as_str()), Some("三体"), "ISBN 直查优先于书名");
+
+        let found = tauri::async_runtime::block_on(search_neodb(
+            &client,
+            NEODB_BASE,
+            &Lookup::new("人类简史：从动物到上帝（修订版）", &authors, false),
+        ))
+        .expect("neodb core retry");
+        assert!(!found.is_empty(), "原始书名带注释时，核心书名回退应命中");
+    }
+
+    #[test]
+    fn neodb_retries_with_the_core_title_when_the_raw_title_has_notes() {
+        let bare = lookup("三体", &[]);
+        assert_eq!(neodb_queries(&bare), ["三体"], "干净书名只问一次");
+        let dirty = lookup("人类简史：从动物到上帝（修订版）", &[]);
+        assert_eq!(neodb_queries(&dirty), ["人类简史：从动物到上帝（修订版）", "人类简史"]);
+    }
+
+    #[test]
+    fn isbn_normalizes_and_is_validated_before_use() {
+        assert_eq!(normalize_isbn("978-7-5366-9293-0").as_deref(), Some("9787536692930"));
+        assert_eq!(normalize_isbn("7-5366-9293-0").as_deref(), Some("7536692930"));
+        assert_eq!(normalize_isbn("978-7-5366"), None);
+        assert_eq!(normalize_isbn(""), None);
+        let authors: Vec<String> = Vec::new();
+        let with = Lookup::new("三体", &authors, true).with_isbn(Some("978-7-5366-9293-0"));
+        assert_eq!(with.isbn, Some("978-7-5366-9293-0"));
+        let bad = Lookup::new("三体", &authors, true).with_isbn(Some("not-an-isbn"));
+        assert_eq!(bad.isbn, None, "不合法的 ISBN 不进 URL");
+    }
+
+    #[test]
+    fn a_douban_isbn_redirect_yields_only_a_subject_id() {
+        assert_eq!(
+            subject_id_from_url("https://book.douban.com/subject/3127197/").as_deref(),
+            Some("3127197")
+        );
+        assert_eq!(
+            subject_id_from_url("https://book.douban.com/subject/3127197").as_deref(),
+            Some("3127197")
+        );
+        assert_eq!(subject_id_from_url("https://evil.example/subject/3127197/"), None);
+        assert_eq!(subject_id_from_url("https://book.douban.com/isbn/9787536692930/"), None);
+        assert_eq!(subject_id_from_url("https://book.douban.com/subject/abc/"), None);
     }
 
     #[test]

@@ -102,6 +102,13 @@ describe("AI 整理信息后台任务", () => {
     expect(useCleanupRun.getState().rows).toHaveLength(2);
   });
 
+  it("drop 只移除指定的一行", () => {
+    const rows = answer(["b1", "b2"]).suggestions;
+    useCleanupRun.setState({ rows });
+    useCleanupRun.getState().drop("b1");
+    expect(useCleanupRun.getState().rows.map((row) => row.bookId)).toEqual(["b2"]);
+  });
+
   it("dismiss 清空一切，旧循环的在飞结果不再写回", async () => {
     let release!: (value: ReturnType<typeof answer>) => void;
     suggest.mockReturnValueOnce(new Promise((resolve) => (release = resolve)));

@@ -6,6 +6,7 @@ use tauri::State;
 use crate::ai::is_ready;
 use crate::error::{AppError, AppResult};
 use crate::library::cleanup::{self, CleanupApply, CleanupSuggestion};
+use crate::library::imprint::{self, ImprintSuggestion};
 use crate::state::AppState;
 
 /// What one cleanup run produced. `failedBatches` is reported rather than
@@ -84,6 +85,32 @@ pub async fn ai_clean_book(state: State<'_, AppState>, id: String) -> AppResult<
         .ok_or_else(|| AppError::NotFound(id.clone()))?;
     let client = super::ai::client()?;
     cleanup::suggest_one(&client, &config, &book).await
+}
+
+/// `ai.imprintBook` — reads the book's first few pages (copyright page, title
+/// page) and extracts publisher / year / ISBN / description from them, with a
+/// verbatim snippet for the reader to check. Returns a suggestion only; the
+/// edit sheet fills its form and the reader still presses 保存.
+#[tauri::command]
+#[specta::specta]
+pub async fn ai_imprint_book(
+    state: State<'_, AppState>,
+    id: String,
+) -> AppResult<ImprintSuggestion> {
+    let config = crate::ai::config(&state.library)?;
+    if !is_ready(&config) {
+        return Err(AppError::InvalidArgument(super::ai::NOT_CONFIGURED.into()));
+    }
+    let book = state
+        .library
+        .with(|conn| crate::library::repository::get(conn, &id))?
+        .ok_or_else(|| AppError::NotFound(id.clone()))?;
+    let excerpt = imprint::front_matter(&state.library, &book.id)?;
+    if excerpt.trim().is_empty() {
+        return Err(AppError::Message("这本书的前几页没有可读的文字，可能是扫描件或纯图片".into()));
+    }
+    let client = super::ai::client()?;
+    imprint::extract(&client, &config, &book, &excerpt).await
 }
 
 /// `ai.cleanApply` — writes the rows the reader kept, one transaction, logged as

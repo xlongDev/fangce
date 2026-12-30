@@ -94,14 +94,38 @@ describe("单本 AI 识别", () => {
     expect((screen.getByLabelText("副标题") as HTMLInputElement).value).toBe(
       "隐匿在计算机软硬件背后的语言",
     );
-    // 旁边提示一句：查目录将用表单里的书名。
-    expect(screen.getByText(/查目录将用表单里的书名/)).toBeTruthy();
+    // 旁边提示一句：在线补全将用表单里的书名。
+    expect(screen.getByText(/在线补全将用表单里的书名/)).toBeTruthy();
 
     await user.click(screen.getByRole("button", { name: "查豆瓣" }));
     await waitFor(() => expect(mocks.metadataSearch).toHaveBeenCalledTimes(1));
     expect(mocks.metadataSearch).toHaveBeenCalledWith("book-1", "douban", "编码", [
       "Charles Petzold",
     ]);
+  });
+
+  it("预填的干净书名与作者直接用于在线补全", async () => {
+    const onSave = vi.fn();
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(
+      <QueryClientProvider client={client}>
+        <BookMetaDialog
+          book={book}
+          initial={{ title: "编码", authors: ["Charles Petzold"] }}
+          onCancel={vi.fn()}
+          onSave={onSave}
+        />
+      </QueryClientProvider>,
+    );
+    const user = userEvent.setup();
+    expect((screen.getByLabelText("书名") as HTMLInputElement).value).toBe("编码");
+    expect((screen.getByLabelText(/作者/) as HTMLInputElement).value).toBe("Charles Petzold");
+    await user.click(screen.getByRole("button", { name: "查豆瓣" }));
+    await waitFor(() =>
+      expect(mocks.metadataSearch).toHaveBeenCalledWith("book-1", "douban", "编码", [
+        "Charles Petzold",
+      ]),
+    );
   });
 
   it("识别失败时显示错误，不改动表单", async () => {

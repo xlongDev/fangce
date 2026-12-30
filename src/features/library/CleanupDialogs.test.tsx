@@ -1,9 +1,44 @@
-import { render, screen, waitFor } from "@testing-library/react";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-vi.mock("@/lib/ipc", () => ({ isDesktopRuntime: true, ipc: { aiCleanSuggest: vi.fn() } }));
+vi.mock("@/lib/ipc", () => ({
+  isDesktopRuntime: true,
+  ipc: { aiCleanSuggest: vi.fn(), bookGet: vi.fn(), bookUpdate: vi.fn() },
+}));
 vi.mock("@/stores/toasts", () => ({ showToast: vi.fn() }));
+// 编辑信息对话框本身另有测试（BookMetaDialog.ai.test.tsx）；这里只验证「在线补全」
+// 用整理后的书名/作者预填它，保存后移除这一行。
+vi.mock("@/features/library/BookMetaDialog", () => ({
+  BookMetaDialog: (props: {
+    book: { id: string };
+    initial?: { title?: string; authors?: string[] };
+    onSave: (patch: Record<string, unknown>, cover: string | null, path: string | null) => void;
+  }) => (
+    <div
+      data-testid="meta-dialog"
+      data-title={props.initial?.title ?? ""}
+      data-authors={(props.initial?.authors ?? []).join(",")}
+    >
+      <button
+        type="button"
+        onClick={() =>
+          props.onSave(
+            {
+              title: props.initial?.title ?? props.book.id,
+              authors: props.initial?.authors ?? [],
+            },
+            null,
+            null,
+          )
+        }
+      >
+        保存目录
+      </button>
+    </div>
+  ),
+}));
 
 const cleanup = vi.hoisted(() => ({
   apply: vi.fn(),
@@ -32,6 +67,8 @@ import { ipc } from "@/lib/ipc";
 import { useCleanupRun } from "@/stores/cleanupRun";
 
 const aiCleanSuggest = vi.mocked(ipc.aiCleanSuggest);
+const bookGet = vi.mocked(ipc.bookGet);
+const bookUpdate = vi.mocked(ipc.bookUpdate);
 
 const ROWS = [
   {
@@ -121,6 +158,32 @@ describe("AI 整理书籍信息", () => {
     expect(useCleanupRun.getState().sheetOpen).toBe(false);
     expect(useCleanupRun.getState().background).toBe(true);
     useCleanupRun.getState().dismiss();
+  });
+
+  it("「在线补全」用整理后的书名与作者预填编辑信息，保存后移除该行", async () => {
+    bookGet.mockReset();
+    bookGet.mockResolvedValue({ id: "b1", title: ROWS[0]!.title } as never);
+    bookUpdate.mockReset();
+    bookUpdate.mockResolvedValue(true);
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const user = userEvent.setup();
+    render(
+      <QueryClientProvider client={client}>
+        <AiCleanupDialog />
+      </QueryClientProvider>,
+    );
+
+    await user.click(screen.getAllByRole("button", { name: "在线补全" })[0]!);
+    await waitFor(() => expect(screen.getByTestId("meta-dialog")).toBeTruthy());
+    const dialog = screen.getByTestId("meta-dialog");
+    expect(dialog.getAttribute("data-title")).toBe("为父则刚");
+    expect(dialog.getAttribute("data-authors")).toBe("杨雨坤");
+
+    // Radix 的模态会把外部兄弟节点标成 aria-hidden 且 pointer-events:none，
+    // 所以按测试 id 取按钮、直接触发点击。
+    fireEvent.click(dialog.querySelector("button")!);
+    await waitFor(() => expect(useCleanupRun.getState().rows).toHaveLength(1));
+    expect(useCleanupRun.getState().rows[0]!.bookId).toBe("b2");
   });
 
   it("整理进行中显示霞光进度条与停止按钮", () => {
