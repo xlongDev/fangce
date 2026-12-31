@@ -131,20 +131,24 @@ jobs:
           # this page is what a downloader actually reads before opening the
           # DMG, and unsigned macOS builds are stopped by Gatekeeper once.
           releaseBody: |
-            ### 下载
+            ### 下载 · Downloads
 
             - macOS（Apple Silicon）：`方册_*_aarch64.dmg`
             - macOS（Intel）：`方册_*_x64.dmg`
-            - Windows：`方册_*_x64-setup.exe`
-            - Linux：`.deb` / `.AppImage`
+            - Windows（x64）：`方册_*_x64-setup.exe`
+            - Linux（x64）：`.deb` / `.AppImage`
 
-            ### macOS 首次打开
+            ### macOS 首次打开 · First launch on macOS
 
             本应用没有 Apple 开发者签名和公证，从浏览器下载后第一次打开会被 Gatekeeper 拦截：提示「无法验证开发者」，或「已损坏，应移到废纸篓」（后者只是下载隔离标记，不是文件损坏）。
 
-            - **macOS 15（Sequoia）及更高版本**：先双击一次应用让提示出现，然后打开 **系统设置 → 隐私与安全性**，滚到「安全性」一栏，点 **仍要打开**，按提示输入密码。
-            - **macOS 14 及更早版本**：在访达里右键（Control 点按）应用 → **打开**，在弹窗里再点一次 **打开**。
-            - **或者在终端执行**（所有 macOS 版本通用）：
+            This build is not signed or notarized by Apple. On first launch after a browser download, Gatekeeper blocks it with "cannot verify the developer" or "is damaged and should be moved to the Trash" (the latter is only the download quarantine flag, not a corrupted file).
+
+            - **macOS 15（Sequoia）及更高版本 / macOS 15 (Sequoia) and later**：先双击一次应用让提示出现，然后打开 **系统设置 → 隐私与安全性**，滚到「安全性」一栏，点 **仍要打开**，按提示输入密码。
+              Double-click the app once so the prompt appears, then open **System Settings → Privacy & Security**, scroll to **Security**, click **Open Anyway**, and enter your password when asked.
+            - **macOS 14 及更早版本 / macOS 14 and earlier**：在访达里右键（Control 点按）应用 → **打开**，在弹窗里再点一次 **打开**。
+              In Finder, right-click (Control-click) the app → **Open**, then click **Open** again in the dialog.
+            - **或者在终端执行（所有 macOS 版本通用）/ Or run this in Terminal (any macOS version)**：
 
               ```bash
               xattr -dr com.apple.quarantine "/Applications/方册.app"
@@ -152,9 +156,13 @@ jobs:
 
             每个安装只需要做一次。应用内的自动更新不经过浏览器，后续版本直接正常打开。
 
-            ### Windows 首次打开
+            You only need to do this once per installation. In-app updates do not go through the browser, so later versions open normally.
+
+            ### Windows 首次打开 · First launch on Windows
 
             SmartScreen 提示「Windows 已保护你的电脑」时点 **更多信息 → 仍要运行**。Linux 安装包没有这一步。
+
+            When SmartScreen shows "Windows protected your PC", click **More info → Run anyway**. Linux packages have no such step.
           # Published, not drafted: the updater endpoint is
           # `releases/latest/download/latest.json`, and GitHub's "latest"
           # deliberately skips drafts — a drafted release would leave every
