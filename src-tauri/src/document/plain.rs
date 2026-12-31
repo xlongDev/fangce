@@ -168,12 +168,30 @@ fn normalize_relative_path(raw: &str) -> Option<String> {
     Some(joined)
 }
 
+/// Whether an image target is an absolute local path: POSIX (`/Users/...`) or
+/// a Windows drive path (`C:\...` / `C:/...`). `//host/...` is a
+/// protocol-relative remote URL, not a local path.
+///
+/// This has to recognise both spellings on every platform: a Markdown file
+/// exported on Windows keeps `C:\...` when it is read on macOS, and vice versa.
+fn is_absolute_image_path(raw: &str) -> bool {
+    if raw.starts_with('/') {
+        return !raw.starts_with("//");
+    }
+    let bytes = raw.as_bytes();
+    bytes.len() >= 3
+        && bytes[0].is_ascii_alphabetic()
+        && bytes[1] == b':'
+        && matches!(bytes[2], b'\\' | b'/')
+}
+
 /// Local image path a Markdown image target names, or `None` when the target
-/// is remote or not a supported image type. Absolute paths (`/Users/...`) are
-/// kept as-is here and turned into portable book assets at import time.
+/// is remote or not a supported image type. Absolute paths (`/Users/...`,
+/// `C:\...`) are kept as-is here and turned into portable book assets at
+/// import time.
 fn local_image_path(dest: &str) -> Option<String> {
     let trimmed = dest.trim();
-    if trimmed.starts_with('/') && !trimmed.starts_with("//") {
+    if is_absolute_image_path(trimmed) {
         let path = super::percent_decode(trimmed);
         image_extension(&path)?;
         return Some(path);
@@ -229,7 +247,7 @@ pub fn copy_markdown_assets(
     let mut copied: Vec<String> = Vec::new();
     for image in images {
         let Some(path) = local_image_path(&image.dest) else { continue };
-        let absolute = path.starts_with('/');
+        let absolute = is_absolute_image_path(&path);
         let stored = if absolute { external_asset_rel(&path) } else { Some(path.clone()) };
         let Some(stored) = stored else { continue };
         if copied.contains(&stored) {
@@ -322,7 +340,7 @@ pub fn read_markdown_asset(assets_dir: &Path, rel: &str) -> AppResult<Vec<u8>> {
 /// the document folder, absolute ones map to `external/<sha256>.<ext>`.
 pub(crate) fn markdown_asset_rel(dest: &str) -> Option<String> {
     let rel = local_image_path(dest)?;
-    if rel.starts_with('/') { external_asset_rel(&rel) } else { Some(rel) }
+    if is_absolute_image_path(&rel) { external_asset_rel(&rel) } else { Some(rel) }
 }
 
 /// Reads one Markdown image by the `src` the rendered HTML carries, using the
@@ -966,6 +984,28 @@ mod tests {
         assert_eq!(read_markdown_image(&assets, &abs).expect("absolute src"), bytes);
 
         std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn windows_drive_absolute_image_paths_are_absolute_on_every_platform() {
+        // A Markdown file exported on Windows carries `C:\...` even when the
+        // library lives on macOS/Linux: it must be copied into the book's
+        // assets, not dropped as an unsupported relative path.
+        let backslash = r"C:\Users\me\Pictures\pic.png";
+        let slash = "C:/Users/me/Pictures/pic.png";
+        assert_eq!(local_image_path(backslash).as_deref(), Some(backslash));
+        assert_eq!(local_image_path(slash).as_deref(), Some(slash));
+        for raw in [backslash, slash] {
+            let rel = markdown_asset_rel(raw).expect("rel");
+            assert!(rel.starts_with("external/"), "{rel}");
+            assert!(rel.ends_with(".png"), "{rel}");
+            assert!(is_safe_asset_path(&rel), "{rel}");
+        }
+        // Remote and drive-relative targets stay rejected.
+        assert_eq!(local_image_path("//host/share/pic.png"), None);
+        assert_eq!(local_image_path("file:///C:/pic.png"), None);
+        assert_eq!(local_image_path("C:pic.png"), None);
+        assert_eq!(local_image_path(r"..\..\pic.png"), None);
     }
 
     #[test]
