@@ -87,8 +87,9 @@ test("the rim's gradient advances, not just its animation clock", async ({ page 
 
   const before = await background();
   expect(before).toContain("conic-gradient");
-  await page.waitForTimeout(500);
-  expect(await background()).not.toBe(before);
+  // A fixed 500ms wait can land between frames on a loaded WebKit runner
+  // (~5Hz there), so poll for the gradient to actually advance instead.
+  await expect.poll(background, { message: "the rim's gradient advances" }).not.toBe(before);
 });
 
 test("reduced motion stops the rim but keeps the rail breathing", async ({ page }) => {

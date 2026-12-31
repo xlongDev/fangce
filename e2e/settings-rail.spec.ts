@@ -302,6 +302,14 @@ async function railDrift(page: Page) {
 async function pick(page: Page, rail: Locator, label: string) {
   await rail.getByRole("button", { name: label, exact: true }).click();
   await expect(rail.locator('[aria-current="true"]'), `rail lit on ${label}`).toHaveText(label);
+  // On a loaded WebKit runner the 420ms spring can stop rendering a couple of
+  // pixels short of its end when rAF goes quiet; waiting for the pane's
+  // transition clock to finish, then checking alignment, keeps TOUCHING exact
+  // without mistaking a dropped frame for a misplaced pane.
+  await page.evaluate(async () => {
+    const pane = document.querySelector("[data-settings-rail-pane]");
+    await Promise.all((pane?.getAnimations() ?? []).map((anim) => anim.finished.catch(() => {})));
+  });
   await expect
     .poll(() => railDrift(page), { message: `highlight on ${label}` })
     .toBeLessThanOrEqual(TOUCHING);
