@@ -416,10 +416,10 @@ mod tests {
 
     #[test]
     fn a_portrait_path_stays_under_the_portraits_directory() {
-        let path = portrait_path(Path::new("/data/covers"), "../../x", "../林昭");
-        let text = path.to_string_lossy();
-        assert!(text.starts_with("/data/covers/portraits/"), "{text}");
-        assert!(text.ends_with("__林昭.png"), "{text}");
+        let root = Path::new("/data/covers");
+        let path = portrait_path(root, "../../x", "../林昭");
+        assert!(path.starts_with(root.join("portraits")), "{}", path.display());
+        assert!(path.to_string_lossy().ends_with("__林昭.png"), "{}", path.display());
     }
 
     #[test]
