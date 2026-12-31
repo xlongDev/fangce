@@ -125,6 +125,14 @@ jobs:
         with:
           projectPath: "."
           tauriScript: pnpm tauri
+          # ASCII asset names. The product name is Chinese (方册), but GitHub
+          # strips non-ASCII characters from release asset names while
+          # tauri-action looks uploaded assets up by the name it computed —
+          # with `方册` in the name that lookup misses, the updater signature
+          # is "not found", and `latest.json` is silently never uploaded.
+          # The pattern is applied to both the upload and the lookup, so the
+          # two agree and the release page shows `fangce_<version>_<os>_<arch>`.
+          assetNamePattern: "fangce_[version]_[platform]_[arch][setup][ext]"
           tagName: ${{ github.ref_name }}
           releaseName: "方册 ${{ github.ref_name }}"
           # The first-launch instructions live here as well as in the README:
@@ -133,10 +141,10 @@ jobs:
           releaseBody: |
             ### 下载 · Downloads
 
-            - macOS（Apple Silicon）：`方册_*_aarch64.dmg`
-            - macOS（Intel）：`方册_*_x64.dmg`
-            - Windows（x64）：`方册_*_x64-setup.exe`
-            - Linux（x64）：`.deb` / `.AppImage`
+            - macOS（Apple Silicon）：`fangce_*_darwin_aarch64.dmg`
+            - macOS（Intel）：`fangce_*_darwin_x64.dmg`
+            - Windows（x64）：`fangce_*_windows_x64-setup.exe`
+            - Linux（x64）：`fangce_*_linux_amd64.deb` / `fangce_*_linux_amd64.AppImage`
 
             ### macOS 首次打开 · First launch on macOS
 
