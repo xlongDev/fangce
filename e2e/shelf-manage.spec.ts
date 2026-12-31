@@ -235,8 +235,10 @@ test("batch-manage bar is centred on the shelf", async ({ page }) => {
  * rim undistorted. What matters is the *path*: the edges expand from the
  * centre, so the bar's own centre never moves. Counting intermediate widths
  * would measure CI's frame rate (~5Hz in WebKit, where a 700ms FLIP can show
- * a single intermediate), so sample the centre instead — a snap from one side
- * or a layout that shifts the bar would break that invariant.
+ * a single intermediate — or stop short of its final frame), so read the
+ * layout width for the size change and sample the *visual* centre for the
+ * path: a snap from one side or a layout that shifts the bar would break that
+ * invariant, and a bar pinned by `max-w-full` would never grow at all.
  */
 test("the batch bar glides to its new width when the count changes", async ({ page }) => {
   await page.setViewportSize({ width: 1280, height: 800 });
@@ -249,13 +251,13 @@ test("the batch bar glides to its new width when the count changes", async ({ pa
   const sampleData = await page.evaluate(async () => {
     const el = document.querySelector("[data-batch-bar]") as HTMLElement;
     const wrapper = el.parentElement as HTMLElement;
-    const widths: number[] = [];
+    const layoutWidths: number[] = [];
     const offsets: number[] = [];
     const until = performance.now() + 700;
     const sample = () => {
       const r = el.getBoundingClientRect();
       const w = wrapper.getBoundingClientRect();
-      widths.push(Math.round(r.width));
+      layoutWidths.push(el.offsetWidth);
       offsets.push(Math.round((r.left + r.right) / 2 - (w.left + w.right) / 2));
     };
     sample();
@@ -267,11 +269,11 @@ test("the batch bar glides to its new width when the count changes", async ({ pa
       await new Promise((resolve) => setTimeout(resolve, 16));
       sample();
     }
-    return { widths, offsets };
+    return { layoutWidths, offsets };
   });
 
-  const start = sampleData.widths[0]!;
-  const end = sampleData.widths.at(-1)!;
+  const start = sampleData.layoutWidths[0]!;
+  const end = sampleData.layoutWidths.at(-1)!;
   expect(end, "全选 has to actually change the count").toBeGreaterThan(start + 8);
   expect(
     new Set(sampleData.offsets).size,
