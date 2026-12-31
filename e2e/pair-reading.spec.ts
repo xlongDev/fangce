@@ -40,7 +40,7 @@ test("对照阅读 puts a second book beside the first, and the pair is remember
 
   // The reader is open, and its header carries the way in.
   await expect(page.locator("[data-reader-title]")).toHaveText("页码样书");
-  await page.getByRole("button", { name: "对照阅读" }).click();
+  await page.getByRole("button", { name: "对照阅读", exact: true }).click();
 
   // The picker names the book it would open beside this one, and never this
   // one itself.
@@ -86,7 +86,7 @@ test("对照阅读 puts a second book beside the first, and the pair is remember
   await page.locator("[data-pair-divider]").hover();
   await page.getByRole("button", { name: "退出对照" }).click();
   await expect(page.locator("[data-pair-pane]")).toHaveCount(0);
-  await expect(page.getByRole("button", { name: "对照阅读" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "对照阅读", exact: true })).toBeVisible();
 
   expect(pageErrors, "page errors must stay empty").toEqual([]);
 });
@@ -105,7 +105,7 @@ test("对照阅读 hands the keyboard to the pane that was clicked", async ({ pa
   await page.locator(EPUB_COVER).click();
   await expect(page.locator("[data-reader-title]")).toHaveText("页码样书");
 
-  await page.getByRole("button", { name: "对照阅读" }).click();
+  await page.getByRole("button", { name: "对照阅读", exact: true }).click();
   await page
     .getByRole("dialog")
     .getByRole("button", { name: /金色梦乡/ })
@@ -214,7 +214,7 @@ test("对照阅读 keeps a panel in the book that opened it, and the picker clos
   await expect(page.locator("[data-shelf-scroller]")).toBeVisible();
   await page.locator(EPUB_COVER).click();
   await expect(page.locator("[data-reader-title]")).toHaveText("页码样书");
-  await page.getByRole("button", { name: "对照阅读" }).click();
+  await page.getByRole("button", { name: "对照阅读", exact: true }).click();
   await page
     .getByRole("dialog")
     .getByRole("button", { name: /金色梦乡/ })
@@ -272,7 +272,7 @@ test("对照阅读 keeps a panel in the book that opened it, and the picker clos
   await page.getByRole("button", { name: "更换对照书" }).click();
   await page.getByRole("button", { name: "退出对照阅读" }).click();
   await expect(page.locator("[data-pair-pane]")).toHaveCount(0);
-  await expect(page.getByRole("button", { name: "对照阅读" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "对照阅读", exact: true })).toBeVisible();
 });
 
 /**
@@ -286,7 +286,7 @@ test("对照阅读 keeps the reading ruler with the book that turned it on", asy
   await expect(page.locator("[data-shelf-scroller]")).toBeVisible();
   await page.locator(EPUB_COVER).click();
   await expect(page.locator("[data-reader-title]")).toHaveText("页码样书");
-  await page.getByRole("button", { name: "对照阅读" }).click();
+  await page.getByRole("button", { name: "对照阅读", exact: true }).click();
   await page
     .getByRole("dialog")
     .getByRole("button", { name: /金色梦乡/ })
@@ -326,7 +326,7 @@ test("对照阅读 keeps typography per book", async ({ page }) => {
   await expect(page.locator("[data-shelf-scroller]")).toBeVisible();
   await page.locator(EPUB_COVER).click();
   await expect(page.locator("[data-reader-title]")).toHaveText("页码样书");
-  await page.getByRole("button", { name: "对照阅读" }).click();
+  await page.getByRole("button", { name: "对照阅读", exact: true }).click();
   await page
     .getByRole("dialog")
     .getByRole("button", { name: /金色梦乡/ })

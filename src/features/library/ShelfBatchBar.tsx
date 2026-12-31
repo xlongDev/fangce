@@ -70,8 +70,10 @@ type BatchDensity = "full" | "compact" | "tight";
 
 /**
  * Thresholds are in pane pixels, measured against Chrome and WebKit:
- * the full bar is 934px wide with eleven actions, and grows to ~1154px once
- * the filter chip is at its 220px cap. An unfiltered shelf can therefore show
+ * the full bar is ~934px wide with twelve actions (its gap and text-button
+ * padding are tightened so the count and 取消全选 can still grow inside the
+ * pane), and grows to ~1154px once the filter chip is at its 220px cap. An
+ * unfiltered shelf can therefore show
  * every button at 1240 and up; the same window with a long scope has to fold
  * them. Compact keeps only 删除 and 完成 outside the menu, so it fits down to
  * ~520px; below that the menu trigger and the count still fit, the chip does not.
@@ -421,7 +423,14 @@ export function ShelfBatchBar({
                 // book covers, and a 7.5%-white fill let bright art read
                 // through the labels. `glass-liquid` keeps the blur, the lit
                 // rim and the specular while giving the text a darker bed.
-                className="glass-liquid pointer-events-auto flex max-w-full items-center gap-1.5 rounded-2xl p-2 pl-4 whitespace-nowrap [--liquid-density:92%]"
+                // Twelve actions now sit in the full row: 0 → 84 selected and
+                // 全选 → 取消全选 add ~35px, so the row needs that much slack
+                // below the pane width to FLIP outward instead of being pinned
+                // by `max-w-full` (measured at 1280: pane 994, full row 1038
+                // at the old 6px gap / 12px button padding). Tighten only the
+                // full row's gap and text buttons (`w-8` icon buttons keep
+                // their square padding); compact and tight stay roomier.
+                className="glass-liquid pointer-events-auto flex max-w-full items-center gap-1.5 rounded-2xl p-2 pl-4 whitespace-nowrap [--liquid-density:92%] data-[density=full]:gap-1 data-[density=full]:[&>button:not(.w-8)]:px-2.5"
                 data-batch-bar
                 data-density={density}
               >
