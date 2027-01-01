@@ -12,6 +12,7 @@ import { ArrowLeft, BookOpen, CaretLeft, CaretRight, LinkSimple, X } from "@phos
 import { cn } from "@/lib/cn";
 import { GlassIconButton } from "@/components/glass/button";
 import { usePairView } from "@/stores/pairView";
+import { showToast } from "@/stores/toasts";
 import { ReaderHost } from "./ReaderHost";
 import { CHROME_BTN } from "./ReaderChrome";
 import { seekTargetFor } from "./pairSync";
@@ -20,6 +21,7 @@ import {
   type PairIdentity,
   type PairLink,
   type PairPosition,
+  type PairPositionKind,
   type PairSeekTarget,
 } from "./pairLayout";
 
@@ -32,9 +34,11 @@ const MIN_SPLIT = 20;
 const MAX_SPLIT = 80;
 const clampSplit = (percent: number) =>
   Math.round(Math.min(MAX_SPLIT, Math.max(MIN_SPLIT, percent)));
-/** Divider column shared by the top bar and the panes grid, so the seam and
- *  its 联动 button sit exactly over the pane boundary at any split. */
-const DIVIDER_PX = 36;
+/** Width of the invisible drag strip centred on the seam. The seam itself is
+ *  zero pixels: the pages meet, and only the hairline, grip and handles float
+ *  over the boundary. Wide enough to grab, narrow enough that the pages it
+ *  covers on either side are not missed. */
+const SEAM_HIT_PX = 12;
 
 export interface SplitReaderProps {
   bookId: string;
@@ -69,11 +73,10 @@ export interface SplitReaderProps {
  * The window-level gates themselves stay inside each reader, keyed on
  * `active`, so two mounted readers never both answer one keypress.
  *
- * ponytail: 50/50 with a fixed divider — a draggable split is a ratio in
- * state plus pointer capture, worth adding when someone asks for an uneven
- * pair (a wide original beside a narrow translation). Vertical stacking and
- * three-or-more panes are the same story: the layout here would grow a
- * direction and the panes would grow a list.
+ * The split is a local ratio (20–80%) shared by the top bar and the panes;
+ * the pages meet at the boundary and the seam controls float over it, so no
+ * gutter is reserved between the books. A portrait window stacks them
+ * instead. Three-or-more panes would need the panes to grow a list; not yet.
  */
 export function SplitReader({
   bookId,
@@ -108,6 +111,7 @@ export function SplitReader({
   // Only a pane the reader has actually touched drives the other, and seeks
   // are throttled (leading + trailing) so a scroll does not fire per frame.
   const positionsRef = useRef<Record<string, PairPosition>>({});
+  const [kinds, setKinds] = useState<Record<string, PairPositionKind>>({});
   const anchorsRef = useRef<Record<string, number | null>>({});
   const armedRef = useRef<Record<string, boolean>>({});
   const seekRefs = useRef<Record<string, (target: PairSeekTarget) => void>>({});
@@ -170,6 +174,7 @@ export function SplitReader({
   const report = useCallback(
     (id: string, position: PairPosition) => {
       positionsRef.current[id] = position;
+      setKinds((prev) => (prev[id] === position.kind ? prev : { ...prev, [id]: position.kind }));
       // A pane that had not reported when 联动 was switched on gets its anchor
       // from its first (load) report, so the gap is still measured once.
       if (linkedRef.current && anchorsRef.current[id] === null) {
@@ -207,6 +212,14 @@ export function SplitReader({
     [partnerId, report],
   );
 
+  // Mixed renderers (EPUB beside prose or PDF) have no comparable section
+  // indices, so `seekTargetFor` falls back to whole-book progress — true
+  // enough to move the other book, but not the same chapter-for-chapter match.
+  const mixed =
+    kinds[bookId] !== undefined &&
+    kinds[partnerId] !== undefined &&
+    kinds[bookId] !== kinds[partnerId];
+
   const toggleLinked = useCallback(() => {
     const next = !linkedRef.current;
     linkedRef.current = next;
@@ -227,7 +240,10 @@ export function SplitReader({
       [bookId]: positionsRef.current[bookId]?.section ?? null,
       [partnerId]: positionsRef.current[partnerId]?.section ?? null,
     };
-  }, [bookId, partnerId, setLinked]);
+    if (mixed) {
+      showToast("success", "联动已开启：跨格式按全书进度同步，可能不精确");
+    }
+  }, [bookId, mixed, partnerId, setLinked]);
 
   // Keys go to the active pane; any keypress there means the reader is driving
   // it, so its next progress report is allowed to move the other book.
@@ -307,7 +323,10 @@ export function SplitReader({
         x: event.clientX,
         y: event.clientY,
         split,
-        usable: Math.max(1, (stacked ? rect.height : rect.width) - DIVIDER_PX),
+        // The pages meet at the boundary, so the whole axis is usable: a
+        // pointer moving from the seam to the far edge moves the split by the
+        // full 100%.
+        usable: Math.max(1, stacked ? rect.height : rect.width),
       };
     },
     [split, stacked],
@@ -345,18 +364,68 @@ export function SplitReader({
     },
     [stacked],
   );
+  // No column between the pages: the panes meet at the boundary and every
+  // seam control floats over it. Both bars use the same split so the book
+  // blocks stay over their panes; stacked, the top bar keeps its halves equal
+  // while the panes split along the vertical axis.
   const topTemplate = stacked
-    ? `minmax(0, 1fr) ${DIVIDER_PX}px minmax(0, 1fr)`
-    : `minmax(0, ${split}fr) ${DIVIDER_PX}px minmax(0, ${100 - split}fr)`;
+    ? "minmax(0, 1fr) minmax(0, 1fr)"
+    : `minmax(0, ${split}fr) minmax(0, ${100 - split}fr)`;
   const panesTemplate = stacked
     ? {
         gridTemplateColumns: "minmax(0, 1fr)",
-        gridTemplateRows: `minmax(0, ${split}fr) ${DIVIDER_PX}px minmax(0, ${100 - split}fr)`,
+        gridTemplateRows: `minmax(0, ${split}fr) minmax(0, ${100 - split}fr)`,
       }
     : {
-        gridTemplateColumns: `minmax(0, ${split}fr) ${DIVIDER_PX}px minmax(0, ${100 - split}fr)`,
+        gridTemplateColumns: `minmax(0, ${split}fr) minmax(0, ${100 - split}fr)`,
         gridTemplateRows: "minmax(0, 1fr)",
       };
+  // Where the seam sits inside the top bar (its halves are equal when
+  // stacked) and inside the panes grid (always at `split`).
+  const topSeam = stacked ? 50 : split;
+
+  /** Wheel over the drag strip belongs to the page under it, not the seam. */
+  const forwardWheel = useCallback(
+    (event: React.WheelEvent<HTMLDivElement>) => {
+      const root = panesRef.current;
+      if (!root) return;
+      const rect = root.getBoundingClientRect();
+      const first = stacked
+        ? event.clientY < rect.top + (rect.height * split) / 100
+        : event.clientX < rect.left + (rect.width * split) / 100;
+      setActiveId(first ? bookId : partnerId);
+      const pane = root.querySelectorAll<HTMLElement>("[data-pair-pane]")[first ? 0 : 1];
+      const content = pane?.querySelector<HTMLElement>("[data-reading-content]");
+      if (!content) return;
+      // Re-dispatch so paged readers flip a page the way they would under the
+      // pointer; if nothing claimed the event, scroll the port it belongs to.
+      const forwarded = new WheelEvent("wheel", {
+        deltaX: event.deltaX,
+        deltaY: event.deltaY,
+        deltaMode: event.deltaMode,
+        clientX: event.clientX,
+        clientY: event.clientY,
+        ctrlKey: event.ctrlKey,
+        bubbles: true,
+        cancelable: true,
+      });
+      content.dispatchEvent(forwarded);
+      if (forwarded.defaultPrevented) return;
+      // Foliate keeps its scrolled-mode scrollport inside its own shadow root.
+      const foliateScroller = content
+        .querySelector("foliate-view")
+        ?.shadowRoot?.querySelector("foliate-paginator")
+        ?.shadowRoot?.querySelector<HTMLElement>("#container");
+      const scroller =
+        foliateScroller && foliateScroller.scrollHeight > foliateScroller.clientHeight
+          ? foliateScroller
+          : content.scrollHeight > content.clientHeight || content.scrollWidth > content.clientWidth
+            ? content
+            : null;
+      scroller?.scrollBy({ left: event.deltaX, top: event.deltaY });
+    },
+    [bookId, partnerId, split, stacked],
+  );
 
   return (
     <PairSlotsProvider value={slots}>
@@ -375,26 +444,42 @@ export function SplitReader({
             onActivate={activatePrimary}
             onInteract={armPrimary}
             withBack
+            className="pr-5 pl-3"
+          />
+          <PairBookBlock
+            identity={identities[partnerId] ?? null}
+            active={activeId === partnerId}
+            onActivate={activateCompanion}
+            onInteract={armCompanion}
+            className="pr-3 pl-5"
           />
           {/* The seam carries the 联动 toggle: it is a relationship between the
-              two books, so it sits between them rather than in either one's
-              controls. The hairline runs behind the button unbroken. */}
-          <div className="relative flex w-9 shrink-0 items-center justify-center">
+              two books, so it floats on their boundary rather than in either
+              one's controls. The hairline runs behind the button unbroken. */}
+          <div
+            className="pointer-events-none absolute inset-y-0 z-20"
+            style={{ left: `${topSeam}%` }}
+          >
             <div
               aria-hidden
-              className="bg-hairline absolute inset-y-0 left-1/2 w-px -translate-x-1/2"
+              className={cn(
+                "absolute inset-y-0 left-0 w-px -translate-x-1/2 transition-colors",
+                linked ? "bg-accent/50" : "bg-hairline",
+              )}
             />
             <GlassIconButton
               label={linked ? "关闭联动翻页" : "联动翻页"}
               title={
                 linked
-                  ? "联动翻页：已开启，翻页或滚动会带动另一本书（保持开启时的章节差）"
+                  ? mixed
+                    ? "联动翻页：已开启（跨格式，按全书进度同步，可能不精确）"
+                    : "联动翻页：已开启，翻页或滚动会带动另一本书（保持开启时的章节差）"
                   : "联动翻页：让两本书按章节位置一起翻，开启时记住当前章节差"
               }
               size="sm"
               aria-pressed={linked}
               onClick={toggleLinked}
-              className="relative z-10"
+              className="pointer-events-auto absolute top-1/2 left-0 -translate-x-1/2 -translate-y-1/2"
             >
               <span
                 className={cn(
@@ -406,15 +491,9 @@ export function SplitReader({
               </span>
             </GlassIconButton>
           </div>
-          <PairBookBlock
-            identity={identities[partnerId] ?? null}
-            active={activeId === partnerId}
-            onActivate={activateCompanion}
-            onInteract={armCompanion}
-          />
         </div>
 
-        <div ref={panesRef} className="grid min-h-0 flex-1" style={panesTemplate}>
+        <div ref={panesRef} className="relative grid min-h-0 flex-1" style={panesTemplate}>
           <PairPane bookId={bookId} active={activeId === bookId} onActivate={setActiveId}>
             <ReaderHost
               key={bookId}
@@ -431,15 +510,37 @@ export function SplitReader({
             />
           </PairPane>
 
-          {/* The seam is a 36px column: a hairline at its centre, a drag
-              surface that also answers the keyboard, and the exit handle that
-              appears when the pointer comes near. The drag surface sits behind
-              the handle, so pressing ✕ never starts a drag. */}
-          <div data-pair-divider className="group/seam relative z-20">
+          {/* Zero-width seam: the pages meet, and a 12px transparent strip
+              floats over the boundary carrying the hairline, the grip, the
+              drag surface (which also answers the keyboard) and the exit
+              handle that appears when the pointer comes near. The drag surface
+              sits behind the handle, so pressing ✕ never starts a drag. */}
+          <div
+            data-pair-divider
+            className="group/seam absolute z-20"
+            style={
+              stacked
+                ? {
+                    left: 0,
+                    right: 0,
+                    top: `${split}%`,
+                    height: SEAM_HIT_PX,
+                    transform: "translateY(-50%)",
+                  }
+                : {
+                    top: 0,
+                    bottom: 0,
+                    left: `${split}%`,
+                    width: SEAM_HIT_PX,
+                    transform: "translateX(-50%)",
+                  }
+            }
+          >
             <div
               aria-hidden
               className={cn(
-                "bg-hairline absolute",
+                "absolute transition-colors",
+                linked ? "bg-accent/50" : "bg-hairline",
                 stacked
                   ? "inset-x-0 top-1/2 h-px -translate-y-1/2"
                   : "inset-y-0 left-1/2 w-px -translate-x-1/2",
@@ -464,6 +565,7 @@ export function SplitReader({
               onPointerUp={onDividerPointerUp}
               onPointerCancel={onDividerPointerUp}
               onKeyDown={onDividerKeyDown}
+              onWheel={forwardWheel}
               className={cn(
                 "focus-visible:focus-ring absolute inset-0 touch-none",
                 stacked ? "cursor-row-resize" : "cursor-col-resize",
@@ -472,7 +574,10 @@ export function SplitReader({
               <span
                 aria-hidden
                 className={cn(
-                  "bg-text-3/35 group-hover/seam:bg-text-3/60 pointer-events-none absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 rounded-full transition-colors",
+                  "pointer-events-none absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 rounded-full transition-colors",
+                  linked
+                    ? "bg-accent/70 group-hover/seam:bg-accent"
+                    : "bg-text-3/35 group-hover/seam:bg-text-3/60",
                   stacked ? "h-1 w-8" : "h-8 w-1",
                 )}
               />
@@ -483,7 +588,7 @@ export function SplitReader({
             <div
               className={cn(
                 "pointer-events-none absolute",
-                stacked ? "top-1/2 right-1 -translate-y-1/2" : "top-2 left-1/2 -translate-x-1/2",
+                stacked ? "top-1/2 right-2 -translate-y-1/2" : "top-2 left-1/2 -translate-x-1/2",
               )}
             >
               <GlassIconButton
@@ -531,6 +636,7 @@ function PairBookBlock({
   onActivate,
   onInteract,
   withBack = false,
+  className,
 }: {
   identity: PairIdentity | null;
   active: boolean;
@@ -539,15 +645,17 @@ function PairBookBlock({
   onInteract?: () => void;
   /** The back button is window-level and lives in the left block only. */
   withBack?: boolean;
+  /** Horizontal padding; the inner edge leaves room for the floating 联动 button. */
+  className?: string;
 }) {
   if (identity === null) {
-    return <div data-pair-block className="min-w-0 px-3 py-2" />;
+    return <div data-pair-block className={cn("min-w-0 py-2", className ?? "px-3")} />;
   }
   return (
     <div
       data-pair-block
       data-pair-active={active || undefined}
-      className="flex min-w-0 items-center gap-1 px-3 py-2"
+      className={cn("flex min-w-0 items-center gap-1 py-2", className ?? "px-3")}
     >
       {withBack && (
         <GlassIconButton

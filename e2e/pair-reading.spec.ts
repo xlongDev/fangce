@@ -1,5 +1,7 @@
 import { expect, test } from "@playwright/test";
 
+import { useScrollLayout } from "./layout";
+
 /**
  * 对照阅读: two books, one window.
  *
@@ -312,8 +314,11 @@ test("联动翻页 keeps the chapter gap recorded when switched on", async ({ pa
   // so the steps below start from a known place.
   await expect(primaryChapter).toContainText("章");
   await expect(companionChapter).toContainText("章");
-  for (let i = 0; i < 3 && (await chapterOf(primaryChapter)) > 1; i += 1) {
+  for (let i = 0; i < 3; i += 1) {
+    const before = await chapterOf(primaryChapter);
+    if (before <= 1) break;
     await primaryBlock.getByRole("button", { name: "上一章" }).click();
+    await expect.poll(() => chapterOf(primaryChapter)).toBe(before - 1);
   }
   await expect(primaryChapter).toContainText("第 1 / 4 章");
   const startCompanion = await chapterOf(companionChapter);
@@ -500,6 +505,195 @@ test("竖屏窗口上下堆叠，分隔条转为纵向", async ({ page }) => {
   const movedBottom = (await panes.nth(1).boundingBox())!;
   expect(movedTop.height).toBeLessThan(top.height);
   expect(movedBottom.height).toBeGreaterThan(bottom.height);
+});
+
+/**
+ * 连续滚动 mode: scrolling one prose book moves the other to the same section
+ * fraction. The scroll container is the pane's own `[data-reading-content]`.
+ */
+test("滚动模式下两本文字书联动", async ({ page }) => {
+  await page.setViewportSize(VIEWPORT);
+  await page.goto("/?demo=1");
+  await expect(page.locator("[data-shelf-scroller]")).toBeVisible();
+  await page.locator('button:has([data-book-cover]):has-text("金色梦乡")').click();
+  await expect(page.locator("[data-reader-title]")).toHaveText("金色梦乡");
+  await page.getByRole("button", { name: "对照阅读", exact: true }).click();
+  await page
+    .getByRole("dialog")
+    .getByRole("button", { name: /长日将尽/ })
+    .click();
+  await expect(page.locator("[data-pair-pane]")).toHaveCount(2);
+
+  const panes = page.locator("[data-pair-pane]");
+  const primaryScroll = panes.nth(0).locator("[data-reading-content]");
+  const companionScroll = panes.nth(1).locator("[data-reading-content]");
+
+  // Put both panes in 连续滚动, each through its own settings panel.
+  for (const index of [0, 1]) {
+    await panes
+      .nth(index)
+      .locator("[data-reading-viewport]")
+      .click({ position: { x: 24, y: 24 } });
+    await useScrollLayout(page);
+  }
+  await expect
+    .poll(async () => await primaryScroll.evaluate((el) => el.scrollHeight > el.clientHeight))
+    .toBe(true);
+  await expect
+    .poll(async () => await companionScroll.evaluate((el) => el.scrollHeight > el.clientHeight))
+    .toBe(true);
+
+  await panes
+    .nth(0)
+    .locator("[data-reading-viewport]")
+    .click({ position: { x: 24, y: 24 } });
+  await page.getByRole("button", { name: "联动翻页" }).click();
+
+  const box = (await panes.nth(0).boundingBox())!;
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+  await page.mouse.wheel(0, 600);
+
+  await expect
+    .poll(async () => await companionScroll.evaluate((el) => el.scrollTop))
+    .toBeGreaterThan(0);
+  // The passive pane followed without taking the active side or the keyboard.
+  await expect(panes.nth(0)).toHaveAttribute("data-pair-active", "true");
+  await expect(panes.nth(1)).not.toHaveAttribute("data-pair-active", "true");
+});
+
+/**
+ * Cross-mode: one book in 单页显示 and the other in 连续滚动 still sync by
+ * section — a chapter step in the paged book jumps the scrolled one to the
+ * matching chapter.
+ */
+test("一边单页一边滚动也能联动", async ({ page }) => {
+  await page.setViewportSize(VIEWPORT);
+  await page.goto("/?demo=1");
+  await expect(page.locator("[data-shelf-scroller]")).toBeVisible();
+  await page.locator('button:has([data-book-cover]):has-text("金色梦乡")').click();
+  await expect(page.locator("[data-reader-title]")).toHaveText("金色梦乡");
+  await page.getByRole("button", { name: "对照阅读", exact: true }).click();
+  await page
+    .getByRole("dialog")
+    .getByRole("button", { name: /长日将尽/ })
+    .click();
+  await expect(page.locator("[data-pair-pane]")).toHaveCount(2);
+  await expect(page.locator("[data-dialog-overlay]")).toHaveCount(0);
+
+  const panes = page.locator("[data-pair-pane]");
+  const blocks = page.locator("[data-pair-block]");
+  const companionChapter = blocks.nth(1).locator("[data-reader-chapter]");
+
+  // Companion into 连续滚动; primary stays on its default 单页显示.
+  await panes
+    .nth(1)
+    .locator("[data-reading-viewport]")
+    .click({ position: { x: 24, y: 24 } });
+  await useScrollLayout(page);
+  await expect
+    .poll(async () =>
+      panes
+        .nth(1)
+        .locator("[data-reading-content]")
+        .evaluate((el) => el.scrollHeight > el.clientHeight),
+    )
+    .toBe(true);
+
+  await blocks.nth(0).locator('button[title^="切换到"]').click();
+  await page.getByRole("button", { name: "联动翻页" }).click();
+  const before = await companionChapter.textContent();
+  await blocks.nth(0).getByRole("button", { name: "下一章" }).click();
+  await expect.poll(async () => await companionChapter.textContent()).not.toBe(before);
+});
+
+/**
+ * Mixed formats (EPUB beside prose) fall back to whole-book progress: the
+ * toggle says so in a toast, and a chapter step still moves the other book.
+ */
+test("跨格式联动按全书进度同步并提示", async ({ page }) => {
+  await page.setViewportSize(VIEWPORT);
+  await page.goto("/?demo=1&epub=1");
+  await expect(page.locator("[data-shelf-scroller]")).toBeVisible();
+  await page.locator(EPUB_COVER).click();
+  await expect(page.locator("[data-reader-title]")).toHaveText("页码样书");
+  await page.getByRole("button", { name: "对照阅读", exact: true }).click();
+  await page
+    .getByRole("dialog")
+    .getByRole("button", { name: /金色梦乡/ })
+    .click();
+  await expect(page.locator("[data-pair-pane]")).toHaveCount(2);
+  await expect(page.locator("[data-dialog-overlay]")).toHaveCount(0);
+
+  const blocks = page.locator("[data-pair-block]");
+  const primaryChapter = blocks.nth(0).locator("[data-reader-chapter]");
+  const companionChapter = blocks.nth(1).locator("[data-reader-chapter]");
+  const chapterOf = async (loc: typeof primaryChapter) => {
+    const text = await loc.textContent();
+    return Number(/第 (\d+) \//.exec(text ?? "")?.[1] ?? "0");
+  };
+  for (let i = 0; i < 3; i += 1) {
+    const before = await chapterOf(companionChapter);
+    if (before <= 1) break;
+    await blocks.nth(1).getByRole("button", { name: "上一章" }).click();
+    await expect.poll(() => chapterOf(companionChapter)).toBe(before - 1);
+  }
+  await expect(companionChapter).toContainText("第 1 / 4 章");
+
+  const toggle = page.getByRole("button", { name: "联动翻页" });
+  await toggle.click();
+  await expect(page.getByText("联动已开启：跨格式按全书进度同步，可能不精确")).toBeVisible();
+  await expect(toggle).toHaveAttribute("title", /跨格式/);
+
+  await blocks.nth(0).getByRole("button", { name: "下一章" }).click();
+  await expect(primaryChapter).toContainText("第 2 / 4 章");
+  await expect.poll(() => chapterOf(companionChapter)).toBe(2);
+  await expect(page.locator("[data-pair-pane]").nth(0)).toHaveAttribute("data-pair-active", "true");
+});
+
+/**
+ * A foliate book in 连续滚动 reports its own scrolled relocate; the mixed
+ * prose companion follows by whole-book progress without stealing focus.
+ */
+test("滚动模式下 EPUB 带动文字书", async ({ page }) => {
+  await page.setViewportSize(VIEWPORT);
+  await page.goto("/?demo=1&epub=1");
+  await expect(page.locator("[data-shelf-scroller]")).toBeVisible();
+  await page.locator(EPUB_COVER).click();
+  await expect(page.locator("[data-reader-title]")).toHaveText("页码样书");
+  await page.getByRole("button", { name: "对照阅读", exact: true }).click();
+  await page
+    .getByRole("dialog")
+    .getByRole("button", { name: /金色梦乡/ })
+    .click();
+  await expect(page.locator("[data-pair-pane]")).toHaveCount(2);
+
+  const panes = page.locator("[data-pair-pane]");
+  const blocks = page.locator("[data-pair-block]");
+  const companionScroll = panes.nth(1).locator("[data-reading-content]");
+
+  // Primary (EPUB) is active on arrival; put it in 连续滚动.
+  await useScrollLayout(page);
+  // Companion (prose) gets the same layout through its own panel.
+  await panes
+    .nth(1)
+    .locator("[data-reading-viewport]")
+    .click({ position: { x: 24, y: 24 } });
+  await useScrollLayout(page);
+  await expect
+    .poll(async () => await companionScroll.evaluate((el) => el.scrollHeight > el.clientHeight))
+    .toBe(true);
+
+  // Hand the window back to the EPUB and switch 联动 on.
+  await blocks.nth(0).locator('button[title^="切换到"]').click();
+  await page.getByRole("button", { name: "联动翻页" }).click();
+
+  const box = (await panes.nth(0).boundingBox())!;
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+  await page.mouse.wheel(0, 700);
+  await expect
+    .poll(async () => await companionScroll.evaluate((el) => el.scrollTop), { timeout: 8000 })
+    .toBeGreaterThan(0);
+  await expect(panes.nth(0)).toHaveAttribute("data-pair-active", "true");
 });
 
 /**
