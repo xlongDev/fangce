@@ -1547,6 +1547,13 @@ const FoliateBookView = forwardRef<FoliateHandle, Props>(function FoliateBookVie
       // decides which pane owns the keyboard — without it a book could be
       // selected and scrolled while the window kept answering for the other.
       doc.addEventListener("pointerdown", () => activateReport.current?.(), true);
+      // Scrolling inside the section iframe is the other way the reader
+      // reaches for this book; without it a wheel over the companion pane left
+      // the other pane active (and 联动翻页 would not know who moved).
+      doc.addEventListener("wheel", () => activateReport.current?.(), {
+        capture: true,
+        passive: true,
+      });
       // The reader's pointer, moving over the book. A section is an iframe and
       // a document keeps its own events: the host never sees a move, which is
       // why the page number's stillness clock cannot be restarted from the

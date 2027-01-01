@@ -16,10 +16,18 @@ export type BookPair = [string, string];
 
 interface PairViewState {
   pair: BookPair | null;
+  /**
+   * 联动翻页: the active pane's page turns and scrolls move the other pane to
+   * the same whole-book progress. Off by default — a pair is two independent
+   * books unless the reader asks for them to move together — and remembered
+   * across pairs so the choice is not asked again every time.
+   */
+  linked: boolean;
   /** Records the pair. A book paired with itself is refused — it would render
    *  the same book twice and call it a comparison. */
   setPair: (bookId: string, partnerId: string) => void;
   clearPair: () => void;
+  setLinked: (linked: boolean) => void;
 }
 
 /**
@@ -40,11 +48,13 @@ export const usePairView = create<PairViewState>()(
   persist(
     (set) => ({
       pair: null,
+      linked: false,
       setPair: (bookId, partnerId) => {
         if (bookId === partnerId) return;
         set({ pair: [bookId, partnerId] });
       },
       clearPair: () => set({ pair: null }),
+      setLinked: (linked) => set({ linked }),
     }),
     {
       // No migrations yet: the only value is a pair of book ids, and a pair

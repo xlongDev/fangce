@@ -1,11 +1,16 @@
-import { useCallback, useMemo, useState } from "react";
-import { ArrowLeft, BookOpen, CaretLeft, CaretRight, X } from "@phosphor-icons/react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { ArrowLeft, BookOpen, CaretLeft, CaretRight, LinkSimple, X } from "@phosphor-icons/react";
 
 import { cn } from "@/lib/cn";
 import { GlassIconButton } from "@/components/glass/button";
+import { usePairView } from "@/stores/pairView";
 import { ReaderHost } from "./ReaderHost";
 import { CHROME_BTN } from "./ReaderChrome";
-import { PairSlotsProvider, type PairIdentity } from "./pairLayout";
+import { PairSlotsProvider, type PairIdentity, type PairLink } from "./pairLayout";
+
+/** Shortest gap between two 联动 seeks, so a scroll coalesces into a handful
+ *  of jumps a second instead of one per frame. */
+const SYNC_MIN_INTERVAL_MS = 150;
 
 export interface SplitReaderProps {
   bookId: string;
@@ -63,6 +68,146 @@ export function SplitReader({
   const [identities, setIdentities] = useState<Record<string, PairIdentity>>({});
   const slots = useMemo(() => ({ bottom }), [bottom]);
 
+  const linked = usePairView((s) => s.linked);
+  const setLinked = usePairView((s) => s.setLinked);
+  const linkedRef = useRef(linked);
+  const activeIdRef = useRef(activeId);
+  useEffect(() => {
+    linkedRef.current = linked;
+  }, [linked]);
+  useEffect(() => {
+    activeIdRef.current = activeId;
+  }, [activeId]);
+
+  // ---- 联动翻页 -----------------------------------------------------------
+  //
+  // Each pane reports its progress and registers a seek handler. Only a pane
+  // the reader has actually touched drives the other — otherwise the restore
+  // reports of a pair opening would drag one book to the other's saved place
+  // before anyone asked. Seeks are throttled (leading + trailing) so a scroll
+  // does not fire a jump per frame.
+  const progressRef = useRef<Record<string, number>>({});
+  const armedRef = useRef<Record<string, boolean>>({});
+  const seekRefs = useRef<Record<string, (progress: number) => void>>({});
+  const syncTimerRef = useRef<number | null>(null);
+  const pendingSyncRef = useRef<{ from: string; progress: number } | null>(null);
+  const lastSyncAtRef = useRef(0);
+
+  const armPrimary = useCallback(() => {
+    armedRef.current[bookId] = true;
+  }, [bookId]);
+  const armCompanion = useCallback(() => {
+    armedRef.current[partnerId] = true;
+  }, [partnerId]);
+
+  const flushSync = useCallback(() => {
+    if (syncTimerRef.current !== null) {
+      window.clearTimeout(syncTimerRef.current);
+      syncTimerRef.current = null;
+    }
+    const pending = pendingSyncRef.current;
+    pendingSyncRef.current = null;
+    if (!pending || !linkedRef.current) return;
+    const other = pending.from === bookId ? partnerId : bookId;
+    const seek = seekRefs.current[other];
+    if (!seek) return;
+    lastSyncAtRef.current = performance.now();
+    seek(pending.progress);
+  }, [bookId, partnerId]);
+
+  const queueSync = useCallback(
+    (from: string, progress: number) => {
+      pendingSyncRef.current = { from, progress };
+      const wait = SYNC_MIN_INTERVAL_MS - (performance.now() - lastSyncAtRef.current);
+      if (wait <= 0) {
+        flushSync();
+        return;
+      }
+      if (syncTimerRef.current === null) {
+        syncTimerRef.current = window.setTimeout(() => {
+          syncTimerRef.current = null;
+          flushSync();
+        }, wait);
+      }
+    },
+    [flushSync],
+  );
+
+  useEffect(
+    () => () => {
+      if (syncTimerRef.current !== null) window.clearTimeout(syncTimerRef.current);
+    },
+    [],
+  );
+
+  const report = useCallback(
+    (id: string, progress: number) => {
+      progressRef.current[id] = progress;
+      if (!linkedRef.current || !armedRef.current[id]) return;
+      queueSync(id, progress);
+    },
+    [queueSync],
+  );
+
+  const linkPrimary = useMemo<PairLink>(
+    () => ({
+      registerSeek: (seek) => {
+        seekRefs.current[bookId] = seek;
+        return () => {
+          if (seekRefs.current[bookId] === seek) delete seekRefs.current[bookId];
+        };
+      },
+      onProgress: (progress) => report(bookId, progress),
+    }),
+    [bookId, report],
+  );
+  const linkCompanion = useMemo<PairLink>(
+    () => ({
+      registerSeek: (seek) => {
+        seekRefs.current[partnerId] = seek;
+        return () => {
+          if (seekRefs.current[partnerId] === seek) delete seekRefs.current[partnerId];
+        };
+      },
+      onProgress: (progress) => report(partnerId, progress),
+    }),
+    [partnerId, report],
+  );
+
+  const toggleLinked = useCallback(() => {
+    const next = !linkedRef.current;
+    linkedRef.current = next;
+    setLinked(next);
+    if (!next) {
+      pendingSyncRef.current = null;
+      if (syncTimerRef.current !== null) {
+        window.clearTimeout(syncTimerRef.current);
+        syncTimerRef.current = null;
+      }
+      return;
+    }
+    // Align once when switching on: the other book goes to where the active
+    // one is, so the next turn is a small step instead of a leap.
+    const source = activeIdRef.current;
+    const other = source === bookId ? partnerId : bookId;
+    const progress = progressRef.current[source];
+    const seek = seekRefs.current[other];
+    if (progress !== undefined && seek) {
+      lastSyncAtRef.current = performance.now();
+      seek(progress);
+    }
+  }, [bookId, partnerId, setLinked]);
+
+  // Keys go to the active pane; any keypress there means the reader is driving
+  // it, so its next progress report is allowed to move the other book.
+  useEffect(() => {
+    const onKey = () => {
+      armedRef.current[activeId] = true;
+    };
+    window.addEventListener("keydown", onKey, true);
+    return () => window.removeEventListener("keydown", onKey, true);
+  }, [activeId]);
+
   const publish = useCallback((id: string, identity: PairIdentity) => {
     setIdentities((prev) => {
       const was = prev[id];
@@ -92,8 +237,14 @@ export function SplitReader({
     (identity: PairIdentity) => publish(partnerId, identity),
     [publish, partnerId],
   );
-  const activateCompanion = useCallback(() => setActiveId(partnerId), [partnerId]);
-  const activatePrimary = useCallback(() => setActiveId(bookId), [bookId]);
+  const activateCompanion = useCallback(() => {
+    armCompanion();
+    setActiveId(partnerId);
+  }, [armCompanion, partnerId]);
+  const activatePrimary = useCallback(() => {
+    armPrimary();
+    setActiveId(bookId);
+  }, [armPrimary, bookId]);
 
   return (
     <PairSlotsProvider value={slots}>
@@ -109,13 +260,44 @@ export function SplitReader({
             identity={identities[bookId] ?? null}
             active={activeId === bookId}
             onActivate={activatePrimary}
+            onInteract={armPrimary}
             withBack
           />
-          <div aria-hidden className="bg-hairline w-px shrink-0" />
+          {/* The seam carries the 联动 toggle: it is a relationship between the
+              two books, so it sits between them rather than in either one's
+              controls. The hairline runs behind the button unbroken. */}
+          <div className="relative flex w-9 shrink-0 items-center justify-center">
+            <div
+              aria-hidden
+              className="bg-hairline absolute inset-y-0 left-1/2 w-px -translate-x-1/2"
+            />
+            <GlassIconButton
+              label={linked ? "关闭联动翻页" : "联动翻页"}
+              title={
+                linked
+                  ? "联动翻页：已开启，翻页或滚动会带动另一本书"
+                  : "联动翻页：让两本书按进度一起翻"
+              }
+              size="sm"
+              aria-pressed={linked}
+              onClick={toggleLinked}
+              className="relative z-10"
+            >
+              <span
+                className={cn(
+                  "inline-flex transition-colors duration-300",
+                  linked && "text-accent",
+                )}
+              >
+                <LinkSimple size={15} weight={linked ? "bold" : "regular"} />
+              </span>
+            </GlassIconButton>
+          </div>
           <PairBookBlock
             identity={identities[partnerId] ?? null}
             active={activeId === partnerId}
             onActivate={activateCompanion}
+            onInteract={armCompanion}
           />
         </div>
 
@@ -132,6 +314,7 @@ export function SplitReader({
               initialAnnotation={initialAnnotation}
               onOpenPair={onOpenPair}
               onIdentity={publishPrimary}
+              link={linkPrimary}
             />
           </PairPane>
 
@@ -162,6 +345,7 @@ export function SplitReader({
               pair={{ active: activeId === partnerId, onActivate: activateCompanion }}
               onOpenPair={onOpenPair}
               onIdentity={publishCompanion}
+              link={linkCompanion}
             />
           </PairPane>
         </div>
@@ -186,11 +370,14 @@ function PairBookBlock({
   identity,
   active,
   onActivate,
+  onInteract,
   withBack = false,
 }: {
   identity: PairIdentity | null;
   active: boolean;
   onActivate: () => void;
+  /** A stepper press is the reader driving this book, even without activating it. */
+  onInteract?: () => void;
   /** The back button is window-level and lives in the left block only. */
   withBack?: boolean;
 }) {
@@ -253,7 +440,10 @@ function PairBookBlock({
         label="上一章"
         size="sm"
         className={CHROME_BTN}
-        onClick={() => identity.onStep(-1)}
+        onClick={() => {
+          onInteract?.();
+          identity.onStep(-1);
+        }}
         disabled={identity.index <= 1}
       >
         <CaretLeft size={16} />
@@ -262,7 +452,10 @@ function PairBookBlock({
         label="下一章"
         size="sm"
         className={CHROME_BTN}
-        onClick={() => identity.onStep(1)}
+        onClick={() => {
+          onInteract?.();
+          identity.onStep(1);
+        }}
         disabled={identity.index >= identity.total}
       >
         <CaretRight size={16} />
@@ -300,6 +493,7 @@ function PairPane({
       data-pair-active={active || undefined}
       aria-label={active ? "当前阅读" : "对照书籍"}
       onPointerDown={() => onActivate(bookId)}
+      onWheel={() => onActivate(bookId)}
       className={cn("relative flex min-h-0 min-w-0 flex-1 flex-col")}
     >
       {/* Which half answers the keyboard, the voice and the chrome is

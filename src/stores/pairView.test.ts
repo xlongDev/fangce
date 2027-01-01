@@ -24,7 +24,7 @@ describe("partnerOf", () => {
 
 describe("usePairView", () => {
   afterEach(() => {
-    usePairView.setState({ pair: null });
+    usePairView.setState({ pair: null, linked: false });
   });
 
   it("records a pair", () => {
@@ -41,5 +41,11 @@ describe("usePairView", () => {
     usePairView.getState().setPair("a", "b");
     usePairView.getState().clearPair();
     expect(usePairView.getState().pair).toBeNull();
+  });
+
+  it("keeps 联动 off by default and remembers it once toggled", () => {
+    expect(usePairView.getState().linked).toBe(false);
+    usePairView.getState().setLinked(true);
+    expect(usePairView.getState().linked).toBe(true);
   });
 });

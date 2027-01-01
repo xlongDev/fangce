@@ -54,7 +54,7 @@ import { HeaderRule } from "@/features/reader/ReaderHeader";
 import { PairPicker } from "@/features/reader/PairPicker";
 import { ReaderHost } from "@/features/reader/ReaderHost";
 import { SplitReader } from "@/features/reader/SplitReader";
-import { usePairSlots, type PairIdentity } from "@/features/reader/pairLayout";
+import { usePairSlots, type PairIdentity, type PairLink } from "@/features/reader/pairLayout";
 import { ReaderPanels } from "@/features/reader/ReaderPanels";
 import { ReaderChapterView } from "@/features/reader/ReaderChapterView";
 import { PullBookmark } from "@/features/reader/PullBookmark";
@@ -183,6 +183,13 @@ const ExportAudiobookDialog = lazy(() =>
  */
 const RULER_SETTLE_MS = 570;
 
+/**
+ * How long a pane ignores its own progress reports after a 联动 seek. The
+ * jump's relocate/scroll events arrive over the next frames — and in foliate
+ * after a section mount — and none of them is the reader moving this book.
+ */
+const LINK_ECHO_MS = 1200;
+
 /** Gutter between the two columns of a spread: the page margin itself, so the
  * centre gap matches the outer margins and both paged modes share one rhythm. */
 
@@ -284,6 +291,8 @@ interface ReaderViewProps {
   /** Reports which book this is and where it is open, for the pair's top bar
    *  to name both books and give each its own steppers. Pair mode only. */
   onIdentity?: (identity: PairIdentity) => void;
+  /** 联动翻页 channel; only supplied inside a pair. */
+  link?: PairLink;
 }
 
 /**
@@ -314,6 +323,7 @@ export function ReaderView({
   pair = null,
   onOpenPair,
   onIdentity,
+  link,
 }: ReaderViewProps) {
   /**
    * The companion pane of a pair: reading happens here, window-level control
@@ -1169,6 +1179,45 @@ export function ReaderView({
     },
     [chapterIdx, chapters, goTo, layoutModeRef, marginRef, useFoliate, foliateRef],
   );
+
+  // ---- 对照阅读 联动翻页 ------------------------------------------------
+  //
+  // The other pane's seek lands here. Its own progress reports — the
+  // relocate/scroll the jump causes — are echoes, not moves to pass back, so
+  // they are dropped for a short window.
+  const linkEchoUntilRef = useRef(0);
+  const applyLinkSeek = useCallback(
+    (progress: number) => {
+      const target = Math.min(Math.max(progress, 0), 1);
+      linkEchoUntilRef.current = performance.now() + LINK_ECHO_MS;
+      if (useFoliate) {
+        foliateRef.current?.goToFraction(target);
+        return;
+      }
+      const at = locateChapter(chapters, target);
+      jumpTo(at.idx, at.fraction);
+    },
+    [chapters, foliateRef, jumpTo, useFoliate],
+  );
+  useEffect(() => {
+    if (!link) return;
+    return link.registerSeek(applyLinkSeek);
+  }, [link, applyLinkSeek]);
+
+  const reportedLinkRef = useRef(displayProgress);
+  useEffect(() => {
+    if (!link) return;
+    if (displayProgress === reportedLinkRef.current) return;
+    reportedLinkRef.current = displayProgress;
+    if (performance.now() < linkEchoUntilRef.current) return;
+    link.onProgress(displayProgress);
+  }, [displayProgress, link]);
+  // Seed the pair with the position this pane opened at, so turning 联动 on
+  // before any movement still has a target to align the other book to.
+  const openedProgressRef = useRef(displayProgress);
+  useEffect(() => {
+    link?.onProgress(openedProgressRef.current);
+  }, [link]);
 
   const onChapterEnd = useCallback(() => {
     // A "read to the end of the chapter" timer ends the session here.

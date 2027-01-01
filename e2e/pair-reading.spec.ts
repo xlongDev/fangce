@@ -276,6 +276,65 @@ test("对照阅读 keeps a panel in the book that opened it, and the picker clos
 });
 
 /**
+ * 联动翻页: the pair moves together only when asked.
+ *
+ * Off by default — turning the left book leaves the right one where it was.
+ * Switching it on aligns the other book to the active one's progress, and each
+ * turn after that carries the other book along.
+ */
+test("联动翻页 carries the other book along once switched on", async ({ page }) => {
+  await page.setViewportSize(VIEWPORT);
+  await page.goto("/?demo=1");
+  await expect(page.locator("[data-shelf-scroller]")).toBeVisible();
+  // Two demo prose books share the same four-chapter table, so a chapter step
+  // in one maps to the same chapter in the other without rounding surprises.
+  await page.locator('button:has([data-book-cover]):has-text("金色梦乡")').click();
+  await expect(page.locator("[data-reader-title]")).toHaveText("金色梦乡");
+  await page.getByRole("button", { name: "对照阅读", exact: true }).click();
+  await page
+    .getByRole("dialog")
+    .getByRole("button", { name: /长日将尽/ })
+    .click();
+  await expect(page.locator("[data-pair-pane]")).toHaveCount(2);
+
+  const primaryBlock = page.locator("[data-pair-block]").nth(0);
+  const companionBlock = page.locator("[data-pair-block]").nth(1);
+  const primaryChapter = primaryBlock.locator("[data-reader-chapter]");
+  const companionChapter = companionBlock.locator("[data-reader-chapter]");
+  const chapterOf = async (loc: typeof primaryChapter) => {
+    const text = await loc.textContent();
+    return Number(/第 (\d+) \//.exec(text ?? "")?.[1] ?? "0");
+  };
+  // Demo books remember their own progress; bring the primary back to chapter 1
+  // so the steps below start from a known place.
+  await expect(primaryChapter).toContainText("章");
+  await expect(companionChapter).toContainText("章");
+  for (let i = 0; i < 3 && (await chapterOf(primaryChapter)) > 1; i += 1) {
+    await primaryBlock.getByRole("button", { name: "上一章" }).click();
+  }
+  await expect(primaryChapter).toContainText("第 1 / 4 章");
+  const startCompanion = await chapterOf(companionChapter);
+
+  const toggle = page.getByRole("button", { name: "联动翻页" });
+  await expect(toggle).toHaveAttribute("aria-pressed", "false");
+
+  // Off: turning the primary book leaves the companion where it was.
+  await primaryBlock.getByRole("button", { name: "下一章" }).click();
+  await expect(primaryChapter).toContainText("第 2 / 4 章");
+  expect(await chapterOf(companionChapter)).toBe(startCompanion);
+
+  // On: the companion is aligned to the active book's progress immediately.
+  await toggle.click();
+  await expect(toggle).toHaveAttribute("aria-pressed", "true");
+  await expect.poll(() => chapterOf(companionChapter)).toBe(2);
+
+  // And the next turn carries it one chapter further.
+  await primaryBlock.getByRole("button", { name: "下一章" }).click();
+  await expect(primaryChapter).toContainText("第 3 / 4 章");
+  await expect.poll(() => chapterOf(companionChapter)).toBe(3);
+});
+
+/**
  * The reading ruler is a reading aid for the page being read, not a property
  * of the window: a pair shows it in the book the reader is working in, and
  * switching books moves it.

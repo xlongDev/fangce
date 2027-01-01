@@ -23,6 +23,21 @@ export interface PairIdentity {
   onStep: (dir: 1 | -1) => void;
 }
 
+/**
+ * 联动翻页 wiring handed to each pane of a pair.
+ *
+ * Each pane registers its own "go to this whole-book progress" handler and
+ * reports its own progress; `SplitReader` owns the toggle and forwards a
+ * pane's move to the other one. A callback channel rather than props through
+ * state, so a scroll does not re-render both readers on every tick.
+ */
+export interface PairLink {
+  /** Registers this pane's seek handler; returns the unregister. */
+  registerSeek: (seek: (progress: number) => void) => () => void;
+  /** This pane's own position changed (whole-book progress, 0..1). */
+  onProgress: (progress: number) => void;
+}
+
 interface PairSlotsValue {
   /** The pair's one bottom bar, as a place to paint chrome into. */
   bottom: HTMLElement | null;

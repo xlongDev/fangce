@@ -13,7 +13,7 @@ import { formatDefaults, useReaderSettings } from "@/stores/reader";
 // declarations at render time, so the live bindings resolve; the alternative
 // was moving a 2,500-line component into a file of its own.
 import { ReaderView } from "./ReaderPage";
-import type { PairIdentity } from "./pairLayout";
+import type { PairIdentity, PairLink } from "./pairLayout";
 import type { ChapterMeta } from "@/types/ipc";
 
 /**
@@ -56,6 +56,8 @@ export interface ReaderHostProps {
   /** Reports which book this is and where it is open, for the pair's top bar
    *  to name both books and give each its own steppers. Pair mode only. */
   onIdentity?: (identity: PairIdentity) => void;
+  /** 联动翻页 channel; only supplied inside a pair. */
+  link?: PairLink;
 }
 
 /**
@@ -77,6 +79,7 @@ export function ReaderHost({
   initialAnnotation = null,
   onOpenPair,
   onIdentity,
+  link,
 }: ReaderHostProps) {
   const navigate = useNavigate();
   // Where this book was opened from. The shell wrote it down on the way in.
@@ -203,6 +206,7 @@ export function ReaderHost({
       onBack={goBack}
       onOpenPair={onOpenPair}
       onIdentity={onIdentity}
+      link={link}
     />
   );
 }
