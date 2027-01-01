@@ -39,6 +39,9 @@ describe("buildStyleSheet", () => {
     // Element level, because a converted book restates colour on its own
     // classes and inline on spans — `html, body` alone never reaches them.
     expect(css).toContain("color: #c9ced8 !important");
+    // A book's own flat page fill on <html> would paint the iframe canvas
+    // opaque and cover the paginator's night #background layer.
+    expect(css).toContain("background-color: transparent !important");
   });
 
   it("leaves a light page on typography alone", () => {

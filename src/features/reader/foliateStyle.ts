@@ -322,6 +322,12 @@ html {
   --theme-bg-color: ${bg};
   --theme-fg-color: ${fg};
   --override-color: true;
+  /* A book that paints its own flat page fill on <html> (Calibre conversions
+     ship html { background-color: #fdfdfd }) makes the section iframe opaque
+     and hides the paginator's night #background layer — white paper under
+     forced light text. Keep image-bearing page art (Kindle paper textures)
+     and only drop the flat colour. */
+  background-color: transparent !important;
 }
 html, body {
   color: ${fg};
