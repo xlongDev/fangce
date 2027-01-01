@@ -151,3 +151,22 @@ export function matchesInitials(name: string, query: string): boolean {
   if (!/^[a-z]+$/.test(query)) return false;
   return initialsOf(name).includes(query);
 }
+
+/**
+ * Whether one piece of shelf text (a title or an author name) matches a search
+ * term: literal substring first, then — for an ASCII-letter term — the pinyin
+ * initials or full pinyin. Mirrors `src-tauri/src/db/pinyin.rs` so the browser
+ * shelf, the desktop shelf and the 对照阅读 picker all answer the same search.
+ *
+ * Syllable separators an IME inserts (`ba'fei'te`, `ba fei te`) are dropped
+ * before the pinyin match, so composing Chinese shows live hits instead of an
+ * empty list.
+ */
+export function matchesPinyinSearch(text: string, needle: string): boolean {
+  const term = needle.trim().toLowerCase();
+  if (term === "") return true;
+  if (text.toLowerCase().includes(term)) return true;
+  const letters = term.replace(/['’\s]/g, "");
+  if (!/^[a-z]+$/.test(letters)) return false;
+  return initialsOf(text).includes(letters) || fullPinyinOf(text).includes(letters);
+}

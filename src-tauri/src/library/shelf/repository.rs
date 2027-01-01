@@ -554,14 +554,51 @@ fn conditions(query: &BookQuery, skip: Option<Dimension>) -> (Vec<String>, Vec<V
         conditions.push(NO_PUBLISHER_SQL.to_string());
     }
     if let Some(needle) = normalized_search(&query.search) {
-        conditions.push(
-            "(b.title LIKE ? ESCAPE '\\' OR b.sort_title LIKE ? ESCAPE '\\' OR EXISTS (\
-               SELECT 1 FROM book_authors ba JOIN authors a ON a.id = ba.author_id \
-                WHERE ba.book_id = b.id AND a.name LIKE ? ESCAPE '\\'))"
-                .to_string(),
-        );
-        // One needle, three placeholders.
-        binds.extend([needle.clone(), needle.clone(), needle].map(Value::Text));
+        let term = query.search.as_deref().map(str::trim).unwrap_or("");
+        // IMEs separate syllables with `'` (macOS) or spaces; drop them so
+        // `ba'fei'te` and `jin se` match the pinyin columns. `LIKE` is ASCII
+        // case-insensitive, so uppercase queries match lowercase pinyin too.
+        let letters: String = term
+            .chars()
+            .filter(|c| !matches!(c, '\'' | '’') && !c.is_whitespace())
+            .map(|c| c.to_ascii_lowercase())
+            .collect();
+        if !letters.is_empty() && letters.chars().all(|c| c.is_ascii_alphabetic()) {
+            let pinyin = like_pattern(&letters);
+            conditions.push(
+                "(b.title LIKE ? ESCAPE '\\' OR b.sort_title LIKE ? ESCAPE '\\' \
+                   OR pinyin_initials(b.title) LIKE ? ESCAPE '\\' \
+                   OR pinyin_full(b.title) LIKE ? ESCAPE '\\' OR EXISTS (\
+                     SELECT 1 FROM book_authors ba JOIN authors a ON a.id = ba.author_id \
+                      WHERE ba.book_id = b.id AND (a.name LIKE ? ESCAPE '\\' \
+                        OR pinyin_initials(a.name) LIKE ? ESCAPE '\\' \
+                        OR pinyin_full(a.name) LIKE ? ESCAPE '\\')))"
+                    .to_string(),
+            );
+            // Literal title/author stay on the raw term; pinyin uses the
+            // separator-stripped letters.
+            binds.extend(
+                [
+                    needle.clone(),
+                    needle.clone(),
+                    pinyin.clone(),
+                    pinyin.clone(),
+                    needle,
+                    pinyin.clone(),
+                    pinyin,
+                ]
+                .map(Value::Text),
+            );
+        } else {
+            conditions.push(
+                "(b.title LIKE ? ESCAPE '\\' OR b.sort_title LIKE ? ESCAPE '\\' OR EXISTS (\
+                   SELECT 1 FROM book_authors ba JOIN authors a ON a.id = ba.author_id \
+                    WHERE ba.book_id = b.id AND a.name LIKE ? ESCAPE '\\'))"
+                    .to_string(),
+            );
+            // One needle, three placeholders.
+            binds.extend([needle.clone(), needle.clone(), needle].map(Value::Text));
+        }
     }
 
     if keep(Dimension::Format) && !query.formats.is_empty() {
@@ -651,6 +688,7 @@ fn status_predicate(status: ReadingStatus) -> Option<&'static str> {
 
 /// Loads the shelf for the given query.
 pub fn list(conn: &Connection, query: &BookQuery) -> AppResult<Vec<BookSummary>> {
+    crate::db::pinyin::register(conn)?;
     let (conditions, mut binds) = conditions(query, None);
     let mut sql = format!("SELECT {SELECT_COLUMNS} FROM {} b", relation(query));
     sql.push_str(&where_clause(&conditions));
@@ -679,6 +717,7 @@ pub fn list(conn: &Connection, query: &BookQuery) -> AppResult<Vec<BookSummary>>
 /// through `COUNT(*)` rather than `books.len()` so a paged caller never has to
 /// load the rows it is not going to show.
 pub fn count(conn: &Connection, query: &BookQuery) -> AppResult<usize> {
+    crate::db::pinyin::register(conn)?;
     let (conditions, binds) = conditions(query, None);
     let sql = format!("SELECT COUNT(*) FROM {} b {}", relation(query), where_clause(&conditions));
     let total: i64 =
@@ -736,6 +775,7 @@ fn fold_language(value: &str) -> String {
 /// of two thousand books asks this on every filter change, and the alternative
 /// is a dozen round trips through the same table scan.
 pub fn facets(conn: &Connection, query: &BookQuery) -> AppResult<LibraryFacets> {
+    crate::db::pinyin::register(conn)?;
     let language = language_key();
     Ok(LibraryFacets {
         formats: facet_counts(conn, query, Dimension::Format, "b.format")?,
@@ -1857,6 +1897,39 @@ mod tests {
                 .expect("list");
         assert_eq!(by_author.len(), 1);
         assert_eq!(by_author[0].id, "b1");
+    }
+
+    #[test]
+    fn search_matches_pinyin_initials_and_full_pinyin() {
+        let conn = seed();
+        add(&conn, "b1", "金色梦乡", &["伊坂幸太郎"], "h1");
+        add(&conn, "b2", "三体", &["刘慈欣"], "h2");
+        add(&conn, "b3", "无剧本的巴菲特和芒格", &["赵林"], "h3");
+
+        let ids = |term: &str| -> Vec<String> {
+            list(&conn, &BookQuery { search: Some(term.into()), ..Default::default() })
+                .expect("list")
+                .into_iter()
+                .map(|book| book.id)
+                .collect()
+        };
+        assert_eq!(ids("jsmx"), ["b1"], "书名首字母");
+        assert_eq!(ids("jinse"), ["b1"], "书名全拼");
+        assert_eq!(ids("JSMX"), ["b1"], "大写照样命中");
+        assert_eq!(ids("lcx"), ["b2"], "作者首字母");
+        assert_eq!(ids("liucixin"), ["b2"], "作者全拼");
+        assert_eq!(ids("st"), ["b2"], "三体的首字母");
+        assert!(ids("zzzz").is_empty(), "不相关的字母不命中");
+        // IME syllable separators are dropped before the pinyin match.
+        assert_eq!(ids("ba'fei'te"), ["b3"], "单引号分隔的拼音");
+        assert_eq!(ids("ba fei te"), ["b3"], "空格分隔的拼音");
+
+        // Both the count and the facet pass go through the same clause, so
+        // they must agree with the list.
+        let query = BookQuery { search: Some("jsmx".into()), ..Default::default() };
+        assert_eq!(count(&conn, &query).expect("count"), 1);
+        let counts = facets(&conn, &query).expect("facets");
+        assert_eq!(counts.status.iter().map(|facet| facet.count).sum::<i64>(), 1);
     }
 
     #[test]

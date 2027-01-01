@@ -1,6 +1,11 @@
 import { describe, expect, it } from "vitest";
 
-import { initialsOf, letterOf, matchesInitials } from "@/features/library/pinyin";
+import {
+  initialsOf,
+  letterOf,
+  matchesInitials,
+  matchesPinyinSearch,
+} from "@/features/library/pinyin";
 
 describe("拼音首字母", () => {
   it("取每个字的声母", () => {
@@ -42,5 +47,25 @@ describe("拼音首字母", () => {
   it("同一个名字只解析一次", () => {
     const first = initialsOf("俄罗斯文学");
     expect(initialsOf("俄罗斯文学")).toBe(first);
+  });
+});
+
+describe("书架搜索的拼音匹配", () => {
+  it("原文子串、首字母、全拼都算命中", () => {
+    expect(matchesPinyinSearch("金色梦乡", "金色")).toBe(true);
+    expect(matchesPinyinSearch("金色梦乡", "jsmx")).toBe(true);
+    expect(matchesPinyinSearch("金色梦乡", "js")).toBe(true);
+    expect(matchesPinyinSearch("金色梦乡", "jinse")).toBe(true);
+    expect(matchesPinyinSearch("金色梦乡", "JIN")).toBe(true);
+    expect(matchesPinyinSearch("Dune", "du")).toBe(true);
+    // IME syllable separators are ignored for the pinyin match.
+    expect(matchesPinyinSearch("金色梦乡", "jin'se")).toBe(true);
+    expect(matchesPinyinSearch("金色梦乡", "jin se")).toBe(true);
+  });
+
+  it("首字母不是连续子串就不命中，中文与数字查询不走拼音", () => {
+    expect(matchesPinyinSearch("金色梦乡", "jsx")).toBe(false);
+    expect(matchesPinyinSearch("金色梦乡", "2")).toBe(false);
+    expect(matchesPinyinSearch("金色梦乡", "zzzz")).toBe(false);
   });
 });

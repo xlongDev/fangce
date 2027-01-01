@@ -22,6 +22,7 @@ import type {
   LibraryFacets,
   LibraryStats,
 } from "@/lib/bindings";
+import { matchesPinyinSearch } from "@/features/library/pinyin";
 import { foldLanguage } from "@/features/library/shelfQuery";
 import { filename } from "@/lib/filename";
 import { countChars, pdfLines } from "@/lib/local/blocks";
@@ -270,8 +271,8 @@ function matches(
   if (query.noPublisher && (book.publisher ?? "").trim() !== "") return false;
   if (
     needle &&
-    !book.title.toLowerCase().includes(needle) &&
-    !book.authors.some((author) => author.toLowerCase().includes(needle))
+    !matchesPinyinSearch(book.title, needle) &&
+    !book.authors.some((author) => matchesPinyinSearch(author, needle))
   ) {
     return false;
   }

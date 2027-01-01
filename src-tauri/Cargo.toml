@@ -49,6 +49,9 @@ uuid = { version = "1.29.3", features = ["v4"] }
 # it — the alternative (a JS segmenter) would put a megabyte of dictionary in the
 # renderer, which is the one place this app keeps lean.
 jieba-rs = "0.12"
+# Shelf search's pinyin initials and full pinyin. `plain` is the only form
+# needed — tones and heteronyms would only grow the embedded table.
+pinyin = { version = "0.11.0", default-features = false, features = ["plain"] }
 # Restricted JS for book sources that cannot be expressed as JSON rules.
 # Statically linked QuickJS: no dylib to ship or sign, ~1ms to start a runtime,
 # and the sandbox is simply "QuickJS has no network or file APIs by default".

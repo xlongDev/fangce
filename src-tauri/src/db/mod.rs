@@ -14,6 +14,7 @@
 //! closure; long reads go through [`Library::with_read`].
 
 pub mod migrations;
+pub mod pinyin;
 pub mod text;
 
 use std::path::{Path, PathBuf};
