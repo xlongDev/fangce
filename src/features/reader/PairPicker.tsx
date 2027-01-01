@@ -1,8 +1,11 @@
-import { BookOpen, X } from "@phosphor-icons/react";
+import { useState } from "react";
+import { BookOpen, MagnifyingGlass, X } from "@phosphor-icons/react";
 
 import { GlassButton } from "@/components/glass/button";
+import { GlassInput } from "@/components/glass/input";
 import { GlassDialog } from "@/components/glass/overlay";
 import { authorLine } from "@/features/library/format";
+import { matchesPinyinSearch } from "@/features/library/pinyin";
 import { buildBookQuery } from "@/features/library/shelfQuery";
 import { useBooks } from "@/hooks/useLibrary";
 import { cn } from "@/lib/cn";
@@ -12,15 +15,9 @@ import type { BookSummary } from "@/types/ipc";
 /**
  * Picks the companion book for 对照阅读.
  *
- * One list, one tap: the shelf is already loaded and cached by the time a
- * reader opens this, so there is nothing to fetch and nothing to filter —
- * the book they want is the one they were just looking at. A search field
- * would earn its keep on a thousand-book shelf; below that it is one more
- * thing to dismiss.
- *
- * ponytail: no filter input, no sort control — the shelf's own ordering
- * (最近) is what people open books from anyway. Add when the list gets long
- * enough that scrolling is the annoyance, not the exception.
+ * The shelf is already loaded and cached by the time a reader opens this, so
+ * the search runs over those rows on every keystroke instead of round-tripping
+ * to the backend — no debounce, no query key, no spinner.
  */
 export function PairPicker({
   open,
@@ -57,12 +54,93 @@ export function PairPicker({
       description="选一本书，与当前这本并排阅读。两本书各自记住阅读位置，互不打扰。"
       widthClass="w-[min(92vw,520px)]"
     >
-      <div className="-mx-1 max-h-[50vh] overflow-y-auto px-1">
+      {/* Mounted inside the dialog, so closing it drops the query — reopening
+          always starts from the full list. */}
+      <PairPickerBody books={books} onPick={onPick} onExitPair={onExitPair} />
+    </GlassDialog>
+  );
+}
+
+/** One candidate row: the 44px cover plus `py-2` above and below. */
+const ROW_PX = 60;
+const ROW_GAP_PX = 4;
+/** One line of the empty-state copy with its `py-8`. */
+const EMPTY_PX = 84;
+
+function PairPickerBody({
+  books,
+  onPick,
+  onExitPair,
+}: {
+  books: BookSummary[];
+  onPick: (bookId: string) => void;
+  onExitPair?: () => void;
+}) {
+  const [query, setQuery] = useState("");
+  /** An IME is mid-composition; an empty result then is not "not found" yet. */
+  const [composing, setComposing] = useState(false);
+  const needle = query.trim().toLowerCase();
+  const visible = needle ? books.filter((book) => matches(book, needle)) : books;
+  // Height comes from the full candidate list, not the filtered one, so typing
+  // never resizes the dialog; a short shelf still gets a compact box.
+  const listHeight = Math.max(EMPTY_PX, books.length * (ROW_PX + ROW_GAP_PX) - ROW_GAP_PX);
+
+  return (
+    <>
+      {books.length > 0 && (
+        <div className="relative mb-2">
+          <MagnifyingGlass
+            size={14}
+            className="text-text-3 pointer-events-none absolute top-1/2 left-3 -translate-y-1/2"
+          />
+          <GlassInput
+            value={query}
+            onChange={(event) => setQuery(event.target.value)}
+            placeholder="搜索书名或作者"
+            aria-label="搜索书名或作者"
+            autoComplete="off"
+            className="pr-8 pl-8"
+            onCompositionStart={() => setComposing(true)}
+            onCompositionEnd={() => setComposing(false)}
+            onKeyDown={(event) => {
+              if (event.key !== "Enter") return;
+              // An IME uses Enter to commit its candidate; only a real Enter
+              // opens the first match.
+              if (event.nativeEvent.isComposing) return;
+              const first = visible[0];
+              if (!first) return;
+              event.preventDefault();
+              onPick(first.id);
+            }}
+          />
+          {query && (
+            <button
+              type="button"
+              aria-label="清除搜索"
+              onClick={() => setQuery("")}
+              className="text-text-3 hover:text-text-1 focus-visible:focus-ring absolute top-1/2 right-2 -translate-y-1/2 rounded"
+            >
+              <X size={13} />
+            </button>
+          )}
+        </div>
+      )}
+      <div className="-mx-1 overflow-y-auto px-1" style={{ height: listHeight, maxHeight: "50vh" }}>
         {books.length === 0 ? (
-          <p className="text-text-3 px-2 py-8 text-center text-sm">书库里还没有别的书</p>
+          <p className="text-text-3 flex h-full items-center justify-center px-2 text-center text-sm">
+            书库里还没有别的书
+          </p>
+        ) : visible.length === 0 ? (
+          // While the IME is composing, a miss is provisional — wait for the
+          // committed text instead of flashing 没有找到.
+          composing ? null : (
+            <p className="text-text-3 flex h-full items-center justify-center px-2 text-center text-sm">
+              没有找到「{query.trim()}」
+            </p>
+          )
         ) : (
           <ul className="flex flex-col gap-1">
-            {books.map((book) => (
+            {visible.map((book) => (
               <li key={book.id}>
                 <PairRow book={book} onPick={() => onPick(book.id)} />
               </li>
@@ -78,7 +156,16 @@ export function PairPicker({
           </GlassButton>
         </div>
       )}
-    </GlassDialog>
+    </>
+  );
+}
+
+/** Full title and authors — the row shows `displayTitle`, but the part it
+ *  trimmed is still worth matching. Same pinyin rule as the shelf's search. */
+function matches(book: BookSummary, needle: string): boolean {
+  return (
+    matchesPinyinSearch(book.title, needle) ||
+    book.authors.some((author) => matchesPinyinSearch(author, needle))
   );
 }
 
