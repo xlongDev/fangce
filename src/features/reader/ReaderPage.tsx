@@ -54,7 +54,12 @@ import { HeaderRule } from "@/features/reader/ReaderHeader";
 import { PairPicker } from "@/features/reader/PairPicker";
 import { ReaderHost } from "@/features/reader/ReaderHost";
 import { SplitReader } from "@/features/reader/SplitReader";
-import { usePairSlots, type PairIdentity, type PairLink } from "@/features/reader/pairLayout";
+import {
+  usePairSlots,
+  type PairIdentity,
+  type PairLink,
+  type PairSeekTarget,
+} from "@/features/reader/pairLayout";
 import { ReaderPanels } from "@/features/reader/ReaderPanels";
 import { ReaderChapterView } from "@/features/reader/ReaderChapterView";
 import { PullBookmark } from "@/features/reader/PullBookmark";
@@ -184,11 +189,18 @@ const ExportAudiobookDialog = lazy(() =>
 const RULER_SETTLE_MS = 570;
 
 /**
- * How long a pane ignores its own progress reports after a 联动 seek. The
- * jump's relocate/scroll events arrive over the next frames — and in foliate
- * after a section mount — and none of them is the reader moving this book.
+ * How long a prose/PDF pane treats its own progress reports as the echo of a
+ * 联动 seek. Foliate needs no window — the paginator's relocate reason already
+ * separates a reader move from a programmatic `navigation`.
  */
-const LINK_ECHO_MS = 1200;
+const LINK_SEEK_ECHO_MS = 600;
+
+/**
+ * How long after a reader-initiated jump (stepper, TOC, bookmark, search) a
+ * foliate `navigation` relocate still counts as that reader's move for 联动.
+ * `goTo` renders asynchronously, so the flag outlives the click.
+ */
+const USER_JUMP_MS = 2000;
 
 /** Gutter between the two columns of a spread: the page margin itself, so the
  * centre gap matches the outer margins and both paged modes share one rhythm. */
@@ -1078,6 +1090,12 @@ export function ReaderView({
   useEffect(() => {
     chapterIdxRef.current = chapterIdx;
   }, [chapterIdx]);
+  /** Marks the next foliate `navigation` relocate as a reader move (see
+   *  `USER_JUMP_MS`). Set by the reader's own jump helpers only. */
+  const userJumpUntilRef = useRef(0);
+  const markUserJump = useCallback(() => {
+    userJumpUntilRef.current = performance.now() + USER_JUMP_MS;
+  }, []);
   // Entering double-page mode snaps a right-hand page onto its spread's left
   // page before the first paint, so the spine never shifts by one sheet.
   const [prevSpreadLayout, setPrevSpreadLayout] = useState(layoutMode);
@@ -1103,6 +1121,7 @@ export function ReaderView({
    */
   const goTo = useCallback(
     (idx: number, keepSpeech = false) => {
+      markUserJump();
       const clamped = Math.max(0, Math.min(idx, chapters.length - 1));
       if (useFoliate) {
         // The panels count chapters the importer's way; a foliate book is
@@ -1145,6 +1164,7 @@ export function ReaderView({
       chapters,
       isPdf,
       layoutModeRef,
+      markUserJump,
       pdfClaimPage,
       setProgress,
       stop,
@@ -1157,6 +1177,7 @@ export function ReaderView({
   /** Jumps to a fraction inside a chapter, used by bookmarks. */
   const jumpTo = useCallback(
     (idx: number, target: number) => {
+      markUserJump();
       if (useFoliate) {
         const at = globalProgress(chapters, idx, target);
         setChapterIdx(idx);
@@ -1177,47 +1198,80 @@ export function ReaderView({
       // `goTo` resets the pending fraction; restore ours after it.
       pendingScroll.current = target;
     },
-    [chapterIdx, chapters, goTo, layoutModeRef, marginRef, useFoliate, foliateRef],
+    [chapterIdx, chapters, goTo, layoutModeRef, marginRef, markUserJump, useFoliate, foliateRef],
   );
 
   // ---- 对照阅读 联动翻页 ------------------------------------------------
   //
-  // The other pane's seek lands here. Its own progress reports — the
-  // relocate/scroll the jump causes — are echoes, not moves to pass back, so
-  // they are dropped for a short window.
-  const linkEchoUntilRef = useRef(0);
+  // Positions go up to `SplitReader`, which decides what the other pane should
+  // do: section + fraction with a fixed offset for same-kind panes, or
+  // whole-book progress for mixed formats. Foliate's own relocate reason tells
+  // a reader move (`page`/`scroll`/`snap`) from a programmatic `navigation`, so
+  // a seek never bounces back from there. Prose and PDF have no reason; a
+  // short expected-position window covers the scroll events their seek causes.
+  const positionKind = useFoliate ? "foliate" : isPdf ? "pdf" : "prose";
+  const seekEchoUntilRef = useRef(0);
   const applyLinkSeek = useCallback(
-    (progress: number) => {
-      const target = Math.min(Math.max(progress, 0), 1);
-      linkEchoUntilRef.current = performance.now() + LINK_ECHO_MS;
-      if (useFoliate) {
-        foliateRef.current?.goToFraction(target);
+    (target: PairSeekTarget) => {
+      if (target.mode === "progress") {
+        const at = Math.min(Math.max(target.progress, 0), 1);
+        if (useFoliate) {
+          foliateRef.current?.goToFraction(at);
+          return;
+        }
+        const where = locateChapter(chapters, at);
+        seekEchoUntilRef.current = performance.now() + LINK_SEEK_ECHO_MS;
+        jumpTo(where.idx, where.fraction);
         return;
       }
-      const at = locateChapter(chapters, target);
-      jumpTo(at.idx, at.fraction);
+      if (useFoliate) {
+        foliateRef.current?.goToSectionAt(target.section, target.fraction);
+        return;
+      }
+      const idx = Math.max(0, Math.min(chapters.length - 1, target.section));
+      const atFraction = isPdf ? 0 : Math.max(0, Math.min(1, target.fraction));
+      seekEchoUntilRef.current = performance.now() + LINK_SEEK_ECHO_MS;
+      jumpTo(idx, atFraction);
     },
-    [chapters, foliateRef, jumpTo, useFoliate],
+    [chapters, foliateRef, isPdf, jumpTo, useFoliate],
   );
   useEffect(() => {
     if (!link) return;
     return link.registerSeek(applyLinkSeek);
   }, [link, applyLinkSeek]);
 
-  const reportedLinkRef = useRef(displayProgress);
+  // Prose / PDF positions. Foliate reports its own straight from the
+  // paginator's relocate (which still carries the section index and reason);
+  // a displayProgress effect here would not know the section.
+  const lastNonFoliateRef = useRef("");
   useEffect(() => {
-    if (!link) return;
-    if (displayProgress === reportedLinkRef.current) return;
-    reportedLinkRef.current = displayProgress;
-    if (performance.now() < linkEchoUntilRef.current) return;
-    link.onProgress(displayProgress);
-  }, [displayProgress, link]);
-  // Seed the pair with the position this pane opened at, so turning 联动 on
-  // before any movement still has a target to align the other book to.
-  const openedProgressRef = useRef(displayProgress);
-  useEffect(() => {
-    link?.onProgress(openedProgressRef.current);
-  }, [link]);
+    if (!link || useFoliate) return;
+    const section = isPdf && !paged && pdfScrollPage !== null ? pdfScrollPage - 1 : chapterIdx;
+    const sectionFraction = isPdf ? 0 : fraction;
+    const key = `${section}|${sectionFraction}|${displayProgress}`;
+    if (key === lastNonFoliateRef.current) return;
+    lastNonFoliateRef.current = key;
+    const user = performance.now() > seekEchoUntilRef.current;
+    link.onPosition({
+      kind: positionKind,
+      section,
+      fraction: sectionFraction,
+      total: chapters.length,
+      progress: displayProgress,
+      user,
+    });
+  }, [
+    chapterIdx,
+    chapters.length,
+    displayProgress,
+    fraction,
+    isPdf,
+    link,
+    paged,
+    pdfScrollPage,
+    positionKind,
+    useFoliate,
+  ]);
 
   const onChapterEnd = useCallback(() => {
     // A "read to the end of the chapter" timer ends the session here.
@@ -1617,6 +1671,7 @@ export function ReaderView({
   /** Chapter step; foliate's sections replace our chapter index for foliate books. */
   const stepChapter = useCallback(
     (dir: 1 | -1) => {
+      markUserJump();
       if (useFoliate) {
         foliateRef.current?.section(dir);
         return;
@@ -1650,6 +1705,7 @@ export function ReaderView({
       goTo,
       isPdf,
       layoutModeRef,
+      markUserJump,
       pdfChapterPages,
       useFoliate,
       foliateRef,
@@ -2978,6 +3034,25 @@ export function ReaderView({
                 // Only worth measuring while there is one to move.
                 if (toolbarOpen) remeasureSelection();
               },
+              // 联动翻页: only the reader's own moves (`page`/`scroll`/`snap`)
+              // drive the other pane; `navigation` is our own goTo, `anchor`
+              // and `container-scroll` are reflow.
+              onPosition: (detail) => {
+                if (!link) return;
+                const user =
+                  detail.reason === "page" ||
+                  detail.reason === "scroll" ||
+                  detail.reason === "snap" ||
+                  (detail.reason === "navigation" && performance.now() < userJumpUntilRef.current);
+                link.onPosition({
+                  kind: "foliate",
+                  section: detail.section,
+                  fraction: detail.fraction,
+                  total: detail.total,
+                  progress: detail.progress,
+                  user,
+                });
+              },
               onTocLoaded: setFoliateToc,
               // A click on a book's text happens inside foliate's iframe and
               // never reaches this document — the pane learns about it here.
@@ -3182,6 +3257,7 @@ export function ReaderView({
             onJump: (idx) => {
               setPanel("none");
               if (hasToc) {
+                markUserJump();
                 foliateRef.current?.goToEntry(idx);
                 return;
               }
@@ -3226,6 +3302,7 @@ export function ReaderView({
             onFoliateSearch: (query) => foliateRef.current?.search(query) ?? Promise.resolve([]),
             onFoliatePick: (cfi) => {
               setPanel("none");
+              markUserJump();
               foliateRef.current?.goToCfi(cfi);
             },
             onNeedleChange: setSearchSeed,

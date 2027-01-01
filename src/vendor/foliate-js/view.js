@@ -444,7 +444,12 @@ export class View extends HTMLElement {
                 total: Math.round(columns / size),
             }
             : null
-        this.lastLocation = { ...progress, page, tocItem, pageItem, cfi, range }
+        // 方册: also carry the raw reason, section index and section fraction
+        // so 对照阅读 can tell a reader move from a programmatic navigation.
+        this.lastLocation = {
+            ...progress, page, tocItem, pageItem, cfi, range,
+            reason, sectionIndex: index, sectionFraction: fraction,
+        }
         if (reason === 'snap' || reason === 'page' || reason === 'scroll')
             this.history.replaceState(cfi)
         this.#emit('relocate', this.lastLocation)

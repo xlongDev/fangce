@@ -26,17 +26,45 @@ export interface PairIdentity {
 /**
  * 联动翻页 wiring handed to each pane of a pair.
  *
- * Each pane registers its own "go to this whole-book progress" handler and
- * reports its own progress; `SplitReader` owns the toggle and forwards a
- * pane's move to the other one. A callback channel rather than props through
- * state, so a scroll does not re-render both readers on every tick.
+ * Each pane registers its own "go to this position" handler and reports where
+ * it is; `SplitReader` owns the toggle and forwards a pane's move to the other
+ * one. A callback channel rather than props through state, so a scroll does
+ * not re-render both readers on every tick.
  */
 export interface PairLink {
   /** Registers this pane's seek handler; returns the unregister. */
-  registerSeek: (seek: (progress: number) => void) => () => void;
-  /** This pane's own position changed (whole-book progress, 0..1). */
-  onProgress: (progress: number) => void;
+  registerSeek: (seek: (target: PairSeekTarget) => void) => () => void;
+  /** Reports this pane's position (and whether the reader moved it). */
+  onPosition: (position: PairPosition) => void;
 }
+
+/** Which unit a pane's `section` counts in. Two panes only sync by section
+ *  when both count the same unit; mixed formats fall back to whole-book
+ *  progress. */
+export type PairPositionKind = "foliate" | "prose" | "pdf";
+
+/**
+ * Where one pane is: a section index plus a fraction inside it, with the
+ * whole-book progress carried along for the mixed-format fallback.
+ */
+export interface PairPosition {
+  kind: PairPositionKind;
+  /** foliate spine section, prose chapter, or PDF page (0-based). */
+  section: number;
+  /** Fraction inside that section, 0..1. */
+  fraction: number;
+  /** Total sections/chapters/pages — used to clamp an offset target. */
+  total: number;
+  /** Whole-book progress 0..1, for the mixed-format fallback. */
+  progress: number;
+  /** True only when the reader moved this pane; false for load and seeks. */
+  user: boolean;
+}
+
+/** What the other pane is told to do: a section + fraction, or — for mixed
+ *  formats — the whole-book progress the v1 sync used. */
+export type PairSeekTarget =
+  { mode: "section"; section: number; fraction: number } | { mode: "progress"; progress: number };
 
 interface PairSlotsValue {
   /** The pair's one bottom bar, as a place to paint chrome into. */

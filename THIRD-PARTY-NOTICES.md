@@ -23,6 +23,9 @@ Local patches (documented inline, kept minimal):
   PDFs through its own pdf.js pipeline, so foliate's PDF path is never entered.
 - `fixed-layout.js`: dropped the `construct-style-sheets-polyfill` import —
   constructable stylesheets ship in every Tauri webview this app targets.
+- `view.js`: `#onRelocate` also emits `reason`, `sectionIndex` and
+  `sectionFraction` on the `relocate` event, so 对照阅读 can tell a reader's
+  page turn from a programmatic navigation and sync by section.
 
 ## readest — AGPL-3.0-or-later
 

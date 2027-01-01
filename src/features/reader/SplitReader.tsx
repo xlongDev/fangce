@@ -6,7 +6,14 @@ import { GlassIconButton } from "@/components/glass/button";
 import { usePairView } from "@/stores/pairView";
 import { ReaderHost } from "./ReaderHost";
 import { CHROME_BTN } from "./ReaderChrome";
-import { PairSlotsProvider, type PairIdentity, type PairLink } from "./pairLayout";
+import { seekTargetFor } from "./pairSync";
+import {
+  PairSlotsProvider,
+  type PairIdentity,
+  type PairLink,
+  type PairPosition,
+  type PairSeekTarget,
+} from "./pairLayout";
 
 /** Shortest gap between two 联动 seeks, so a scroll coalesces into a handful
  *  of jumps a second instead of one per frame. */
@@ -71,26 +78,24 @@ export function SplitReader({
   const linked = usePairView((s) => s.linked);
   const setLinked = usePairView((s) => s.setLinked);
   const linkedRef = useRef(linked);
-  const activeIdRef = useRef(activeId);
   useEffect(() => {
     linkedRef.current = linked;
   }, [linked]);
-  useEffect(() => {
-    activeIdRef.current = activeId;
-  }, [activeId]);
 
   // ---- 联动翻页 -----------------------------------------------------------
   //
-  // Each pane reports its progress and registers a seek handler. Only a pane
-  // the reader has actually touched drives the other — otherwise the restore
-  // reports of a pair opening would drag one book to the other's saved place
-  // before anyone asked. Seeks are throttled (leading + trailing) so a scroll
-  // does not fire a jump per frame.
-  const progressRef = useRef<Record<string, number>>({});
+  // Each pane reports a section + fraction position (and its whole-book
+  // progress for mixed formats) and registers a seek handler. Same-kind panes
+  // sync by section with the gap recorded when 联动 was switched on — readest's
+  // model — so front-matter differences do not drag the books out of step.
+  // Only a pane the reader has actually touched drives the other, and seeks
+  // are throttled (leading + trailing) so a scroll does not fire per frame.
+  const positionsRef = useRef<Record<string, PairPosition>>({});
+  const anchorsRef = useRef<Record<string, number | null>>({});
   const armedRef = useRef<Record<string, boolean>>({});
-  const seekRefs = useRef<Record<string, (progress: number) => void>>({});
+  const seekRefs = useRef<Record<string, (target: PairSeekTarget) => void>>({});
   const syncTimerRef = useRef<number | null>(null);
-  const pendingSyncRef = useRef<{ from: string; progress: number } | null>(null);
+  const pendingSyncRef = useRef<{ from: string; position: PairPosition } | null>(null);
   const lastSyncAtRef = useRef(0);
 
   const armPrimary = useCallback(() => {
@@ -110,14 +115,19 @@ export function SplitReader({
     if (!pending || !linkedRef.current) return;
     const other = pending.from === bookId ? partnerId : bookId;
     const seek = seekRefs.current[other];
-    if (!seek) return;
+    const otherPosition = positionsRef.current[other];
+    if (!seek || !otherPosition) return;
+    const target = seekTargetFor(pending.position, otherPosition, {
+      from: anchorsRef.current[pending.from],
+      other: anchorsRef.current[other],
+    });
     lastSyncAtRef.current = performance.now();
-    seek(pending.progress);
+    seek(target);
   }, [bookId, partnerId]);
 
   const queueSync = useCallback(
-    (from: string, progress: number) => {
-      pendingSyncRef.current = { from, progress };
+    (from: string, position: PairPosition) => {
+      pendingSyncRef.current = { from, position };
       const wait = SYNC_MIN_INTERVAL_MS - (performance.now() - lastSyncAtRef.current);
       if (wait <= 0) {
         flushSync();
@@ -141,10 +151,16 @@ export function SplitReader({
   );
 
   const report = useCallback(
-    (id: string, progress: number) => {
-      progressRef.current[id] = progress;
+    (id: string, position: PairPosition) => {
+      positionsRef.current[id] = position;
+      // A pane that had not reported when 联动 was switched on gets its anchor
+      // from its first (load) report, so the gap is still measured once.
+      if (linkedRef.current && anchorsRef.current[id] === null) {
+        anchorsRef.current[id] = position.section;
+      }
+      if (!position.user) return;
       if (!linkedRef.current || !armedRef.current[id]) return;
-      queueSync(id, progress);
+      queueSync(id, position);
     },
     [queueSync],
   );
@@ -157,7 +173,7 @@ export function SplitReader({
           if (seekRefs.current[bookId] === seek) delete seekRefs.current[bookId];
         };
       },
-      onProgress: (progress) => report(bookId, progress),
+      onPosition: (position) => report(bookId, position),
     }),
     [bookId, report],
   );
@@ -169,7 +185,7 @@ export function SplitReader({
           if (seekRefs.current[partnerId] === seek) delete seekRefs.current[partnerId];
         };
       },
-      onProgress: (progress) => report(partnerId, progress),
+      onPosition: (position) => report(partnerId, position),
     }),
     [partnerId, report],
   );
@@ -178,24 +194,22 @@ export function SplitReader({
     const next = !linkedRef.current;
     linkedRef.current = next;
     setLinked(next);
+    pendingSyncRef.current = null;
+    if (syncTimerRef.current !== null) {
+      window.clearTimeout(syncTimerRef.current);
+      syncTimerRef.current = null;
+    }
     if (!next) {
-      pendingSyncRef.current = null;
-      if (syncTimerRef.current !== null) {
-        window.clearTimeout(syncTimerRef.current);
-        syncTimerRef.current = null;
-      }
+      anchorsRef.current = {};
       return;
     }
-    // Align once when switching on: the other book goes to where the active
-    // one is, so the next turn is a small step instead of a leap.
-    const source = activeIdRef.current;
-    const other = source === bookId ? partnerId : bookId;
-    const progress = progressRef.current[source];
-    const seek = seekRefs.current[other];
-    if (progress !== undefined && seek) {
-      lastSyncAtRef.current = performance.now();
-      seek(progress);
-    }
+    // Enter Parallel Sync: remember where each book is right now and keep
+    // that section gap. Nothing jumps when the link is switched on — to change
+    // the gap the reader switches it off, moves a book, and switches it on.
+    anchorsRef.current = {
+      [bookId]: positionsRef.current[bookId]?.section ?? null,
+      [partnerId]: positionsRef.current[partnerId]?.section ?? null,
+    };
   }, [bookId, partnerId, setLinked]);
 
   // Keys go to the active pane; any keypress there means the reader is driving
@@ -275,8 +289,8 @@ export function SplitReader({
               label={linked ? "关闭联动翻页" : "联动翻页"}
               title={
                 linked
-                  ? "联动翻页：已开启，翻页或滚动会带动另一本书"
-                  : "联动翻页：让两本书按进度一起翻"
+                  ? "联动翻页：已开启，翻页或滚动会带动另一本书（保持开启时的章节差）"
+                  : "联动翻页：让两本书按章节位置一起翻，开启时记住当前章节差"
               }
               size="sm"
               aria-pressed={linked}

@@ -72,6 +72,12 @@ type FoliateRelocateDetail = {
   cfi?: string;
   fraction?: number;
   index?: number;
+  /** Who moved the renderer: page/scroll/snap are the reader's moves;
+   *  navigation/anchor/selection/container-scroll are programmatic or reflow. */
+  reason?: string;
+  /** Raw spine index and section-local fraction (方册 patch in view.js). */
+  sectionIndex?: number;
+  sectionFraction?: number;
   tocItem?: FoliateTocItem;
   pageItem?: FoliateTocItem;
   /** Section page counter (paginated only; null in scrolled flow). */
@@ -169,7 +175,7 @@ declare module "foliate-js/view.js" {
     readonly sections: readonly { linear?: string }[];
     /** Absolute section jump by index; used by read-aloud roll-over, where
      *  `primaryIndex` has already followed the voice into the next section. */
-    goTo(target: { index: number }): Promise<void>;
+    goTo(target: { index: number; anchor?: number }): Promise<void>;
     /** True at the first/last page of the current section, with a neighbour
      *  section — used for explicit cross-chapter keyboard paging. */
     isAtSectionEdge(dir: 1 | -1): boolean;

@@ -93,6 +93,21 @@ export type FoliateLocation = {
 };
 
 /**
+ * A section-level position straight off the paginator's own `relocate` event:
+ * `section` is the spine index, `fraction` the fraction inside that section,
+ * and `reason` says who moved the view — `page`/`scroll`/`snap` are the
+ * reader's moves, `navigation` is a programmatic goTo, `container-scroll` and
+ * `anchor` are reflow. 对照阅读 uses this for section-aligned 联动.
+ */
+export type FoliatePositionDetail = {
+  reason: string;
+  section: number;
+  fraction: number;
+  total: number;
+  progress: number;
+};
+
+/**
  * A completed selection inside a section, ready to become an annotation.
  *
  * `cfi` is foliate's own anchor and the only thing that can re-locate the
@@ -222,6 +237,8 @@ export type FoliateHandle = {
    *  this does not read the current `primaryIndex` — by the end of a section
    *  that index can already point into the next one. */
   goToSection: (index: number) => void;
+  /** Jumps to a section at a fraction inside it — 联动翻页's section seek. */
+  goToSectionAt: (index: number, fraction: number) => void;
   /** Reads on at the next table-of-contents chapter after `from`, the section
    *  the outgoing queue was cut from. A chapter can span several spine
    *  sections (a body plus its plate pages), so a bare `goToSection(from + 1)`
@@ -502,6 +519,8 @@ type Props = {
    */
   onImageOpen?: (path: string, src?: string, section?: number) => void;
   onLocationChange?: (location: FoliateLocation) => void;
+  /** Raw section-level relocate, for 联动翻页 (see `FoliatePositionDetail`). */
+  onPosition?: (detail: FoliatePositionDetail) => void;
   /** Called once the book is open, with the flattened table of contents. */
   onTocLoaded?: (entries: FoliateTocEntry[]) => void;
   /** A pointer went down on the book's text. It happens inside the section's
@@ -966,6 +985,7 @@ const FoliateBookView = forwardRef<FoliateHandle, Props>(function FoliateBookVie
     onAnchor,
     onImageOpen,
     onLocationChange,
+    onPosition,
     onTocLoaded,
     onActivate,
     onPointerInBook,
@@ -1072,6 +1092,10 @@ const FoliateBookView = forwardRef<FoliateHandle, Props>(function FoliateBookVie
   useEffect(() => {
     report.current = onLocationChange;
   }, [onLocationChange]);
+  const positionReport = useRef(onPosition);
+  useEffect(() => {
+    positionReport.current = onPosition;
+  }, [onPosition]);
   // Same for the two selection-facing callbacks.
   const selectReport = useRef(onSelect);
   const clickReport = useRef(onAnnotationClick);
@@ -1605,6 +1629,13 @@ const FoliateBookView = forwardRef<FoliateHandle, Props>(function FoliateBookVie
         label: detail.tocItem?.label ?? "",
         page: detail.page ?? null,
         bookPage: bookPageFromLocation(detail.location),
+      });
+      positionReport.current?.({
+        reason: detail.reason ?? "",
+        section: detail.sectionIndex ?? detail.section?.current ?? 0,
+        fraction: detail.sectionFraction ?? 0,
+        total: detail.section?.total ?? 0,
+        progress: detail.fraction ?? 0,
       });
       // The reading ruler parks its band at a fraction of the page and then
       // snaps it to whole lines, so every relayout is new geometry: a page
@@ -2292,6 +2323,12 @@ const FoliateBookView = forwardRef<FoliateHandle, Props>(function FoliateBookVie
       goToSection: (index) => {
         rulerDirRef.current = 1;
         void viewRef.current?.renderer?.goTo({ index });
+      },
+      goToSectionAt: (index, fraction) => {
+        const renderer = viewRef.current?.renderer;
+        if (!renderer) return;
+        const at = Math.max(0, Math.min(renderer.sections.length - 1, index));
+        void renderer.goTo({ index: at, anchor: Math.max(0, Math.min(1, fraction)) });
       },
       goToNextChapter: async (from) => {
         const view = viewRef.current;

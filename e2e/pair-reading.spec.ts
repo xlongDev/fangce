@@ -276,13 +276,16 @@ test("对照阅读 keeps a panel in the book that opened it, and the picker clos
 });
 
 /**
- * 联动翻页: the pair moves together only when asked.
+ * 联动翻页: the pair moves together only when asked, keeping the section gap
+ * it had when the link was switched on.
  *
  * Off by default — turning the left book leaves the right one where it was.
- * Switching it on aligns the other book to the active one's progress, and each
- * turn after that carries the other book along.
+ * Switching it on records where each book is (readest's Enter Parallel Sync)
+ * without moving either; every turn after that carries the other along at the
+ * same chapter distance. Switching it off, moving one book and switching it on
+ * again takes a new gap.
  */
-test("联动翻页 carries the other book along once switched on", async ({ page }) => {
+test("联动翻页 keeps the chapter gap recorded when switched on", async ({ page }) => {
   await page.setViewportSize(VIEWPORT);
   await page.goto("/?demo=1");
   await expect(page.locator("[data-shelf-scroller]")).toBeVisible();
@@ -323,15 +326,69 @@ test("联动翻页 carries the other book along once switched on", async ({ page
   await expect(primaryChapter).toContainText("第 2 / 4 章");
   expect(await chapterOf(companionChapter)).toBe(startCompanion);
 
-  // On: the companion is aligned to the active book's progress immediately.
+  // On: nothing jumps — the gap between the two books is recorded as-is.
   await toggle.click();
   await expect(toggle).toHaveAttribute("aria-pressed", "true");
-  await expect.poll(() => chapterOf(companionChapter)).toBe(2);
+  await page.waitForTimeout(200);
+  expect(await chapterOf(companionChapter)).toBe(startCompanion);
 
-  // And the next turn carries it one chapter further.
+  // The next turn carries the companion along at that same gap (primary 2 → 3).
+  const afterFirstTurn = Math.min(4, startCompanion + 1);
   await primaryBlock.getByRole("button", { name: "下一章" }).click();
   await expect(primaryChapter).toContainText("第 3 / 4 章");
-  await expect.poll(() => chapterOf(companionChapter)).toBe(3);
+  await expect.poll(() => chapterOf(companionChapter)).toBe(afterFirstTurn);
+
+  // Exit, move the companion on its own, re-enter: the new gap is what syncs.
+  await toggle.click();
+  await expect(toggle).toHaveAttribute("aria-pressed", "false");
+  if (afterFirstTurn < 4) {
+    await companionBlock.getByRole("button", { name: "下一章" }).click();
+    await expect.poll(() => chapterOf(companionChapter)).toBe(afterFirstTurn + 1);
+  }
+  const newCompanion = await chapterOf(companionChapter);
+  await toggle.click();
+  await expect(toggle).toHaveAttribute("aria-pressed", "true");
+  await primaryBlock.getByRole("button", { name: "下一章" }).click();
+  await expect(primaryChapter).toContainText("第 4 / 4 章");
+  await expect.poll(() => chapterOf(companionChapter)).toBe(Math.min(4, newCompanion + 1));
+});
+
+/**
+ * Two foliate books sync by spine section + section fraction, not by
+ * whole-book progress: the paginator's own relocate reason tells a reader's
+ * move from a programmatic `navigation` (so the seek cannot bounce back), and
+ * the top-bar stepper counts as the reader's move through the user-jump mark.
+ */
+test("联动翻页 syncs two foliate books by section", async ({ page }) => {
+  await page.setViewportSize(VIEWPORT);
+  await page.goto("/?demo=1&epub=1&kindle=1");
+  await expect(page.locator("[data-shelf-scroller]")).toBeVisible();
+  await page.locator(EPUB_COVER).click();
+  await expect(page.locator("[data-reader-title]")).toHaveText("页码样书");
+  await page.getByRole("button", { name: "对照阅读", exact: true }).click();
+  await page
+    .getByRole("dialog")
+    .getByRole("button", { name: /Kindle 样书/ })
+    .click();
+  await expect(page.locator("[data-pair-pane]")).toHaveCount(2);
+
+  const primaryBlock = page.locator("[data-pair-block]").nth(0);
+  const companionBlock = page.locator("[data-pair-block]").nth(1);
+  const primaryChapter = primaryBlock.locator("[data-reader-chapter]");
+  const companionChapter = companionBlock.locator("[data-reader-chapter]");
+  // The MOBI6 fixture has no TOC, so its block counts the importer's four
+  // chapters off the foliate fraction instead of its own spine.
+  await expect(primaryChapter).toContainText("第 1 / 4 章");
+  await expect(companionChapter).toContainText("第 1 / 4 章");
+
+  const companionBefore = await companionChapter.textContent();
+  await page.getByRole("button", { name: "联动翻页" }).click();
+  await primaryBlock.getByRole("button", { name: "下一章" }).click();
+  await expect(primaryChapter).toContainText("第 2 / 4 章");
+  // The companion jumped to its own second spine section; its block reads the
+  // importer's chapter off that fraction, so assert the readout moved rather
+  // than naming a chapter the MOBI6 TOC does not carry.
+  await expect.poll(async () => await companionChapter.textContent()).not.toBe(companionBefore);
 });
 
 /**

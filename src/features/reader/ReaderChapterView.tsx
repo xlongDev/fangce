@@ -3,6 +3,7 @@ import { ChapterImage } from "@/features/reader/ChapterImage";
 import type {
   FoliateHandle,
   FoliateLocation,
+  FoliatePositionDetail,
   FoliateSelection,
   FoliateTocEntry,
 } from "@/features/reader/FoliateBookView";
@@ -145,6 +146,7 @@ export function ReaderChapterView({
     onAnchor: (id: string, cfi: string) => void;
     onImageOpen: (path: string) => void;
     onLocationChange: (relocate: FoliateLocation) => void;
+    onPosition?: (detail: FoliatePositionDetail) => void;
     onTocLoaded: (toc: FoliateTocEntry[]) => void;
     /** A pointer went down on the book's own text (inside foliate's iframe,
      *  where this document cannot hear it). 对照阅读 uses it to hand the
@@ -352,6 +354,7 @@ export function ReaderChapterView({
           onAnchor={foliate.onAnchor}
           onImageOpen={foliate.onImageOpen}
           onLocationChange={foliate.onLocationChange}
+          onPosition={foliate.onPosition}
           onTocLoaded={foliate.onTocLoaded}
           onActivate={foliate.onActivate}
           onPointerInBook={foliate.onPointerInBook}
