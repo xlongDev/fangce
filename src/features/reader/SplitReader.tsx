@@ -1,4 +1,12 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type KeyboardEvent as ReactKeyboardEvent,
+  type PointerEvent as ReactPointerEvent,
+} from "react";
 import { ArrowLeft, BookOpen, CaretLeft, CaretRight, LinkSimple, X } from "@phosphor-icons/react";
 
 import { cn } from "@/lib/cn";
@@ -18,6 +26,15 @@ import {
 /** Shortest gap between two 联动 seeks, so a scroll coalesces into a handful
  *  of jumps a second instead of one per frame. */
 const SYNC_MIN_INTERVAL_MS = 150;
+
+/** How far the divider can be dragged: the narrower book keeps at least 20%. */
+const MIN_SPLIT = 20;
+const MAX_SPLIT = 80;
+const clampSplit = (percent: number) =>
+  Math.round(Math.min(MAX_SPLIT, Math.max(MIN_SPLIT, percent)));
+/** Divider column shared by the top bar and the panes grid, so the seam and
+ *  its 联动 button sit exactly over the pane boundary at any split. */
+const DIVIDER_PX = 36;
 
 export interface SplitReaderProps {
   bookId: string;
@@ -260,6 +277,87 @@ export function SplitReader({
     setActiveId(bookId);
   }, [armPrimary, bookId]);
 
+  // ---- 分隔条与方向 --------------------------------------------------------
+  //
+  // The split is a local percentage (20–80) shared by the top bar and the
+  // panes grid; like readest it lasts until the reader leaves. A window that
+  // is taller than it is wide stacks the panes instead of squeezing them side
+  // by side, and the divider turns vertical with it.
+  const [split, setSplit] = useState(50);
+  const [stacked, setStacked] = useState(
+    () => typeof window !== "undefined" && window.innerHeight > window.innerWidth,
+  );
+  useEffect(() => {
+    const onResize = () => setStacked(window.innerHeight > window.innerWidth);
+    window.addEventListener("resize", onResize);
+    return () => window.removeEventListener("resize", onResize);
+  }, []);
+  const panesRef = useRef<HTMLDivElement>(null);
+  const dragRef = useRef<{ x: number; y: number; split: number; usable: number } | null>(null);
+
+  const onDividerPointerDown = useCallback(
+    (event: ReactPointerEvent<HTMLDivElement>) => {
+      if (event.button !== 0) return;
+      const root = panesRef.current;
+      if (!root) return;
+      event.preventDefault();
+      event.currentTarget.setPointerCapture(event.pointerId);
+      const rect = root.getBoundingClientRect();
+      dragRef.current = {
+        x: event.clientX,
+        y: event.clientY,
+        split,
+        usable: Math.max(1, (stacked ? rect.height : rect.width) - DIVIDER_PX),
+      };
+    },
+    [split, stacked],
+  );
+  const onDividerPointerMove = useCallback(
+    (event: ReactPointerEvent<HTMLDivElement>) => {
+      const drag = dragRef.current;
+      if (!drag) return;
+      const moved = stacked ? event.clientY - drag.y : event.clientX - drag.x;
+      setSplit(clampSplit(drag.split + (moved / drag.usable) * 100));
+    },
+    [stacked],
+  );
+  const onDividerPointerUp = useCallback((event: ReactPointerEvent<HTMLDivElement>) => {
+    dragRef.current = null;
+    if (event.currentTarget.hasPointerCapture(event.pointerId)) {
+      event.currentTarget.releasePointerCapture(event.pointerId);
+    }
+  }, []);
+  const onDividerKeyDown = useCallback(
+    (event: ReactKeyboardEvent<HTMLDivElement>) => {
+      const forward = stacked ? "ArrowDown" : "ArrowRight";
+      const back = stacked ? "ArrowUp" : "ArrowLeft";
+      if (event.key === forward) {
+        event.preventDefault();
+        // The reader's paging keys listen on window; adjusting the split must
+        // not also turn the page behind the divider.
+        event.stopPropagation();
+        setSplit((prev) => clampSplit(prev + 5));
+      } else if (event.key === back) {
+        event.preventDefault();
+        event.stopPropagation();
+        setSplit((prev) => clampSplit(prev - 5));
+      }
+    },
+    [stacked],
+  );
+  const topTemplate = stacked
+    ? `minmax(0, 1fr) ${DIVIDER_PX}px minmax(0, 1fr)`
+    : `minmax(0, ${split}fr) ${DIVIDER_PX}px minmax(0, ${100 - split}fr)`;
+  const panesTemplate = stacked
+    ? {
+        gridTemplateColumns: "minmax(0, 1fr)",
+        gridTemplateRows: `minmax(0, ${split}fr) ${DIVIDER_PX}px minmax(0, ${100 - split}fr)`,
+      }
+    : {
+        gridTemplateColumns: `minmax(0, ${split}fr) ${DIVIDER_PX}px minmax(0, ${100 - split}fr)`,
+        gridTemplateRows: "minmax(0, 1fr)",
+      };
+
   return (
     <PairSlotsProvider value={slots}>
       <div className="flex h-full min-h-0 flex-col">
@@ -268,7 +366,8 @@ export function SplitReader({
             bottom of the window. */}
         <div
           data-pair-top
-          className="border-hairline relative z-30 flex shrink-0 items-stretch border-b"
+          className="border-hairline relative z-30 grid shrink-0 items-stretch border-b"
+          style={{ gridTemplateColumns: topTemplate }}
         >
           <PairBookBlock
             identity={identities[bookId] ?? null}
@@ -315,7 +414,7 @@ export function SplitReader({
           />
         </div>
 
-        <div className="flex min-h-0 flex-1 flex-row">
+        <div ref={panesRef} className="grid min-h-0 flex-1" style={panesTemplate}>
           <PairPane bookId={bookId} active={activeId === bookId} onActivate={setActiveId}>
             <ReaderHost
               key={bookId}
@@ -332,19 +431,65 @@ export function SplitReader({
             />
           </PairPane>
 
-          {/* One line, as it was before: the seam is the only thing between
-              the books. The exit handle rides the middle of it and appears
-              when the pointer comes near — it is not something to read past.
-              `z-20`: the right pane paints after this element, and without a
-              level of its own the seam's hover zone would be covered by that
-              pane's paper — the handle would never appear. */}
-          <div data-pair-divider className="group/seam relative z-20 w-px shrink-0">
-            <div aria-hidden className="bg-hairline absolute inset-0" />
-            <div className="absolute top-1/2 left-1/2 h-24 w-6 -translate-x-1/2 -translate-y-1/2">
+          {/* The seam is a 36px column: a hairline at its centre, a drag
+              surface that also answers the keyboard, and the exit handle that
+              appears when the pointer comes near. The drag surface sits behind
+              the handle, so pressing ✕ never starts a drag. */}
+          <div data-pair-divider className="group/seam relative z-20">
+            <div
+              aria-hidden
+              className={cn(
+                "bg-hairline absolute",
+                stacked
+                  ? "inset-x-0 top-1/2 h-px -translate-y-1/2"
+                  : "inset-y-0 left-1/2 w-px -translate-x-1/2",
+              )}
+            />
+            <div
+              // A focusable splitter: ARIA slider/separator semantics with
+              // aria-valuenow; a native range input cannot carry pointer
+              // capture on the seam or sit behind the exit handle.
+              // oxlint-disable-next-line jsx-a11y/prefer-tag-over-role
+              role="slider"
+              // oxlint-disable-next-line jsx-a11y/no-noninteractive-tabindex -- focusable splitter
+              tabIndex={0}
+              aria-label="调整对照比例"
+              aria-orientation={stacked ? "vertical" : "horizontal"}
+              aria-valuenow={split}
+              aria-valuemin={MIN_SPLIT}
+              aria-valuemax={MAX_SPLIT}
+              aria-valuetext={`${split}%`}
+              onPointerDown={onDividerPointerDown}
+              onPointerMove={onDividerPointerMove}
+              onPointerUp={onDividerPointerUp}
+              onPointerCancel={onDividerPointerUp}
+              onKeyDown={onDividerKeyDown}
+              className={cn(
+                "focus-visible:focus-ring absolute inset-0 touch-none",
+                stacked ? "cursor-row-resize" : "cursor-col-resize",
+              )}
+            >
+              <span
+                aria-hidden
+                className={cn(
+                  "bg-text-3/35 group-hover/seam:bg-text-3/60 pointer-events-none absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 rounded-full transition-colors",
+                  stacked ? "h-1 w-8" : "h-8 w-1",
+                )}
+              />
+            </div>
+            {/* The exit handle sits at the far end of the seam, not its centre:
+                the centre is where the pointer grabs the divider, and a button
+                there would swallow the drag. */}
+            <div
+              className={cn(
+                "pointer-events-none absolute",
+                stacked ? "top-1/2 right-1 -translate-y-1/2" : "top-2 left-1/2 -translate-x-1/2",
+              )}
+            >
               <GlassIconButton
                 label="退出对照"
                 size="sm"
-                className="pointer-events-none absolute top-1/2 left-1/2 h-7 w-7 -translate-x-1/2 -translate-y-1/2 opacity-0 transition-opacity group-hover/seam:pointer-events-auto group-hover/seam:opacity-100 focus-visible:pointer-events-auto focus-visible:opacity-100"
+                className="pointer-events-none h-7 w-7 opacity-0 transition-opacity group-hover/seam:pointer-events-auto group-hover/seam:opacity-100 focus-visible:pointer-events-auto focus-visible:opacity-100"
                 onClick={onExitPair}
               >
                 <X size={13} />
@@ -396,13 +541,13 @@ function PairBookBlock({
   withBack?: boolean;
 }) {
   if (identity === null) {
-    return <div data-pair-block className="min-w-0 flex-1 px-3 py-2" />;
+    return <div data-pair-block className="min-w-0 px-3 py-2" />;
   }
   return (
     <div
       data-pair-block
       data-pair-active={active || undefined}
-      className="flex min-w-0 flex-1 items-center gap-1 px-3 py-2"
+      className="flex min-w-0 items-center gap-1 px-3 py-2"
     >
       {withBack && (
         <GlassIconButton
@@ -508,7 +653,7 @@ function PairPane({
       aria-label={active ? "当前阅读" : "对照书籍"}
       onPointerDown={() => onActivate(bookId)}
       onWheel={() => onActivate(bookId)}
-      className={cn("relative flex min-h-0 min-w-0 flex-1 flex-col")}
+      className="relative flex min-h-0 min-w-0 flex-col"
     >
       {/* Which half answers the keyboard, the voice and the chrome is
           invisible until a keypress lands in the wrong book. One accent line

@@ -392,6 +392,117 @@ test("联动翻页 syncs two foliate books by section", async ({ page }) => {
 });
 
 /**
+ * The divider resizes the two books (20–80%), the top bar follows the same
+ * split so each book block stays over its pane, and 联动 still works after a
+ * drag. Keyboard users reach the same slider with Tab and the arrow keys.
+ */
+test("拖动分隔条调整比例，顶栏跟随，联动仍可用", async ({ page }) => {
+  await page.setViewportSize(VIEWPORT);
+  await page.goto("/?demo=1");
+  await expect(page.locator("[data-shelf-scroller]")).toBeVisible();
+  await page.locator('button:has([data-book-cover]):has-text("金色梦乡")').click();
+  await expect(page.locator("[data-reader-title]")).toHaveText("金色梦乡");
+  await page.getByRole("button", { name: "对照阅读", exact: true }).click();
+  await page
+    .getByRole("dialog")
+    .getByRole("button", { name: /长日将尽/ })
+    .click();
+  await expect(page.locator("[data-pair-pane]")).toHaveCount(2);
+
+  const slider = page.getByRole("slider", { name: "调整对照比例" });
+  await expect(slider).toHaveAttribute("aria-orientation", "horizontal");
+  await expect(slider).toHaveAttribute("aria-valuenow", "50");
+
+  const panes = page.locator("[data-pair-pane]");
+  const blocks = page.locator("[data-pair-block]");
+  const ratio = async () => {
+    const a = (await panes.nth(0).boundingBox())!;
+    const b = (await panes.nth(1).boundingBox())!;
+    return a.width / (a.width + b.width);
+  };
+  const aligned = async () => {
+    const block = (await blocks.nth(0).boundingBox())!;
+    const pane = (await panes.nth(0).boundingBox())!;
+    const block2 = (await blocks.nth(1).boundingBox())!;
+    const pane2 = (await panes.nth(1).boundingBox())!;
+    return (
+      Math.abs(block.x + block.width - (pane.x + pane.width)) < 2 &&
+      Math.abs(block2.x - pane2.x) < 2
+    );
+  };
+
+  // Drag far past the minimum: clamps at 20%, and the top bar tracks the seam.
+  // The picker's scrim lingers through its exit animation and would swallow
+  // the pointer-down; wait it out before grabbing the divider.
+  await expect(page.locator("[data-dialog-overlay]")).toHaveCount(0);
+  const box = (await slider.boundingBox())!;
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(8, box.y + box.height / 2, { steps: 8 });
+  await page.mouse.up();
+  await expect(slider).toHaveAttribute("aria-valuenow", "20");
+  expect(await ratio()).toBeLessThan(0.24);
+  expect(await aligned()).toBe(true);
+
+  // Keyboard: 5% a step, clamped at the same bounds.
+  await slider.focus();
+  await page.keyboard.press("ArrowRight");
+  await expect(slider).toHaveAttribute("aria-valuenow", "25");
+  await page.keyboard.press("ArrowLeft");
+  await page.keyboard.press("ArrowLeft");
+  await expect(slider).toHaveAttribute("aria-valuenow", "20");
+  for (let i = 0; i < 14; i += 1) await page.keyboard.press("ArrowRight");
+  await expect(slider).toHaveAttribute("aria-valuenow", "80");
+  expect(await ratio()).toBeGreaterThan(0.76);
+  expect(await aligned()).toBe(true);
+
+  // 联动 still carries the other book after the split moved.
+  const primaryBlock = blocks.nth(0);
+  const companionChapter = blocks.nth(1).locator("[data-reader-chapter]");
+  const before = await companionChapter.textContent();
+  await page.getByRole("button", { name: "联动翻页" }).click();
+  await primaryBlock.getByRole("button", { name: "下一章" }).click();
+  await expect.poll(async () => await companionChapter.textContent()).not.toBe(before);
+});
+
+/**
+ * A portrait window stacks the panes: the divider turns vertical and the top
+ * bar keeps both book blocks. The split keeps working on the vertical axis.
+ */
+test("竖屏窗口上下堆叠，分隔条转为纵向", async ({ page }) => {
+  await page.setViewportSize({ width: 760, height: 1000 });
+  await page.goto("/?demo=1");
+  await expect(page.locator("[data-shelf-scroller]")).toBeVisible();
+  await page.locator('button:has([data-book-cover]):has-text("金色梦乡")').click();
+  await expect(page.locator("[data-reader-title]")).toHaveText("金色梦乡");
+  await page.getByRole("button", { name: "对照阅读", exact: true }).click();
+  await page
+    .getByRole("dialog")
+    .getByRole("button", { name: /长日将尽/ })
+    .click();
+  await expect(page.locator("[data-pair-pane]")).toHaveCount(2);
+
+  const slider = page.getByRole("slider", { name: "调整对照比例" });
+  await expect(slider).toHaveAttribute("aria-orientation", "vertical");
+  const panes = page.locator("[data-pair-pane]");
+  const top = (await panes.nth(0).boundingBox())!;
+  const bottom = (await panes.nth(1).boundingBox())!;
+  expect(top.y + top.height).toBeLessThanOrEqual(bottom.y + 1);
+  await expect(page.locator("[data-pair-block]")).toHaveCount(2);
+
+  await slider.focus();
+  await page.keyboard.press("ArrowDown");
+  await expect(slider).toHaveAttribute("aria-valuenow", "55");
+  await page.keyboard.press("ArrowUp");
+  await page.keyboard.press("ArrowUp");
+  await expect(slider).toHaveAttribute("aria-valuenow", "45");
+  const movedTop = (await panes.nth(0).boundingBox())!;
+  const movedBottom = (await panes.nth(1).boundingBox())!;
+  expect(movedTop.height).toBeLessThan(top.height);
+  expect(movedBottom.height).toBeGreaterThan(bottom.height);
+});
+
+/**
  * The reading ruler is a reading aid for the page being read, not a property
  * of the window: a pair shows it in the book the reader is working in, and
  * switching books moves it.
