@@ -199,6 +199,7 @@ export function ReaderPanels({
                 verticalAvailable={verticalAvailable}
                 zhAvailable={zhAvailable}
                 typographyAvailable={typographyAvailable}
+                pairMode={paired}
               />
             )}
             {panel === "annotations" && (

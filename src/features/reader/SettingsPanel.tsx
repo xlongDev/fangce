@@ -101,6 +101,7 @@ export function SettingsPanel({
   verticalAvailable = false,
   zhAvailable = false,
   typographyAvailable = false,
+  pairMode = false,
 }: {
   /** The book this panel belongs to: its typography and paper are its own. */
   bookId?: string | null;
@@ -108,9 +109,14 @@ export function SettingsPanel({
   zhAvailable?: boolean;
   /** Whether the app sets the body text itself; false for PDF/CBZ pages. */
   typographyAvailable?: boolean;
+  /** 对照阅读: each pane is half a window and always lays out one page, so a
+   *  spread is not available; 双页显示 is shown disabled with a note rather
+   *  than hidden, and the active chip reflects what is actually on screen. */
+  pairMode?: boolean;
 }) {
   const settings = useBookSettings(bookId);
   const { update } = settings;
+  const layoutMode = pairMode && settings.layoutMode === "double" ? "single" : settings.layoutMode;
   const fontOptions = useFontOptions();
   const appTheme = useResolvedTheme();
   const accent = useAccentHex();
@@ -152,10 +158,24 @@ export function SettingsPanel({
       <Section title="排版">
         <Group label="排版模式">
           <Chips
-            options={panelOptions(LAYOUT_MODES, LAYOUT_LABELS)}
-            value={settings.layoutMode}
+            options={panelOptions(LAYOUT_MODES, LAYOUT_LABELS).map((option) =>
+              option.key === "double" && pairMode
+                ? {
+                    key: option.key,
+                    label: option.label,
+                    disabled: true,
+                    title: "对照阅读时每本书按单页显示",
+                  }
+                : option,
+            )}
+            value={layoutMode}
             onChange={(key) => update({ layoutMode: key })}
           />
+          {pairMode && (
+            <p className="text-text-3 mt-2 w-full text-[11px] leading-relaxed">
+              对照阅读时两本书并排，每本按单页显示；退出对照后恢复原排版。
+            </p>
+          )}
         </Group>
 
         {/* Everything in this gate changes the body text the app lays out
@@ -490,7 +510,7 @@ export function SettingsPanel({
               {/* Only where it does something: the trigger line is the scrolled
                   layout's auto-scroll, and the paged layouts have no scrolling
                   for the band to hand its step to. */}
-              {settings.layoutMode === "scroll" && (
+              {layoutMode === "scroll" && (
                 <SliderRow
                   label="自动滚动起点"
                   readout={`${Math.round(settings.rulerScrollTrigger * 100)}%`}
@@ -661,7 +681,7 @@ export function SettingsPanel({
             />
             {/* Continuous scroll always fits the page's width; the zoom basis
                 only applies to paged single/double layouts. */}
-            {settings.layoutMode !== "scroll" && (
+            {layoutMode !== "scroll" && (
               <>
                 <p className="text-text-2 mt-2 mb-1.5 text-[12px]">缩放基准</p>
                 <div className="flex flex-wrap gap-1.5">
@@ -1181,6 +1201,9 @@ function SwitchRow({
 interface ChipOption<K extends string | number | boolean> {
   key: K;
   label: string;
+  /** Shown but not selectable, with `title` saying why. */
+  disabled?: boolean;
+  title?: string;
 }
 
 /** A segmented row of pill toggles; the selected one carries the accent.
@@ -1203,13 +1226,17 @@ function Chips<K extends string | number | boolean>({
     <>
       {options.map((option) => {
         const active = option.key === value;
+        const disabled = option.disabled === true;
         return (
           <motion.button
             key={String(option.key)}
             type="button"
             aria-pressed={active}
+            disabled={disabled}
+            aria-disabled={disabled || undefined}
+            title={option.title}
             onClick={() => onChange(option.key)}
-            whileTap={reduce ? undefined : { scale: 0.94 }}
+            whileTap={disabled || reduce ? undefined : { scale: 0.94 }}
             transition={SPRING.tap}
             className={cn(
               // `glass`, like every other control: a chip with only a hairline
@@ -1217,6 +1244,8 @@ function Chips<K extends string | number | boolean>({
               // The active chip still overrides the rim with the accent one.
               "glass text-text-2 hover:text-text-1 relative rounded-full px-2.5 py-1 text-[12px] transition-colors",
               active && "border-accent text-accent",
+              disabled &&
+                "hover:text-text-2 cursor-not-allowed opacity-40 disabled:pointer-events-auto",
             )}
           >
             {active && (

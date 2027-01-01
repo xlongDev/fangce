@@ -2,10 +2,9 @@ import { createContext, useContext } from "react";
 
 /**
  * What one pane of a 对照阅读 pair tells the pair's top bar about itself:
- * which book it is, where it is open, and the three things the bar can do to
- * it — open it, turn its page, and leave the reader. The page turn is a verb
- * on purpose: each book has its own steppers up there, and pressing the other
- * book's must not require making it active first.
+ * which book it is, where it is open, and the two things the bar can do to
+ * it — make it active and leave the reader. Page turning lives on the paper
+ * (hover arrows, keys) and in the bottom bar, which belongs to the active book.
  */
 export interface PairIdentity {
   coverUrl: string | null;
@@ -19,8 +18,6 @@ export interface PairIdentity {
   /** Where 返回 goes from this book, and what the button is called there. */
   backLabel: string;
   onBack: () => void;
-  /** Turns this book's page, from the bar above it. */
-  onStep: (dir: 1 | -1) => void;
 }
 
 /**

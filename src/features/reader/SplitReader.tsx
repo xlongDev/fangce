@@ -7,7 +7,7 @@ import {
   type KeyboardEvent as ReactKeyboardEvent,
   type PointerEvent as ReactPointerEvent,
 } from "react";
-import { ArrowLeft, BookOpen, CaretLeft, CaretRight, LinkSimple, X } from "@phosphor-icons/react";
+import { ArrowLeft, BookOpen, LinkSimple, X } from "@phosphor-icons/react";
 
 import { cn } from "@/lib/cn";
 import { GlassIconButton } from "@/components/glass/button";
@@ -62,8 +62,8 @@ export interface SplitReaderProps {
  *
  * The window has a single bar above the books and a single bar below them.
  * The top bar is rendered here, symmetrically: one block per book with its
- * cover, title, chapter readout and its *own* page steppers, so neither book
- * has to be made active to be turned, and both are always named. The bottom
+ * cover, title and chapter readout, so both are always named. Page turning is
+ * on the paper itself (hover arrows, keys) and in the bottom bar. The bottom
  * bar belongs to whichever book is active — that pane paints its controls
  * into the pair's slot through a portal (`pairLayout`), which moves DOM and
  * not state, so every control stays bound to the reader whose book it drives.
@@ -267,8 +267,7 @@ export function SplitReader({
         was.isPdf === identity.isPdf &&
         was.chapterLabel === identity.chapterLabel &&
         was.backLabel === identity.backLabel &&
-        was.onBack === identity.onBack &&
-        was.onStep === identity.onStep
+        was.onBack === identity.onBack
       ) {
         return prev;
       }
@@ -442,7 +441,6 @@ export function SplitReader({
             identity={identities[bookId] ?? null}
             active={activeId === bookId}
             onActivate={activatePrimary}
-            onInteract={armPrimary}
             withBack
             className="pr-5 pl-3"
           />
@@ -450,8 +448,21 @@ export function SplitReader({
             identity={identities[partnerId] ?? null}
             active={activeId === partnerId}
             onActivate={activateCompanion}
-            onInteract={armCompanion}
             className="pr-3 pl-5"
+          />
+          {/* The active book's underline replaces the bar's own bottom hairline
+              over that block — same 1px, only the colour changes. Drawn on top
+              of the border (`-bottom-px`) so the two lines never stack into a
+              2px band under the active book, which is what made it look heavier
+              than the inactive side. */}
+          <div
+            aria-hidden
+            data-pair-active-line
+            className="bg-accent pointer-events-none absolute -bottom-px z-30 h-px"
+            style={{
+              left: `${stacked ? (activeId === bookId ? 0 : 50) : activeId === bookId ? 0 : split}%`,
+              width: `${stacked ? 50 : activeId === bookId ? split : 100 - split}%`,
+            }}
           />
           {/* The seam carries the 联动 toggle: it is a relationship between the
               two books, so it floats on their boundary rather than in either
@@ -622,27 +633,23 @@ export function SplitReader({
 }
 
 /**
- * One book's half of the top bar: cover, title, chapter — and its own
- * steppers, which turn *that* book without making it the active one.
+ * One book's half of the top bar: cover, title and chapter readout.
  *
  * The identity area is a button so the whole block is a target for "read this
- * one", while the steppers stay separate buttons beside it: pressing ‹ must
- * not also move the keyboard, or the per-book steppers would be a mode switch
- * in disguise.
+ * one". Page turning is not here: it lives on the paper (hover arrows, keys)
+ * and in the bottom bar, which belongs to the active book — one pair of
+ * controls instead of two, and the chapter readout keeps the width.
  */
 function PairBookBlock({
   identity,
   active,
   onActivate,
-  onInteract,
   withBack = false,
   className,
 }: {
   identity: PairIdentity | null;
   active: boolean;
   onActivate: () => void;
-  /** A stepper press is the reader driving this book, even without activating it. */
-  onInteract?: () => void;
   /** The back button is window-level and lives in the left block only. */
   withBack?: boolean;
   /** Horizontal padding; the inner edge leaves room for the floating 联动 button. */
@@ -703,30 +710,6 @@ function PairBookBlock({
           </span>
         </span>
       </button>
-      <GlassIconButton
-        label="上一章"
-        size="sm"
-        className={CHROME_BTN}
-        onClick={() => {
-          onInteract?.();
-          identity.onStep(-1);
-        }}
-        disabled={identity.index <= 1}
-      >
-        <CaretLeft size={16} />
-      </GlassIconButton>
-      <GlassIconButton
-        label="下一章"
-        size="sm"
-        className={CHROME_BTN}
-        onClick={() => {
-          onInteract?.();
-          identity.onStep(1);
-        }}
-        disabled={identity.index >= identity.total}
-      >
-        <CaretRight size={16} />
-      </GlassIconButton>
     </div>
   );
 }
@@ -763,20 +746,6 @@ function PairPane({
       onWheel={() => onActivate(bookId)}
       className="relative flex min-h-0 min-w-0 flex-col"
     >
-      {/* Which half answers the keyboard, the voice and the chrome is
-          invisible until a keypress lands in the wrong book. One accent line
-          on the pane the reader last clicked says it without a mode switch —
-          it moves when they click the other side.
-
-          A `shadow-[inset_…]` on this section was the first try and does not
-          work: the reader paints its own paper (`surface.background`) as an
-          opaque child, and a parent's inset shadow sits below every child. */}
-      {active && (
-        <span
-          aria-hidden
-          className="bg-accent pointer-events-none absolute inset-x-0 top-0 z-10 h-px"
-        />
-      )}
       {children}
     </section>
   );

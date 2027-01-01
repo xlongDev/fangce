@@ -444,16 +444,20 @@ export function ReaderToolButtons({
               <BookmarkSimple size={16} weight={atBookmark ? "fill" : "regular"} />
             </span>
           </GlassIconButton>
-          <GlassIconButton
-            label={fullscreen ? "退出全屏" : "全屏阅读"}
-            size="sm"
-            className={CHROME_BTN}
-            onClick={onToggleFullscreen}
-          >
-            {fullscreen ? <ArrowsIn size={16} /> : <ArrowsOut size={16} />}
-          </GlassIconButton>
         </>
       )}
+      {/* Fullscreen is a window-level action, not a per-book one: it belongs
+          in the pair's bar too (对照阅读 moves this whole cluster to the
+          bottom bar), where hiding the title bar and sidebar is what buys the
+          two books their width. */}
+      <GlassIconButton
+        label={fullscreen ? "退出全屏" : "全屏阅读"}
+        size="sm"
+        className={CHROME_BTN}
+        onClick={onToggleFullscreen}
+      >
+        {fullscreen ? <ArrowsIn size={16} /> : <ArrowsOut size={16} />}
+      </GlassIconButton>
     </div>
   );
 }
@@ -649,7 +653,6 @@ export function ReaderFooterControls({
   onRsvp,
   bookId,
   compact = false,
-  chapterNav = true,
 }: {
   speechStatus: "idle" | "playing" | "paused";
   onToggleSpeech: () => void;
@@ -683,10 +686,6 @@ export function ReaderFooterControls({
    *  comparison needs; the estimates, the flip hint and the scan chip
    *  return the moment the pair closes. */
   compact?: boolean;
-  /** Whether the bar carries 上一章/下一章. A pair's top bar already gives
-   *  each book its own steppers, so the bottom bar keeps only the progress
-   *  readout and no longer asks "which book does this turn?". */
-  chapterNav?: boolean;
 }) {
   /** Speech first, then the player, then auto-scroll — see the footer's own
    *  note on why the scroll button is not available in every layout. */
@@ -775,7 +774,17 @@ export function ReaderFooterControls({
           {autoScrolling ? <Pause size={16} /> : <ArrowDown size={16} />}
         </IconSwap>
       </GlassIconButton>
-      {chapterNav && (
+      {compact ? (
+        <GlassIconButton
+          label="上一章"
+          size="sm"
+          className={CHROME_BTN}
+          onClick={() => onStepChapter(-1)}
+          disabled={chapterIdx === 0}
+        >
+          <CaretLeft size={16} />
+        </GlassIconButton>
+      ) : (
         <GlassButton
           variant="subtle"
           size="sm"
@@ -807,7 +816,17 @@ export function ReaderFooterControls({
       >
         {Math.round(progress * 100)}%
       </motion.span>
-      {chapterNav && (
+      {compact ? (
+        <GlassIconButton
+          label="下一章"
+          size="sm"
+          className={CHROME_BTN}
+          onClick={() => onStepChapter(1)}
+          disabled={chapterIdx >= total - 1}
+        >
+          <CaretRight size={16} />
+        </GlassIconButton>
+      ) : (
         <GlassButton
           variant="subtle"
           size="sm"

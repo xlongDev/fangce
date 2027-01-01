@@ -367,7 +367,7 @@ export function ReaderView({
     indent,
     customSurface,
     pageTransition,
-    layoutMode,
+    layoutMode: storedLayoutMode,
     autoScrollSpeed,
     readingSpeed,
     rsvpWpm,
@@ -383,6 +383,12 @@ export function ReaderView({
     pdfGap,
     invertBookImages,
   } = settings;
+  // 对照阅读 shows two books side by side, so each pane is a single page: a
+  // spread in half a window collapses to one column in foliate (it divides by
+  // the pane width) and squeezes two narrow columns into prose/PDF. The
+  // stored preference is kept — it comes back when the pair closes — and the
+  // settings panel greys 双页显示 out while paired.
+  const layoutMode = pair !== null && storedLayoutMode === "double" ? "single" : storedLayoutMode;
   const speechRate = settings.speechRate;
   const speechVoiceURI = settings.speechVoiceURI;
   const speechGranularity = settings.speechGranularity;
@@ -916,7 +922,7 @@ export function ReaderView({
     flipHintTimer.current = window.setTimeout(() => setFlipHint(false), 2000);
   }, []);
   const revealFlipHintOnMove = useCallback(
-    (event: React.MouseEvent) => {
+    (event: { clientX: number; clientY: number }) => {
       const dx = event.clientX - lastPointer.current.x;
       const dy = event.clientY - lastPointer.current.y;
       lastPointer.current = { x: event.clientX, y: event.clientY };
@@ -924,6 +930,18 @@ export function ReaderView({
       revealFlipHint();
     },
     [revealFlipHint],
+  );
+  // A foliate section is an iframe: the host viewport never sees the pointer
+  // move over the book's text, so the flip arrows only appeared when the
+  // pointer crossed the margin around it. The section's own pointermove is
+  // the only place that move is visible; it drives both the page number's
+  // stillness clock and the arrows' reveal.
+  const onPointerInBook = useCallback(
+    (event: PointerEvent) => {
+      wake(event);
+      revealFlipHintOnMove(event);
+    },
+    [revealFlipHintOnMove, wake],
   );
   useEffect(
     () => () => {
@@ -2782,22 +2800,13 @@ export function ReaderView({
       // measures ~1109px against the ~994px a 1280px window still has beside
       // the sidebar — without this the row wraps into a pile.
       compact={pair !== null}
-      // A pair's top bar already gives each book its own steppers; this bar
-      // would otherwise ask "which book does 下一章 turn?".
-      chapterNav={pair === null}
     />
   );
 
-  // The pair's top bar names both books and gives each its own steppers; this
-  // pane's half of that is published upward (see `SplitReader`). The step
-  // wrapper is stable on purpose: `stepChapter` is rebuilt on most renders,
-  // and the bar lives in another component — without this the identity would
-  // republish every frame and re-render both blocks.
-  const stepRef = useRef(stepChapter);
-  useEffect(() => {
-    stepRef.current = stepChapter;
-  }, [stepChapter]);
-  const pairStep = useCallback((dir: 1 | -1) => stepRef.current(dir), []);
+  // The pair's top bar names both books; this pane's half of that is published
+  // upward (see `SplitReader`). The bar carries identity only — page turning
+  // is the paper's hover arrows, the keys, and the bottom bar of the active
+  // book — so `stepChapter` stays out of this identity and does not republish.
   useEffect(() => {
     if (pair === null) return;
     onIdentity?.({
@@ -2809,7 +2818,6 @@ export function ReaderView({
       chapterLabel: headerChapter,
       backLabel,
       onBack,
-      onStep: pairStep,
     });
   }, [
     pair,
@@ -2822,7 +2830,6 @@ export function ReaderView({
     headerChapter,
     backLabel,
     onBack,
-    pairStep,
   ]);
 
   // The pair's one bottom bar, as this pane paints it. A portal moves DOM, not
@@ -3057,10 +3064,11 @@ export function ReaderView({
               // A click on a book's text happens inside foliate's iframe and
               // never reaches this document — the pane learns about it here.
               onActivate: pair?.onActivate,
-              // So does a move over it: the page number's 3-second clock is
-              // restarted from the section's own document, because the pane
-              // hears nothing while the pointer is on a foliate book.
-              onPointerInBook: wake,
+              // So does a move over it: both the page number's 3-second clock
+              // and the hover flip arrows are driven from the section's own
+              // document, because the pane hears nothing while the pointer is
+              // on a foliate book.
+              onPointerInBook,
             }}
             plate={{ image: plate }}
             prose={{

@@ -1,4 +1,4 @@
-import { expect, test } from "@playwright/test";
+import { expect, test, type Page } from "@playwright/test";
 
 import { useScrollLayout } from "./layout";
 
@@ -18,6 +18,16 @@ import { useScrollLayout } from "./layout";
  */
 
 const VIEWPORT = { width: 1280, height: 800 };
+
+/**
+ * Turns one book by a chapter. The top bar only names the two books; the
+ * chapter steppers live in the bottom bar and belong to the active book, so
+ * the book to turn is made active first (which is also what arms 联动).
+ */
+async function stepBook(page: Page, index: number, name: "上一章" | "下一章") {
+  await page.locator("[data-pair-block]").nth(index).locator('button[title^="切换到"]').click();
+  await page.locator("[data-pair-bottom]").getByRole("button", { name, exact: true }).click();
+}
 
 /** The fixture EPUB: the demo shelf's only multi-chapter book. */
 const EPUB_COVER = 'button:has([data-book-cover]):has-text("页码样书")';
@@ -162,13 +172,11 @@ test("对照阅读 hands the keyboard to the pane that was clicked", async ({ pa
     )
     .toBe(true);
 
-  // The other book's steppers turn *it*, without handing it the keyboard: the
-  // whole point of giving each book its own arrows in one shared bar.
-  const companionBefore = await companionChapter.textContent();
-  await companionBlock.getByRole("button", { name: "下一章" }).click();
-  await expect(companionChapter).not.toHaveText(companionBefore ?? "");
-  await expect(companionBlock).not.toHaveAttribute("data-pair-active", "true");
-  await expect(primary).toHaveAttribute("data-pair-active", "true");
+  // The top bar names both books but carries no page steppers: turning is on
+  // the paper (hover arrows, keys) and in the bottom bar, which belongs to the
+  // active book.
+  await expect(companionBlock.getByRole("button", { name: "下一章" })).toHaveCount(0);
+  await expect(primaryBlock.getByRole("button", { name: "下一章" })).toHaveCount(0);
 
   // Hand the window to the companion by clicking the block that names it.
   await companionBlock.locator('button[title^="切换到"]').click();
@@ -317,7 +325,7 @@ test("联动翻页 keeps the chapter gap recorded when switched on", async ({ pa
   for (let i = 0; i < 3; i += 1) {
     const before = await chapterOf(primaryChapter);
     if (before <= 1) break;
-    await primaryBlock.getByRole("button", { name: "上一章" }).click();
+    await stepBook(page, 0, "上一章");
     await expect.poll(() => chapterOf(primaryChapter)).toBe(before - 1);
   }
   await expect(primaryChapter).toContainText("第 1 / 4 章");
@@ -327,7 +335,7 @@ test("联动翻页 keeps the chapter gap recorded when switched on", async ({ pa
   await expect(toggle).toHaveAttribute("aria-pressed", "false");
 
   // Off: turning the primary book leaves the companion where it was.
-  await primaryBlock.getByRole("button", { name: "下一章" }).click();
+  await stepBook(page, 0, "下一章");
   await expect(primaryChapter).toContainText("第 2 / 4 章");
   expect(await chapterOf(companionChapter)).toBe(startCompanion);
 
@@ -339,7 +347,7 @@ test("联动翻页 keeps the chapter gap recorded when switched on", async ({ pa
 
   // The next turn carries the companion along at that same gap (primary 2 → 3).
   const afterFirstTurn = Math.min(4, startCompanion + 1);
-  await primaryBlock.getByRole("button", { name: "下一章" }).click();
+  await stepBook(page, 0, "下一章");
   await expect(primaryChapter).toContainText("第 3 / 4 章");
   await expect.poll(() => chapterOf(companionChapter)).toBe(afterFirstTurn);
 
@@ -347,13 +355,13 @@ test("联动翻页 keeps the chapter gap recorded when switched on", async ({ pa
   await toggle.click();
   await expect(toggle).toHaveAttribute("aria-pressed", "false");
   if (afterFirstTurn < 4) {
-    await companionBlock.getByRole("button", { name: "下一章" }).click();
+    await stepBook(page, 1, "下一章");
     await expect.poll(() => chapterOf(companionChapter)).toBe(afterFirstTurn + 1);
   }
   const newCompanion = await chapterOf(companionChapter);
   await toggle.click();
   await expect(toggle).toHaveAttribute("aria-pressed", "true");
-  await primaryBlock.getByRole("button", { name: "下一章" }).click();
+  await stepBook(page, 0, "下一章");
   await expect(primaryChapter).toContainText("第 4 / 4 章");
   await expect.poll(() => chapterOf(companionChapter)).toBe(Math.min(4, newCompanion + 1));
 });
@@ -388,7 +396,7 @@ test("联动翻页 syncs two foliate books by section", async ({ page }) => {
 
   const companionBefore = await companionChapter.textContent();
   await page.getByRole("button", { name: "联动翻页" }).click();
-  await primaryBlock.getByRole("button", { name: "下一章" }).click();
+  await stepBook(page, 0, "下一章");
   await expect(primaryChapter).toContainText("第 2 / 4 章");
   // The companion jumped to its own second spine section; its block reads the
   // importer's chapter off that fraction, so assert the readout moved rather
@@ -462,11 +470,10 @@ test("拖动分隔条调整比例，顶栏跟随，联动仍可用", async ({ pa
   expect(await aligned()).toBe(true);
 
   // 联动 still carries the other book after the split moved.
-  const primaryBlock = blocks.nth(0);
   const companionChapter = blocks.nth(1).locator("[data-reader-chapter]");
   const before = await companionChapter.textContent();
   await page.getByRole("button", { name: "联动翻页" }).click();
-  await primaryBlock.getByRole("button", { name: "下一章" }).click();
+  await stepBook(page, 0, "下一章");
   await expect.poll(async () => await companionChapter.textContent()).not.toBe(before);
 });
 
@@ -602,7 +609,7 @@ test("一边单页一边滚动也能联动", async ({ page }) => {
   await blocks.nth(0).locator('button[title^="切换到"]').click();
   await page.getByRole("button", { name: "联动翻页" }).click();
   const before = await companionChapter.textContent();
-  await blocks.nth(0).getByRole("button", { name: "下一章" }).click();
+  await stepBook(page, 0, "下一章");
   await expect.poll(async () => await companionChapter.textContent()).not.toBe(before);
 });
 
@@ -634,7 +641,7 @@ test("跨格式联动按全书进度同步并提示", async ({ page }) => {
   for (let i = 0; i < 3; i += 1) {
     const before = await chapterOf(companionChapter);
     if (before <= 1) break;
-    await blocks.nth(1).getByRole("button", { name: "上一章" }).click();
+    await stepBook(page, 1, "上一章");
     await expect.poll(() => chapterOf(companionChapter)).toBe(before - 1);
   }
   await expect(companionChapter).toContainText("第 1 / 4 章");
@@ -644,7 +651,7 @@ test("跨格式联动按全书进度同步并提示", async ({ page }) => {
   await expect(page.getByText("联动已开启：跨格式按全书进度同步，可能不精确")).toBeVisible();
   await expect(toggle).toHaveAttribute("title", /跨格式/);
 
-  await blocks.nth(0).getByRole("button", { name: "下一章" }).click();
+  await stepBook(page, 0, "下一章");
   await expect(primaryChapter).toContainText("第 2 / 4 章");
   await expect.poll(() => chapterOf(companionChapter)).toBe(2);
   await expect(page.locator("[data-pair-pane]").nth(0)).toHaveAttribute("data-pair-active", "true");
@@ -694,6 +701,193 @@ test("滚动模式下 EPUB 带动文字书", async ({ page }) => {
     .poll(async () => await companionScroll.evaluate((el) => el.scrollTop), { timeout: 8000 })
     .toBeGreaterThan(0);
   await expect(panes.nth(0)).toHaveAttribute("data-pair-active", "true");
+});
+
+/**
+ * Hovering the book's text reveals that pane's flip arrows. A foliate section
+ * is an iframe and swallows pointer moves, so the reveal is relayed from the
+ * section document; without it the arrows only appeared when the pointer
+ * crossed the margin around the page, which in a pair is easy to miss.
+ */
+test("悬浮在书页文字上时显示该侧翻页按钮", async ({ page }) => {
+  await page.setViewportSize(VIEWPORT);
+  await page.goto("/?demo=1&epub=1");
+  await expect(page.locator("[data-shelf-scroller]")).toBeVisible();
+  await page.locator(EPUB_COVER).click();
+  await expect(page.locator("[data-reader-title]")).toHaveText("页码样书");
+  await page.getByRole("button", { name: "对照阅读", exact: true }).click();
+  await page
+    .getByRole("dialog")
+    .getByRole("button", { name: /金色梦乡/ })
+    .click();
+  await expect(page.locator("[data-pair-pane]")).toHaveCount(2);
+  await expect(page.locator("[data-dialog-overlay]")).toHaveCount(0);
+
+  const panes = page.locator("[data-pair-pane]");
+  const nextIn = (index: number) => panes.nth(index).getByRole("button", { name: "下一页" });
+  const opacityOf = async (index: number) =>
+    nextIn(index).evaluate((el) => getComputedStyle(el).opacity);
+  await expect.poll(() => opacityOf(0)).toBe("0");
+
+  const left = (await panes.nth(0).boundingBox())!;
+  await page.mouse.move(left.x + left.width / 2 - 60, left.y + left.height / 2 - 40);
+  await page.mouse.move(left.x + left.width / 2, left.y + left.height / 2, { steps: 6 });
+  await expect.poll(() => opacityOf(0)).toBe("1");
+  // Only the pane under the pointer shows its arrows.
+  expect(await opacityOf(1)).toBe("0");
+
+  const right = (await panes.nth(1).boundingBox())!;
+  await page.mouse.move(right.x + right.width / 2 - 60, right.y + right.height / 2 - 40);
+  await page.mouse.move(right.x + right.width / 2, right.y + right.height / 2, { steps: 6 });
+  await expect.poll(() => opacityOf(1)).toBe("1");
+});
+
+/**
+ * 双页显示 is not available while paired: each pane is half a window and
+ * lays out one page. The option is shown disabled with a note rather than
+ * hidden, the active chip reflects what is on screen, and the book's stored
+ * 双页 choice comes back when the pair closes.
+ */
+test("对照阅读时双页显示置灰，退出后恢复原排版", async ({ page }) => {
+  await page.setViewportSize(VIEWPORT);
+  await page.goto("/?demo=1");
+  await expect(page.locator("[data-shelf-scroller]")).toBeVisible();
+  await page.locator('button:has([data-book-cover]):has-text("金色梦乡")').click();
+  await expect(page.locator("[data-reader-title]")).toHaveText("金色梦乡");
+
+  // Pick 双页显示 in single reading first, so the pair has a stored spread to
+  // fall back from.
+  await page.getByRole("button", { name: "阅读设置" }).first().click();
+  await page.waitForTimeout(700);
+  await page.getByRole("button", { name: "双页显示", exact: true }).click();
+  await page.waitForTimeout(400);
+  await expect(page.getByRole("button", { name: "双页显示", exact: true })).toHaveAttribute(
+    "aria-pressed",
+    "true",
+  );
+  await page.keyboard.press("Escape");
+  await page.waitForTimeout(500);
+
+  await page.getByRole("button", { name: "对照阅读", exact: true }).click();
+  await page
+    .getByRole("dialog")
+    .getByRole("button", { name: /长日将尽/ })
+    .click();
+  await expect(page.locator("[data-pair-pane]")).toHaveCount(2);
+  await expect(page.locator("[data-dialog-overlay]")).toHaveCount(0);
+
+  await page.getByRole("button", { name: "阅读设置" }).first().click();
+  await page.waitForTimeout(700);
+  const doubleChip = page.getByRole("button", { name: "双页显示", exact: true });
+  await expect(doubleChip).toBeDisabled();
+  await expect(doubleChip).toHaveAttribute("title", "对照阅读时每本书按单页显示");
+  await expect(
+    page.getByText("对照阅读时两本书并排，每本按单页显示；退出对照后恢复原排版。"),
+  ).toBeVisible();
+  // What is highlighted is what is rendered: the stored 双页 shows as 单页.
+  await expect(page.getByRole("button", { name: "单页显示", exact: true })).toHaveAttribute(
+    "aria-pressed",
+    "true",
+  );
+  await page.keyboard.press("Escape");
+  await page.waitForTimeout(500);
+
+  // Closing the pair restores the stored spread.
+  await page.locator("[data-pair-divider]").hover();
+  await page.getByRole("button", { name: "退出对照" }).click();
+  await expect(page.locator("[data-pair-pane]")).toHaveCount(0);
+  await page.getByRole("button", { name: "阅读设置" }).first().click();
+  await page.waitForTimeout(700);
+  await expect(doubleChip).toBeEnabled();
+  await expect(doubleChip).toHaveAttribute("aria-pressed", "true");
+});
+
+/**
+ * 全屏 in a pair: the button lives in the shared bottom bar (the tool cluster
+ * single reading keeps in its header) and leaves both books side by side with
+ * the shell chrome gone. Pressing it again, or the browser leaving fullscreen
+ * on its own, brings the normal window back.
+ */
+test("对照阅读底栏可进入和退出全屏", async ({ page }) => {
+  await page.setViewportSize(VIEWPORT);
+  await page.goto("/?demo=1&epub=1");
+  await expect(page.locator("[data-shelf-scroller]")).toBeVisible();
+  await page.locator(EPUB_COVER).click();
+  await expect(page.locator("[data-reader-title]")).toHaveText("页码样书");
+  await page.getByRole("button", { name: "对照阅读", exact: true }).click();
+  await page
+    .getByRole("dialog")
+    .getByRole("button", { name: /金色梦乡/ })
+    .click();
+  await expect(page.locator("[data-pair-pane]")).toHaveCount(2);
+  await expect(page.locator("[data-dialog-overlay]")).toHaveCount(0);
+
+  const isFullscreen = () => page.evaluate(() => document.fullscreenElement !== null);
+  const bottom = page.locator("[data-pair-bottom]");
+  expect(await isFullscreen()).toBe(false);
+
+  await bottom.getByRole("button", { name: "全屏阅读" }).click();
+  await page.waitForTimeout(700);
+  expect(await isFullscreen()).toBe(true);
+  await expect(bottom.getByRole("button", { name: "退出全屏" })).toBeVisible();
+  await expect(page.locator("[data-pair-pane]")).toHaveCount(2);
+
+  // Left by the browser rather than the button (Esc in a real window): the
+  // button has to follow.
+  await page.evaluate(() => document.exitFullscreen().catch(() => {}));
+  await page.waitForTimeout(700);
+  expect(await isFullscreen()).toBe(false);
+  await expect(bottom.getByRole("button", { name: "全屏阅读" })).toBeVisible();
+
+  await bottom.getByRole("button", { name: "全屏阅读" }).click();
+  await page.waitForTimeout(700);
+  expect(await isFullscreen()).toBe(true);
+  await bottom.getByRole("button", { name: "退出全屏" }).click();
+  await page.waitForTimeout(700);
+  expect(await isFullscreen()).toBe(false);
+});
+
+/**
+ * The active book is marked by the same 1px rule as the inactive one — the
+ * accent replaces the bar's bottom hairline over the active block instead of
+ * stacking under the pane and reading as a 2px band.
+ */
+test("激活侧下划线是 1px 细线并跟随激活书名块", async ({ page }) => {
+  await page.setViewportSize(VIEWPORT);
+  await page.goto("/?demo=1");
+  await expect(page.locator("[data-shelf-scroller]")).toBeVisible();
+  await page.locator('button:has([data-book-cover]):has-text("金色梦乡")').click();
+  await expect(page.locator("[data-reader-title]")).toHaveText("金色梦乡");
+  await page.getByRole("button", { name: "对照阅读", exact: true }).click();
+  await page
+    .getByRole("dialog")
+    .getByRole("button", { name: /长日将尽/ })
+    .click();
+  await expect(page.locator("[data-pair-pane]")).toHaveCount(2);
+  await expect(page.locator("[data-dialog-overlay]")).toHaveCount(0);
+
+  const blocks = page.locator("[data-pair-block]");
+  const probe = (index: number) =>
+    page.evaluate((i) => {
+      const block = document.querySelectorAll<HTMLElement>("[data-pair-block]")[i]!;
+      const line = document.querySelector<HTMLElement>("[data-pair-active-line]")!;
+      const b = block.getBoundingClientRect();
+      const l = line.getBoundingClientRect();
+      return {
+        height: l.height,
+        dx: Math.abs(l.left - b.left),
+        dw: Math.abs(l.width - b.width),
+      };
+    }, index);
+
+  const aligned = async (index: number) => {
+    const p = await probe(index);
+    return p.height === 1 && p.dx < 0.5 && p.dw < 0.5;
+  };
+  await expect.poll(() => aligned(0)).toBe(true);
+
+  await blocks.nth(1).locator('button[title^="切换到"]').click();
+  await expect.poll(() => aligned(1)).toBe(true);
 });
 
 /**
