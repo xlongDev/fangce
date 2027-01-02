@@ -77,6 +77,7 @@ import { CatalogExportRow } from "@/features/settings/CatalogExportRow";
 import { KindleSection } from "@/features/settings/KindleSection";
 import { KeymapSection } from "@/features/settings/KeymapSection";
 import { SecretsNotice } from "@/features/settings/SecretsNotice";
+import { StorageSection } from "@/features/settings/StorageSection";
 import type { Operation, SyncChange, SyncConfig, SyncReport, SyncTally } from "@/types/ipc";
 import { cn } from "@/lib/cn";
 import { DURATION, EASE_LAND, EASE_OUT, SPRING } from "@/lib/motion";
@@ -767,6 +768,7 @@ const SettingsBody = memo(function SettingsBody() {
       <FontSection />
       <SyncSection />
       <KindleSection />
+      <StorageSection />
       <BackupSection />
       <OperationsSection />
       <ResetSection />

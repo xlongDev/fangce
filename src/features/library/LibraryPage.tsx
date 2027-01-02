@@ -298,10 +298,10 @@ export function LibraryPage({
   const [edition, setEdition] = useState<Edition | null>(null);
   const [editionError, setEditionError] = useState<string | null>(null);
   const location = useLocation();
-  /** A one-shot format narrowing handed over from the 书架占用 card. Kept in
-   *  location state rather than the persisted view: it is a way of looking at
-   *  the shelf right now, not a preference. Only `filter="all"` (the `/` route
-   *  the card navigates to) consumes it. */
+  /** A one-shot format narrowing handed over from the 书架占用 section in
+   *  settings. Kept in location state rather than the persisted view: it is a
+   *  way of looking at the shelf right now, not a preference. Only
+   *  `filter="all"` (the `/` route the section navigates to) consumes it. */
   const handedFormat = (location.state as { shelfFormat?: string } | null)?.shelfFormat;
   /** The 筛选 panel's narrowing. Not persisted: it is a way of looking at the
    *  shelf right now, and a saved one would be a shelf of its own (that is what

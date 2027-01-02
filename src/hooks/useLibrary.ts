@@ -135,12 +135,17 @@ export function useBookInfo(id: string | null) {
 }
 
 /** Whole-library storage breakdown for the stats page. Directory walks are a
-    desktop-only concern; the browser build shows the offline (zeroed) report. */
-export function useStorage() {
+    desktop-only concern; the browser build shows the offline (zeroed) report.
+    Same rationale as `useFacets`: a whole-library pass measured on disk, and
+    bytes only change through a write that invalidates the `["books"]` prefix.
+    `enabled` lets the caller wait out the page entrance — the measurement
+    reads gigabytes and should not compete with the arrival animation. */
+export function useStorage(enabled = true) {
   return useQuery<StorageSummary>({
     queryKey: ["books", "storage"],
     queryFn: desktopQuery<StorageSummary>(EMPTY_STORAGE, () => ipc.bookStorage()),
-    staleTime: 30_000,
+    staleTime: Infinity,
+    enabled,
   });
 }
 

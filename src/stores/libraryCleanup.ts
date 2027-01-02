@@ -37,7 +37,7 @@ interface LibraryCleanupState {
   collapsed: boolean;
   setCollapsed: (collapsed: boolean) => void;
   run: LibraryCleanupRun | null;
-  inspect: () => Promise<void>;
+  inspect: (options?: { force?: boolean }) => Promise<void>;
   openConfirm: () => void;
   closeConfirm: () => void;
   setBackground: (background: boolean) => void;
@@ -76,8 +76,12 @@ export const useLibraryCleanup = create<LibraryCleanupState>((set, get) => ({
   collapsed: false,
   setCollapsed: (collapsed) => set({ collapsed }),
   run: null,
-  inspect: async () => {
+  inspect: async ({ force = false }: { force?: boolean } = {}) => {
     if (!isDesktopRuntime) return;
+    // The preview walk stats every library copy and its external twin, so it
+    // is not free: once a result is in, later callers reuse it until something
+    // explicitly re-inspects (dialog open, finished run).
+    if (!force && (get().inspecting || get().preview !== null)) return;
     set({ inspecting: true });
     try {
       set({ preview: await ipc.bookCleanupCopiesPreview() });
@@ -89,7 +93,7 @@ export const useLibraryCleanup = create<LibraryCleanupState>((set, get) => ({
   },
   openConfirm: () => {
     set({ confirmOpen: true });
-    void get().inspect();
+    void get().inspect({ force: true });
   },
   closeConfirm: () => set({ confirmOpen: false }),
   setBackground: (background) => set({ background }),
@@ -139,6 +143,6 @@ export const useLibraryCleanup = create<LibraryCleanupState>((set, get) => ({
       set({ run: { ...run, status: "error", error: message } });
       showToast("error", message);
     }
-    void get().inspect();
+    void get().inspect({ force: true });
   },
 }));
