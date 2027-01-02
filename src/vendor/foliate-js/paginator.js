@@ -1003,6 +1003,105 @@ class View {
         this.setImageSize(availableWidth, availableHeight)
         this.#demoteUnfragmentableBoxes(availableHeight)
         this.expand()
+        if (this.#fitLeadingImage(availableHeight)) this.expand()
+    }
+    /**
+     * Pulls a leading picture back into the first column when the book's own
+     * top offset pushed it past the column height.
+     *
+     * `setImageSize` caps every picture at the full column height, ignoring
+     * the space already taken above it: a wrapper with a top margin or padding
+     * (measured on 《整个巴黎属于我》: `div.juzhong2` 5% / `div.juzhong3` 30%)
+     * makes offset + picture taller than the column, so the column breaker
+     * moves the whole line to the next column and leaves the first one empty —
+     * a blank page before the picture. Shrinking the picture by the offset and
+     * bottom-aligning it (dropping the line box's baseline descent) lets it
+     * fit the column it started in. Only runs when the section's first visible
+     * content actually landed past the first column, so ordinary pages pay
+     * for one text-node check and nothing else.
+     */
+    #fitLeadingImage(availableHeight) {
+        if (this.#vertical) return false
+        const doc = this.document
+        const root = doc?.documentElement
+        if (!root) return false
+        const pageWidth = this.#size / this.#columnCount
+        if (!(pageWidth > 0)) return false
+        const win = doc.defaultView
+        const contentTop = root.getBoundingClientRect().top
+            + (parseFloat(win.getComputedStyle(root).paddingTop) || 0)
+        const replaced = new Set(['img', 'svg', 'video', 'canvas', 'image'])
+        let changed = false
+        for (let attempt = 0; attempt < 3; attempt++) {
+            const first = this.#firstContent(doc, pageWidth)
+            if (!first || first.column === 0) break
+            const el = first.element
+            if (!el || !replaced.has(el.localName)) break
+            // The ancestors that still have a fragment in the first column
+            // hold the vertical room the picture's line had above it.
+            const chain = []
+            for (let a = el.parentElement; a && a !== doc.body && a !== root; a = a.parentElement)
+                chain.push(a)
+            let outermost = -1
+            let outermostTop = Infinity
+            for (let i = 0; i < chain.length; i++) {
+                for (const rect of chain[i].getClientRects()) {
+                    if (rect.width < 1 || rect.height < 1) continue
+                    const column = Math.floor((rect.left + rect.width / 2) / pageWidth)
+                    if (column === 0 && rect.top < outermostTop) {
+                        outermostTop = rect.top
+                        outermost = i
+                    }
+                }
+            }
+            if (outermost < 0) break
+            let offset = Math.round(outermostTop - contentTop)
+            for (let i = 0; i <= outermost; i++) {
+                const style = win.getComputedStyle(chain[i])
+                offset += (parseFloat(style.paddingTop) || 0)
+                    + (parseFloat(style.borderTopWidth) || 0)
+                if (i < outermost) offset += parseFloat(style.marginTop) || 0
+            }
+            const maxHeight = Math.floor(availableHeight - offset) - 1
+            if (maxHeight <= 0) break
+            const next = `${maxHeight}px`
+            if (el.style.getPropertyValue('max-height') === next
+                && el.style.getPropertyValue('vertical-align') === 'bottom') break
+            el.style.setProperty('max-height', next, 'important')
+            el.style.setProperty('vertical-align', 'bottom', 'important')
+            changed = true
+        }
+        return changed
+    }
+    /** The first visible content in DOM order, with the column it landed in. */
+    #firstContent(doc, pageWidth) {
+        const walker = doc.createTreeWalker(doc.body, NodeFilter.SHOW_ELEMENT | NodeFilter.SHOW_TEXT)
+        const replaced = new Set(['img', 'svg', 'video', 'canvas', 'image'])
+        let node
+        while ((node = walker.nextNode())) {
+            if (node.nodeType === Node.TEXT_NODE) {
+                if (!node.nodeValue?.trim()) continue
+                const parent = node.parentElement?.localName
+                if (parent === 'style' || parent === 'script' || parent === 'noscript') continue
+                const range = doc.createRange()
+                range.selectNodeContents(node)
+                for (const rect of range.getClientRects()) {
+                    if (rect.width < 1 || rect.height < 1) continue
+                    return {
+                        column: Math.floor((rect.left + rect.width / 2) / pageWidth),
+                        element: node.parentElement,
+                    }
+                }
+            } else if (replaced.has(node.localName)) {
+                const rect = node.getBoundingClientRect()
+                if (rect.width < 1 || rect.height < 1) continue
+                return {
+                    column: Math.floor((rect.left + rect.width / 2) / pageWidth),
+                    element: node,
+                }
+            }
+        }
+        return null
     }
     // Atomic inline-level boxes (inline-block / inline-flex / inline-grid /
     // inline-table) cannot be fragmented across columns. When an EPUB declares
