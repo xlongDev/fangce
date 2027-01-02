@@ -149,28 +149,31 @@ fn downloaded_cover_bytes(covers_dir: &std::path::Path, referenced: &[String]) -
 /// `book.storage` — whole-library footprint: source files, covers and the
 /// SQLite database, summed and broken down by format. The directory walks are
 /// the slow part, so they run on a blocking task; SQLite's half is read inside
-/// the same task (one lock acquisition, no interleaving with shelf writes).
+/// the same task. Every query here is a pure read, so they go through the
+/// shared read connection (`with_read`): the chapter-byte sums alone scan
+/// gigabytes and would otherwise hold the writer connection, stalling every
+/// other command that touches the library for the whole scan.
 #[tauri::command]
 #[specta::specta]
 pub async fn book_storage(state: State<'_, AppState>) -> AppResult<StorageSummary> {
     let library = state.library.clone();
     let layout = state.layout.clone();
     tauri::async_runtime::spawn_blocking(move || {
-        let by_format = library.with(crate::library::repository::storage)?;
-        let top_books = library.with(crate::library::repository::storage_top_books)?;
-        let cover_paths = library.with(crate::library::repository::downloaded_cover_paths)?;
+        let by_format = library.with_read(crate::library::repository::storage)?;
+        let top_books = library.with_read(crate::library::repository::storage_top_books)?;
+        let cover_paths = library.with_read(crate::library::repository::downloaded_cover_paths)?;
         let books_bytes = directory_bytes(&layout.books_dir);
         let covers_bytes = downloaded_cover_bytes(&layout.covers_dir, &cover_paths);
         let (chapter_bytes, ngram_bytes, stripped_books) =
-            library.with(repository::chapter_storage)?;
+            library.with_read(repository::chapter_storage)?;
         let database_bytes = std::fs::metadata(layout.data_dir.join(crate::db::DB_FILE))
             .map(|meta| meta.len() as i64)
             .unwrap_or(0);
         // Orphans are deliberately outside the total — they are not any book's
         // cover — but surfacing them lets the reader clean up what the scan
-        // found. One more short read inside the same lock acquisition.
+        // found. One more short read inside the same connection acquisition.
         let (orphan_covers_bytes, orphan_covers_count) = library
-            .with(|conn| crate::library::covers::orphan_stats(conn, &layout.covers_dir))
+            .with_read(|conn| crate::library::covers::orphan_stats(conn, &layout.covers_dir))
             .unwrap_or((0, 0));
         let total_bytes = books_bytes + covers_bytes + database_bytes;
         Ok(StorageSummary {

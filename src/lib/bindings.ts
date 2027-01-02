@@ -342,7 +342,10 @@ export const commands = {
    *  `book.storage` — whole-library footprint: source files, covers and the
    *  SQLite database, summed and broken down by format. The directory walks are
    *  the slow part, so they run on a blocking task; SQLite's half is read inside
-   *  the same task (one lock acquisition, no interleaving with shelf writes).
+   *  the same task. Every query here is a pure read, so they go through the
+   *  shared read connection (`with_read`): the chapter-byte sums alone scan
+   *  gigabytes and would otherwise hold the writer connection, stalling every
+   *  other command that touches the library for the whole scan.
    */
   bookStorage: (options?: InvokeOptions) =>
     __TAURI_INVOKE<StorageSummary>("book_storage", undefined, options),
