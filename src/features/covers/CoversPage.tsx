@@ -19,6 +19,7 @@ import { GlassButton } from "@/components/glass/button";
 import { GlassDialog } from "@/components/glass/overlay";
 import { GlassPanel } from "@/components/glass/panel";
 import { PageHeader } from "@/components/layout/PageHeader";
+import { Reveal } from "@/components/motion/Reveal";
 import {
   useCleanupOrphanCovers,
   useCovers,
@@ -38,8 +39,8 @@ import { showToast } from "@/stores/toasts";
 import type { CoverDuplicateGroup, CoverSource, ManagedCover } from "@/types/ipc";
 
 /**
- * Cover manager — a standalone page reached from the stats card's 补充封面
- * slice (and from cover rows in the operation log).
+ * Cover manager — a standalone page reached from the settings storage
+ * section's 补充封面 slice (and from cover rows in the operation log).
  *
  * There is no extra table: what is in use and what is retired is encoded in the
  * file names under `covers/`, and the timeline is the cover slice of the
@@ -379,10 +380,10 @@ export function CoversPage() {
       <div className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto px-8 pb-8">
         <button
           type="button"
-          onClick={() => navigate("/stats")}
+          onClick={() => navigate("/settings#storage")}
           className="focus-visible:focus-ring text-text-3 hover:text-text-1 -mx-1 flex w-fit items-center gap-1 rounded px-1 py-0.5 text-[12px]"
         >
-          <CaretLeft size={13} /> 返回统计
+          <CaretLeft size={13} /> 返回设置
         </button>
 
         {!isDesktopRuntime ? (
@@ -390,7 +391,31 @@ export function CoversPage() {
             封面管理只在桌面版里可用。
           </GlassPanel>
         ) : isPending ? (
-          <GlassPanel className="h-64 animate-pulse" />
+          // The skeleton mirrors the real panel — tab capsules, then the grid
+          // of paired 3:4 thumbs — so the shape reads as "covers loading",
+          // not an empty box.
+          <GlassPanel className="shrink-0 overflow-hidden" aria-busy>
+            <div className="border-hairline flex items-center gap-1.5 border-b px-5 py-2.5">
+              <div className="flex items-center gap-1.5">
+                {TABS.map((entry) => (
+                  <span key={entry.key} className="skeleton h-7 w-16 rounded-full" />
+                ))}
+              </div>
+              <span className="skeleton ml-auto h-3 w-44 rounded-full" />
+            </div>
+            <div className="grid grid-cols-2 gap-1 p-3 md:grid-cols-3 xl:grid-cols-4" aria-hidden>
+              {Array.from({ length: 8 }, (_, index) => (
+                <div key={index} className="flex flex-col gap-2 rounded-xl p-2">
+                  <span className="flex gap-1.5">
+                    <span className="skeleton aspect-[3/4] min-w-0 flex-1 rounded-lg" />
+                    <span className="skeleton aspect-[3/4] min-w-0 flex-1 rounded-lg" />
+                  </span>
+                  <span className="skeleton mt-1 h-3 w-3/4 rounded-full" />
+                  <span className="skeleton h-2.5 w-1/2 rounded-full" />
+                </div>
+              ))}
+            </div>
+          </GlassPanel>
         ) : isError ? (
           <QueryError
             error={error}
@@ -400,232 +425,237 @@ export function CoversPage() {
             description="这次没有读出来。重试一次；如果还是不行，多半是本地的文件出了问题。"
           />
         ) : (
-          // `shrink-0`: this panel is the only child of an overflow-y-auto
-          // flex column. Without it the panel is flex-shrink:1, so a tall
-          // grid compresses it and `overflow-hidden` clips the bottom action
-          // bar — which reads as "buttons hug the border". Let the outer
-          // column scroll instead of squashing the panel.
-          <GlassPanel className="shrink-0 overflow-hidden">
-            <div className="border-hairline flex flex-wrap items-center gap-3 border-b px-5 py-2.5">
-              {/* Each tab is its own liquid-glass capsule (`glass` is the same
+          // `shrink-0` (on the Reveal wrapper — it is the flex child the
+          // column shrinks): this panel is the only child of an
+          // overflow-y-auto flex column. Without it the panel is
+          // flex-shrink:1, so a tall grid compresses it and `overflow-hidden`
+          // clips the bottom action bar — which reads as "buttons hug the
+          // border". Let the outer column scroll instead of squashing the
+          // panel. `Reveal` eases the swap from the skeleton instead of
+          // snapping it in.
+          <Reveal className="shrink-0">
+            <GlassPanel className="overflow-hidden">
+              <div className="border-hairline flex flex-wrap items-center gap-3 border-b px-5 py-2.5">
+                {/* Each tab is its own liquid-glass capsule (`glass` is the same
                   material as the shelf layout switch), with one shared
                   accent-tinted pill sliding between them via layoutId. Only
                   text colour crossfades; no glass node is transformed. */}
-              <div className="flex items-center gap-1.5">
-                {TABS.map((entry) => {
-                  const count =
-                    entry.key === "active"
-                      ? active.length
-                      : entry.key === "retired"
-                        ? retired.length
-                        : entry.key === "history"
-                          ? history.length
-                          : orphans.length + duplicateGroups.length;
-                  const on = entry.key === tab;
-                  const alert =
-                    entry.key === "maintenance" &&
-                    (orphans.length > 0 || duplicateGroups.length > 0);
-                  return (
-                    <button
-                      key={entry.key}
-                      type="button"
-                      onClick={() => {
-                        setTab(entry.key);
-                        clearPicked();
-                      }}
-                      aria-pressed={on}
-                      className={cn(
-                        "glass focus-visible:focus-ring relative flex h-7 items-center rounded-full px-3 text-[12px] transition-colors",
-                        on ? "text-text-1" : "text-text-3 hover:text-text-2",
-                      )}
-                    >
-                      {on && (
-                        <motion.span
-                          layoutId="covers-tab-pill"
-                          className="bg-accent-soft absolute inset-0 rounded-full"
-                          transition={reduce ? { duration: 0 } : SPRING.layout}
-                        />
-                      )}
-                      <span className="relative flex items-center">
-                        {entry.label}
-                        <span className="ml-1 tabular-nums opacity-60">{count}</span>
-                        {alert && <span className="text-danger ml-1">•</span>}
-                      </span>
-                    </button>
-                  );
-                })}
+                <div className="flex items-center gap-1.5">
+                  {TABS.map((entry) => {
+                    const count =
+                      entry.key === "active"
+                        ? active.length
+                        : entry.key === "retired"
+                          ? retired.length
+                          : entry.key === "history"
+                            ? history.length
+                            : orphans.length + duplicateGroups.length;
+                    const on = entry.key === tab;
+                    const alert =
+                      entry.key === "maintenance" &&
+                      (orphans.length > 0 || duplicateGroups.length > 0);
+                    return (
+                      <button
+                        key={entry.key}
+                        type="button"
+                        onClick={() => {
+                          setTab(entry.key);
+                          clearPicked();
+                        }}
+                        aria-pressed={on}
+                        className={cn(
+                          "glass focus-visible:focus-ring relative flex h-7 items-center rounded-full px-3 text-[12px] transition-colors",
+                          on ? "text-text-1" : "text-text-3 hover:text-text-2",
+                        )}
+                      >
+                        {on && (
+                          <motion.span
+                            layoutId="covers-tab-pill"
+                            className="bg-accent-soft absolute inset-0 rounded-full"
+                            transition={reduce ? { duration: 0 } : SPRING.layout}
+                          />
+                        )}
+                        <span className="relative flex items-center">
+                          {entry.label}
+                          <span className="ml-1 tabular-nums opacity-60">{count}</span>
+                          {alert && <span className="text-danger ml-1">•</span>}
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
+                <span className="text-text-3 ml-auto text-[11px] tabular-nums">
+                  在用 {formatBytes(data?.activeBytes ?? 0)} · 回收站{" "}
+                  {formatBytes(data?.retiredBytes ?? 0)}
+                </span>
               </div>
-              <span className="text-text-3 ml-auto text-[11px] tabular-nums">
-                在用 {formatBytes(data?.activeBytes ?? 0)} · 回收站{" "}
-                {formatBytes(data?.retiredBytes ?? 0)}
-              </span>
-            </div>
 
-            {/* One keyed view per tab, so switching crossfades instead of
+              {/* One keyed view per tab, so switching crossfades instead of
                 snapping. `mode="wait"` keeps the outgoing view until its exit
                 finishes, avoiding two glass panels overlapping mid-swap. Only
                 opacity + a tiny rise move — never a glass node's size. */}
-            <AnimatePresence mode="wait" initial={false}>
-              <motion.div
-                key={tab}
-                initial={{ opacity: 0, y: reduce ? 0 : 6 }}
-                animate={{ opacity: 1, y: 0 }}
-                exit={{ opacity: 0, y: reduce ? 0 : -6 }}
-                transition={reduce ? { duration: 0 } : { duration: 0.18, ease: EASE_OUT }}
-              >
-                {tab === "history" ? (
-                  history.length === 0 ? (
-                    <EmptyLine>还没有封面改动记录。</EmptyLine>
-                  ) : (
-                    <div className="divide-hairline max-h-[62vh] divide-y overflow-y-auto">
-                      {history.map((row) => (
-                        <div key={row.id} className="flex items-center gap-3 px-5 py-2.5">
-                          <div className="min-w-0 flex-1">
-                            <button
-                              type="button"
-                              onClick={() =>
-                                navigate("/settings#operations", {
-                                  state: { focusOperation: row.callId },
-                                })
-                              }
-                              title="在操作记录的时间线中查看"
-                              className="focus-visible:focus-ring text-text-1 hover:text-accent group -mx-1 flex min-w-0 items-center gap-0.5 rounded px-1 text-left"
-                            >
-                              <span className="min-w-0 truncate text-[13px]">{row.summary}</span>
-                              {row.bookTitle && (
-                                <span className="text-text-3 shrink-0 text-[12px]">
-                                  {" "}
-                                  · {row.bookTitle}
-                                </span>
-                              )}
-                              <ArrowSquareOut
-                                size={11}
-                                className="text-text-3 group-hover:text-accent shrink-0"
-                              />
-                            </button>
-                            <p className="text-text-3 mt-0.5 text-[11px] tabular-nums">
-                              {clock(row.at)}
-                            </p>
+              <AnimatePresence mode="wait" initial={false}>
+                <motion.div
+                  key={tab}
+                  initial={{ opacity: 0, y: reduce ? 0 : 6 }}
+                  animate={{ opacity: 1, y: 0 }}
+                  exit={{ opacity: 0, y: reduce ? 0 : -6 }}
+                  transition={reduce ? { duration: 0 } : { duration: 0.18, ease: EASE_OUT }}
+                >
+                  {tab === "history" ? (
+                    history.length === 0 ? (
+                      <EmptyLine>还没有封面改动记录。</EmptyLine>
+                    ) : (
+                      <div className="divide-hairline max-h-[62vh] divide-y overflow-y-auto">
+                        {history.map((row) => (
+                          <div key={row.id} className="flex items-center gap-3 px-5 py-2.5">
+                            <div className="min-w-0 flex-1">
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  navigate("/settings#operations", {
+                                    state: { focusOperation: row.callId },
+                                  })
+                                }
+                                title="在操作记录的时间线中查看"
+                                className="focus-visible:focus-ring text-text-1 hover:text-accent group -mx-1 flex min-w-0 items-center gap-0.5 rounded px-1 text-left"
+                              >
+                                <span className="min-w-0 truncate text-[13px]">{row.summary}</span>
+                                {row.bookTitle && (
+                                  <span className="text-text-3 shrink-0 text-[12px]">
+                                    {" "}
+                                    · {row.bookTitle}
+                                  </span>
+                                )}
+                                <ArrowSquareOut
+                                  size={11}
+                                  className="text-text-3 group-hover:text-accent shrink-0"
+                                />
+                              </button>
+                              <p className="text-text-3 mt-0.5 text-[11px] tabular-nums">
+                                {clock(row.at)}
+                              </p>
+                            </div>
+                            {row.undoable && (
+                              <GlassButton
+                                size="sm"
+                                variant="subtle"
+                                disabled={undo.isPending}
+                                leading={<ArrowCounterClockwise size={13} />}
+                                onClick={() => undo.mutate(row.callId)}
+                              >
+                                撤销
+                              </GlassButton>
+                            )}
                           </div>
-                          {row.undoable && (
-                            <GlassButton
-                              size="sm"
-                              variant="subtle"
-                              disabled={undo.isPending}
-                              leading={<ArrowCounterClockwise size={13} />}
-                              onClick={() => undo.mutate(row.callId)}
-                            >
-                              撤销
-                            </GlassButton>
-                          )}
-                        </div>
-                      ))}
-                    </div>
-                  )
-                ) : tab === "maintenance" ? (
-                  <MaintenanceTab
-                    orphans={orphans}
-                    orphansBytes={data?.orphanBytes ?? 0}
-                    groups={duplicateGroups}
-                    duplicateBytes={data?.duplicateBytes ?? 0}
-                    busy={busy}
-                    onConfirmCleanup={() => setConfirmCleanup(true)}
-                    onMerge={(keeper, keys) => dedupe.mutate({ keeper, keys })}
-                  />
-                ) : rows.length === 0 ? (
-                  <EmptyLine>
-                    {tab === "active"
-                      ? "没有在用补充封面。在「在线找书」里补全或换封面后会出现在这里。"
-                      : "回收站是空的。从「在用」里取下的封面会放在这里，可随时恢复。"}
-                  </EmptyLine>
-                ) : (
-                  <>
-                    <div className="border-hairline flex items-center justify-between border-b px-5 py-2">
-                      <button
-                        type="button"
-                        onClick={toggleAll}
-                        className="focus-visible:focus-ring text-text-2 hover:text-text-1 text-[11px]"
-                      >
-                        {allPicked ? "取消全选" : "全选"}
-                      </button>
-                      <span className="text-text-3 text-[11px] tabular-nums">
-                        已选 {selectedInTab.length} / {rows.length}
-                        {selectedBytes > 0 && ` · ${formatBytes(selectedBytes)}`}
-                      </span>
-                    </div>
-                    <div className="grid grid-cols-2 gap-1 p-3 md:grid-cols-3 xl:grid-cols-4">
-                      {rows.map((cover) => (
-                        <CoverCard
-                          key={cover.key}
-                          cover={cover}
-                          selected={picked.includes(cover.key)}
-                          onToggle={() => toggle(cover.key)}
-                        />
-                      ))}
-                    </div>
-                  </>
-                )}
+                        ))}
+                      </div>
+                    )
+                  ) : tab === "maintenance" ? (
+                    <MaintenanceTab
+                      orphans={orphans}
+                      orphansBytes={data?.orphanBytes ?? 0}
+                      groups={duplicateGroups}
+                      duplicateBytes={data?.duplicateBytes ?? 0}
+                      busy={busy}
+                      onConfirmCleanup={() => setConfirmCleanup(true)}
+                      onMerge={(keeper, keys) => dedupe.mutate({ keeper, keys })}
+                    />
+                  ) : rows.length === 0 ? (
+                    <EmptyLine>
+                      {tab === "active"
+                        ? "没有在用补充封面。在「在线找书」里补全或换封面后会出现在这里。"
+                        : "回收站是空的。从「在用」里取下的封面会放在这里，可随时恢复。"}
+                    </EmptyLine>
+                  ) : (
+                    <>
+                      <div className="border-hairline flex items-center justify-between border-b px-5 py-2">
+                        <button
+                          type="button"
+                          onClick={toggleAll}
+                          className="focus-visible:focus-ring text-text-2 hover:text-text-1 text-[11px]"
+                        >
+                          {allPicked ? "取消全选" : "全选"}
+                        </button>
+                        <span className="text-text-3 text-[11px] tabular-nums">
+                          已选 {selectedInTab.length} / {rows.length}
+                          {selectedBytes > 0 && ` · ${formatBytes(selectedBytes)}`}
+                        </span>
+                      </div>
+                      <div className="grid grid-cols-2 gap-1 p-3 md:grid-cols-3 xl:grid-cols-4">
+                        {rows.map((cover) => (
+                          <CoverCard
+                            key={cover.key}
+                            cover={cover}
+                            selected={picked.includes(cover.key)}
+                            onToggle={() => toggle(cover.key)}
+                          />
+                        ))}
+                      </div>
+                    </>
+                  )}
 
-                {tab !== "history" && tab !== "maintenance" && rows.length > 0 && (
-                  <div className="border-hairline flex flex-wrap items-center gap-2 border-t px-5 pt-3 pb-4">
-                    {tab === "active" ? (
+                  {tab !== "history" && tab !== "maintenance" && rows.length > 0 && (
+                    <div className="border-hairline flex flex-wrap items-center gap-2 border-t px-5 pt-3 pb-4">
+                      {tab === "active" ? (
+                        <GlassButton
+                          size="sm"
+                          disabled={busy || selectedInTab.length === 0}
+                          onClick={() => run((keys) => retire.mutate(keys))}
+                        >
+                          从书上取下
+                        </GlassButton>
+                      ) : (
+                        <>
+                          <GlassButton
+                            size="sm"
+                            disabled={busy || selectedInTab.length === 0}
+                            leading={<ArrowCounterClockwise size={14} />}
+                            onClick={() => run((keys) => restore.mutate(keys))}
+                          >
+                            恢复到书上
+                          </GlassButton>
+                          <GlassButton
+                            size="sm"
+                            variant="subtle"
+                            disabled={busy || selectedInTab.length === 0}
+                            leading={<Trash size={14} />}
+                            className="text-danger"
+                            onClick={() => setConfirmPurge(true)}
+                          >
+                            永久删除
+                          </GlassButton>
+                        </>
+                      )}
                       <GlassButton
                         size="sm"
-                        disabled={busy || selectedInTab.length === 0}
-                        onClick={() => run((keys) => retire.mutate(keys))}
+                        variant="subtle"
+                        disabled={exportCovers.isPending || selectedInTab.length === 0}
+                        leading={<Export size={14} />}
+                        onClick={() => void exportSelected()}
                       >
-                        从书上取下
+                        导出
                       </GlassButton>
-                    ) : (
-                      <>
-                        <GlassButton
-                          size="sm"
-                          disabled={busy || selectedInTab.length === 0}
-                          leading={<ArrowCounterClockwise size={14} />}
-                          onClick={() => run((keys) => restore.mutate(keys))}
-                        >
-                          恢复到书上
-                        </GlassButton>
-                        <GlassButton
-                          size="sm"
-                          variant="subtle"
-                          disabled={busy || selectedInTab.length === 0}
-                          leading={<Trash size={14} />}
-                          className="text-danger"
-                          onClick={() => setConfirmPurge(true)}
-                        >
-                          永久删除
-                        </GlassButton>
-                      </>
-                    )}
-                    <GlassButton
-                      size="sm"
-                      variant="subtle"
-                      disabled={exportCovers.isPending || selectedInTab.length === 0}
-                      leading={<Export size={14} />}
-                      onClick={() => void exportSelected()}
-                    >
-                      导出
-                    </GlassButton>
-                    <GlassButton
-                      size="sm"
-                      variant="subtle"
-                      disabled={exportOriginals.isPending || selectedInTab.length === 0}
-                      leading={<Export size={14} />}
-                      onClick={() => void exportOriginalSelected()}
-                    >
-                      导出原书封面
-                    </GlassButton>
-                    {selectedInTab.length > 0 && (
-                      <span className="text-text-3 text-[11px]">
-                        已选 {selectedInTab.length} 张 · 可回收 {formatBytes(selectedBytes)}
-                      </span>
-                    )}
-                  </div>
-                )}
-              </motion.div>
-            </AnimatePresence>
-          </GlassPanel>
+                      <GlassButton
+                        size="sm"
+                        variant="subtle"
+                        disabled={exportOriginals.isPending || selectedInTab.length === 0}
+                        leading={<Export size={14} />}
+                        onClick={() => void exportOriginalSelected()}
+                      >
+                        导出原书封面
+                      </GlassButton>
+                      {selectedInTab.length > 0 && (
+                        <span className="text-text-3 text-[11px]">
+                          已选 {selectedInTab.length} 张 · 可回收 {formatBytes(selectedBytes)}
+                        </span>
+                      )}
+                    </div>
+                  )}
+                </motion.div>
+              </AnimatePresence>
+            </GlassPanel>
+          </Reveal>
         )}
       </div>
 
