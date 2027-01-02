@@ -1018,7 +1018,11 @@ class Loader {
         }
     }
     async loadHref(href, base, parents = []) {
-        if (isExternal(href)) return href
+        // An empty reference (`url()` in an @font-face, `src=""`) resolves to
+        // the base document itself: loading it re-enters the loader on a file
+        // already in `parents`, which falls back to a raw blob, and the CSS
+        // transform then calls `.replace` on a Blob and fails the section.
+        if (!href || isExternal(href)) return href
         const path = resolveURL(href, base)
         let item = this.manifest.find(item => item.href === path)
         if (!item) {
